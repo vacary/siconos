@@ -37,6 +37,16 @@ built and saved during the current CI pipeline (named siconos-<branch-name> and 
 
 To check the complete pipeline, see https://gricad-gitlab.univ-grenoble-alpes.fr/nonsmooth/siconos/-/pipelines.
 
+* Ubuntu 26.04 (trial of the next default system, before ubuntu 24.04 keeps only a release build):
+  jobs `ubuntu26.04-{debug,release,asan}:{configure,build,test}` run next to the ubuntu 24.04 ones and
+  are allowed to fail. Their image `sources/ubuntu26.04` has no Fortran compiler and is built by
+  `ubuntu26.04:docker-build` (commit message with "[docker-build]"); the PETSc and documentation
+  images (`ubuntu26.04-petsc`, `image4doc-ubuntu26.04`) are manual.
+  `jupyterlab-ubuntu26.04:install` makes the image `siconoslab-ubuntu26.04-<branch>` of siconos-tutorials,
+  used by its manual job `run-examples:ubuntu26.04` (branch of the same name).
+  `DOCKER_BUILD_ARGS` passes extra arguments to the kaniko builds (here the base image of the
+  jupyterlab and siconoslab Dockerfiles).
+
 
 
 ## CI configuration

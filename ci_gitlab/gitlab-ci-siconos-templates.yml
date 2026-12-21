@@ -27,6 +27,9 @@ variables:
   PARALLEL_BUILD: 1
   # Default build path
   BUILD_DIR: $CI_PROJECT_DIR/build
+  # Extra arguments of the kaniko image builds (e.g. "--build-arg DEFAULT_IMAGE=sources/ubuntu26.04"
+  # to build the jupyterlab or siconoslab images on another base image)
+  DOCKER_BUILD_ARGS: ""
 
 
 
@@ -97,6 +100,7 @@ stages:
       --context $CI_PROJECT_DIR
       --dockerfile $DOCKERFILE_PATH/Dockerfile
       --target=$SICONOS_DOCKER_TARGET
+      $DOCKER_BUILD_ARGS
       --destination $RESULT_NAME:$CI_COMMIT_SHORT_SHA
       --destination $RESULT_NAME:latest
       --single-snapshot
@@ -277,6 +281,7 @@ workflow:
       --build-arg BUILD_DIR=$BUILD_DIR
       --build-arg CI_PROJECT_DIR=$CI_PROJECT_DIR
       --build-arg EXAMPLES_BRANCH_NAME=$CI_COMMIT_REF_NAME
+      $DOCKER_BUILD_ARGS
       --context $CI_PROJECT_DIR
       --dockerfile  $DOCKERFILE_PATH/Dockerfile
       --target=$SICONOS_DOCKER_TARGET

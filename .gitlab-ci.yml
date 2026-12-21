@@ -47,6 +47,39 @@ image4doc:docker-build:
   needs: ["ubuntu24.04:docker-build"]
 
 
+# Ubuntu 26.04: trial of the next default system (step 1: jobs allowed to fail,
+# next to the ubuntu 24.04 ones). No Fortran compiler in the base image.
+ubuntu26.04:docker-build:
+  variables:
+    IMAGE_NAME: ubuntu26.04
+    SICONOS_DOCKER_TARGET: siconos-base-python
+    RESULT_NAME: $SICONOS_REGISTRY/sources/ubuntu26.04
+  extends: .docker-build
+
+ubuntu26.04-petsc:docker-build:
+  variables:
+    IMAGE_NAME: ubuntu26.04
+    SICONOS_DOCKER_TARGET: siconos-petsc
+    RESULT_NAME: $SICONOS_REGISTRY/sources/ubuntu26.04-parallel
+  extends: .docker-manual
+
+image4doc-ubuntu26.04:docker-build:
+  variables:
+    IMAGE_NAME: ubuntu26.04
+    SICONOS_DOCKER_TARGET: siconos-base-doc
+    RESULT_NAME: $SICONOS_REGISTRY/sources/image4doc-ubuntu26.04
+  extends: .docker-manual
+
+jupyter-notebook-ubuntu26.04:docker-build:
+  variables:
+    IMAGE_NAME: jupyterlab
+    SICONOS_DOCKER_TARGET: jupylab
+    DOCKER_BUILD_ARGS: "--build-arg DEFAULT_IMAGE=sources/ubuntu26.04"
+    RESULT_NAME: $SICONOS_REGISTRY/sources/jupyterlab-ubuntu26.04
+  extends: .docker-build
+  stage: docker-build-layer2
+  needs: ["ubuntu26.04:docker-build"]
+
 # A specific image, that may be used to install siconos,
 # get examples and provide some notebooks to
 # run siconos software.
@@ -212,6 +245,88 @@ ubuntu24.04-asan:test:
     - .siconos-test
     - .devel-rules
   needs: ["ubuntu24.04-asan:build"]
+
+# ------ ubuntu 26.04 (trial, allowed to fail): debug, release, asan -------
+.ubuntu26.04-trial:
+  variables:
+    IMAGE_NAME: $SICONOS_REGISTRY/sources/ubuntu26.04
+    CDASH_SUBMIT: 1
+  allow_failure: true
+
+ubuntu26.04-debug:configure:
+  variables:
+    CONF_FILE: $SICONOS_CMAKE_CONF_PATH/siconos_devmode.cmake
+  extends:
+    - .siconos-configure
+    - .devel-rules
+    - .ubuntu26.04-trial
+  needs:
+    - job: ubuntu26.04:docker-build
+      optional: true
+
+ubuntu26.04-debug:build:
+  extends:
+    - .siconos-build
+    - .devel-rules
+    - .ubuntu26.04-trial
+  needs: ["ubuntu26.04-debug:configure"]
+
+ubuntu26.04-debug:test:
+  extends:
+    - .siconos-test
+    - .devel-rules
+    - .ubuntu26.04-trial
+  needs: ["ubuntu26.04-debug:build"]
+
+ubuntu26.04-release:configure:
+  extends:
+    - .siconos-configure
+    - .devel-rules
+    - .ubuntu26.04-trial
+  needs:
+    - job: ubuntu26.04:docker-build
+      optional: true
+
+ubuntu26.04-release:build:
+  extends:
+    - .siconos-build
+    - .devel-rules
+    - .ubuntu26.04-trial
+  needs: ["ubuntu26.04-release:configure"]
+
+ubuntu26.04-release:test:
+  extends:
+    - .siconos-test
+    - .devel-rules
+    - .ubuntu26.04-trial
+  needs: ["ubuntu26.04-release:build"]
+
+ubuntu26.04-asan:configure:
+  variables:
+    CONF_FILE: $SICONOS_CMAKE_CONF_PATH/siconos_asan.cmake
+  extends:
+    - .siconos-configure
+    - .devel-rules
+    - .ubuntu26.04-trial
+  needs:
+    - job: ubuntu26.04:docker-build
+      optional: true
+
+ubuntu26.04-asan:build:
+  variables:
+    CMAKE_VERBOSE_MODE: 0
+  extends:
+    - .siconos-build
+    - .devel-rules
+    - .ubuntu26.04-trial
+  needs: ["ubuntu26.04-asan:configure"]
+
+ubuntu26.04-asan:test:
+  extends:
+    - .siconos-test
+    - .devel-rules
+    - .ubuntu26.04-trial
+  needs: ["ubuntu26.04-asan:build"]
 
 
 # --- Siconos inside a notebook, default setup ---
@@ -419,6 +534,20 @@ jupyterlab:install:
     - .siconos-jupyterlab-install
     - .devel-rules
   needs: ["ubuntu24.04-release:build"]
+
+# The same on ubuntu 26.04 (trial): image siconoslab-ubuntu26.04-<branch>, used by the
+# manual job run-examples:ubuntu26.04 of siconos-tutorials.
+jupyterlab-ubuntu26.04:install:
+  variables:
+    IMAGE_NAME: siconoslab
+    DOCKER_BUILD_ARGS: "--build-arg DEFAULT_IMAGE=sources/jupyterlab-ubuntu26.04"
+    RESULT_NAME: $CI_REGISTRY/nonsmooth/siconos-tutorials/siconoslab-ubuntu26.04
+    SICONOS_DOCKER_TARGET: siconoslab
+  extends:
+    - .siconos-jupyterlab-install
+    - .devel-rules
+  allow_failure: true
+  needs: ["ubuntu26.04-release:build"]
 
 mambalab:install:
     variables:
