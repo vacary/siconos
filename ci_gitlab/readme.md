@@ -46,6 +46,12 @@ To check the complete pipeline, see https://gricad-gitlab.univ-grenoble-alpes.fr
   `DOCKER_BUILD_ARGS` passes extra arguments to the kaniko builds (e.g. another base image of the
   jupyterlab and siconoslab Dockerfiles: `--build-arg DEFAULT_IMAGE=sources/ubuntu24.04`).
 
+* Docker images: all rebuilt with "[docker-build]" in the commit message (any branch) and for tags;
+  on main, an image is also rebuilt when one of its files (its Dockerfile directory, the
+  requirements or conda environment file it copies, the base image files for jupyterlab,
+  image4doc and PETSc) changed since the previous push. On a branch, a new Dockerfile is used only
+  with "[docker-build]" (which overwrites the `latest` images used by all branches).
+
 * Configure/build/test/install jobs (`.devel-rules`) run on main, for tags and with "[all-jobs]" in
   the commit message; on the other branches and merge requests, only when a file read by the build
   changed compared to main (list in `ci_gitlab/gitlab-ci-siconos-templates.yml`): a change of the

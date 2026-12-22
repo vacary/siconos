@@ -15,6 +15,12 @@ debian-bookworm:docker-build:
     SICONOS_DOCKER_TARGET: siconos-base-python
     RESULT_NAME: $SICONOS_REGISTRY/sources/debian-bookworm
   extends: .docker-build
+  rules:
+    - !reference [.docker-rules, rules]
+    - if: $CI_COMMIT_BRANCH == "main"
+      changes:
+        - ci_gitlab/dockerfiles/debian-bookworm/**/*
+        - ci_gitlab/dockerfiles/requirements-pinned-2026-07-31.txt
 
 ubuntu24.04:docker-build:
   variables:
@@ -22,6 +28,12 @@ ubuntu24.04:docker-build:
     SICONOS_DOCKER_TARGET: siconos-base-python
     RESULT_NAME: $SICONOS_REGISTRY/sources/ubuntu24.04
   extends: .docker-build
+  rules:
+    - !reference [.docker-rules, rules]
+    - if: $CI_COMMIT_BRANCH == "main"
+      changes:
+        - ci_gitlab/dockerfiles/ubuntu24.04/**/*
+        - ci_gitlab/dockerfiles/requirements.txt
 
 # Ubuntu 26.04: default system (debug, release, asan, PETSc, documentation, jupyterlab);
 # ubuntu 24.04 (long-term support) keeps one release build. No Fortran compiler in the base image.
@@ -31,6 +43,12 @@ ubuntu26.04:docker-build:
     SICONOS_DOCKER_TARGET: siconos-base-python
     RESULT_NAME: $SICONOS_REGISTRY/sources/ubuntu26.04
   extends: .docker-build
+  rules:
+    - !reference [.docker-rules, rules]
+    - if: $CI_COMMIT_BRANCH == "main"
+      changes:
+        - ci_gitlab/dockerfiles/ubuntu26.04/**/*
+        - ci_gitlab/dockerfiles/requirements.txt
 
 ubuntu26.04:docker-build-manual:
   variables:
@@ -45,6 +63,13 @@ ubuntu26.04-petsc:docker-build:
     SICONOS_DOCKER_TARGET: siconos-petsc
     RESULT_NAME: $SICONOS_REGISTRY/sources/ubuntu26.04-parallel
   extends: .docker-build
+  rules:
+    - !reference [.docker-rules, rules]
+    - if: $CI_COMMIT_BRANCH == "main"
+      changes:
+        - ci_gitlab/dockerfiles/ubuntu26.04/**/*
+        - ci_gitlab/dockerfiles/requirements.txt
+        - ci_gitlab/dockerfiles/install_petsc.sh
 
 image4doc:docker-build:
   variables:
@@ -53,7 +78,16 @@ image4doc:docker-build:
     RESULT_NAME: $SICONOS_REGISTRY/sources/image4doc
   extends: .docker-build
   stage: docker-build-layer2
-  needs: ["ubuntu26.04:docker-build"]
+  needs:
+    - job: ubuntu26.04:docker-build
+      optional: true
+  rules:
+    - !reference [.docker-rules, rules]
+    - if: $CI_COMMIT_BRANCH == "main"
+      changes:
+        - ci_gitlab/dockerfiles/ubuntu26.04/**/*
+        - ci_gitlab/dockerfiles/requirements.txt
+        - ci_gitlab/dockerfiles/requirements4doc.txt
 
 
 # A specific image, that may be used to install siconos,
@@ -66,7 +100,16 @@ jupyter-notebook:docker-build:
     RESULT_NAME: $SICONOS_REGISTRY/sources/jupyterlab
   extends: .docker-build
   stage: docker-build-layer2
-  needs: ["ubuntu26.04:docker-build"]
+  needs:
+    - job: ubuntu26.04:docker-build
+      optional: true
+  rules:
+    - !reference [.docker-rules, rules]
+    - if: $CI_COMMIT_BRANCH == "main"
+      changes:
+        - ci_gitlab/dockerfiles/jupyterlab/**/*
+        - ci_gitlab/dockerfiles/ubuntu26.04/**/*
+        - ci_gitlab/dockerfiles/requirements.txt
 
 # The same, based on micromamba.
 mambaenv:docker-build:
@@ -75,6 +118,12 @@ mambaenv:docker-build:
     SICONOS_DOCKER_TARGET: mambaenv
     RESULT_NAME: $SICONOS_REGISTRY/sources/mambaenv
   extends: .docker-build
+  rules:
+    - !reference [.docker-rules, rules]
+    - if: $CI_COMMIT_BRANCH == "main"
+      changes:
+        - ci_gitlab/dockerfiles/jupyterlab-mamba/**/*
+        - ci_gitlab/sicolabenv.yml
 
 ## Older images ##
 fedora-38:docker-build:
@@ -97,6 +146,12 @@ opencascade:docker-build:
     SICONOS_DOCKER_TARGET: mamba-occenv
     RESULT_NAME: $SICONOS_REGISTRY/sources/opencascade
   extends: .docker-build
+  rules:
+    - !reference [.docker-rules, rules]
+    - if: $CI_COMMIT_BRANCH == "main"
+      changes:
+        - ci_gitlab/dockerfiles/opencascade/**/*
+        - ci_gitlab/siconos-opencascade.yml
 
 opensuse-tumbleweed:docker-build:
   variables:
@@ -275,7 +330,11 @@ jupyterlab:install:
   extends:
     - .siconos-jupyterlab-install
     - .devel-rules
-  needs: ["ubuntu26.04-release"]
+  needs:
+    - ubuntu26.04-release
+    # FROM sources/jupyterlab: wait for its rebuild in the same pipeline
+    - job: jupyter-notebook:docker-build
+      optional: true
 
 mambalab:install:
     variables:

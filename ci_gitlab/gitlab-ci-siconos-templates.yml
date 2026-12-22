@@ -105,6 +105,9 @@ stages:
       --destination $RESULT_NAME:latest
       --single-snapshot
 
+# Images built with "[docker-build]" in the commit message (all of them, on any branch) and for
+# tags; in addition, each docker-build job of .gitlab-ci.yml rebuilds its image on main when one
+# of its files changed since the previous push (rules: !reference [.docker-rules, rules] + changes).
 .docker-rules:
    rules:
     - if: $CI_COMMIT_MESSAGE =~ /\[docker-build\]/ # if commit message contains "[docker-build]"
