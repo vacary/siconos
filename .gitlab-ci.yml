@@ -23,32 +23,8 @@ ubuntu24.04:docker-build:
     RESULT_NAME: $SICONOS_REGISTRY/sources/ubuntu24.04
   extends: .docker-build
 
-ubuntu24.04:docker-build-manual:
-  variables:
-    IMAGE_NAME: ubuntu24.04
-    SICONOS_DOCKER_TARGET: siconos-base-python
-    RESULT_NAME: $SICONOS_REGISTRY/sources/ubuntu24.04
-  extends: .docker-manual
-
-ubuntu24.04-petsc:docker-build:
-  variables:
-    IMAGE_NAME: ubuntu24.04
-    SICONOS_DOCKER_TARGET: siconos-petsc
-    RESULT_NAME: $SICONOS_REGISTRY/sources/ubuntu24.04-parallel
-  extends: .docker-build
-
-image4doc:docker-build:
-  variables:
-    IMAGE_NAME: ubuntu24.04
-    SICONOS_DOCKER_TARGET: siconos-base-doc
-    RESULT_NAME: $SICONOS_REGISTRY/sources/image4doc
-  extends: .docker-build
-  stage: docker-build-layer2
-  needs: ["ubuntu24.04:docker-build"]
-
-
-# Ubuntu 26.04: trial of the next default system (step 1: jobs allowed to fail,
-# next to the ubuntu 24.04 ones). No Fortran compiler in the base image.
+# Ubuntu 26.04: default system (debug, release, asan, PETSc, documentation, jupyterlab);
+# ubuntu 24.04 (long-term support) keeps one release build. No Fortran compiler in the base image.
 ubuntu26.04:docker-build:
   variables:
     IMAGE_NAME: ubuntu26.04
@@ -56,29 +32,29 @@ ubuntu26.04:docker-build:
     RESULT_NAME: $SICONOS_REGISTRY/sources/ubuntu26.04
   extends: .docker-build
 
+ubuntu26.04:docker-build-manual:
+  variables:
+    IMAGE_NAME: ubuntu26.04
+    SICONOS_DOCKER_TARGET: siconos-base-python
+    RESULT_NAME: $SICONOS_REGISTRY/sources/ubuntu26.04
+  extends: .docker-manual
+
 ubuntu26.04-petsc:docker-build:
   variables:
     IMAGE_NAME: ubuntu26.04
     SICONOS_DOCKER_TARGET: siconos-petsc
     RESULT_NAME: $SICONOS_REGISTRY/sources/ubuntu26.04-parallel
-  extends: .docker-manual
+  extends: .docker-build
 
-image4doc-ubuntu26.04:docker-build:
+image4doc:docker-build:
   variables:
     IMAGE_NAME: ubuntu26.04
     SICONOS_DOCKER_TARGET: siconos-base-doc
-    RESULT_NAME: $SICONOS_REGISTRY/sources/image4doc-ubuntu26.04
-  extends: .docker-manual
-
-jupyter-notebook-ubuntu26.04:docker-build:
-  variables:
-    IMAGE_NAME: jupyterlab
-    SICONOS_DOCKER_TARGET: jupylab
-    DOCKER_BUILD_ARGS: "--build-arg DEFAULT_IMAGE=sources/ubuntu26.04"
-    RESULT_NAME: $SICONOS_REGISTRY/sources/jupyterlab-ubuntu26.04
+    RESULT_NAME: $SICONOS_REGISTRY/sources/image4doc
   extends: .docker-build
   stage: docker-build-layer2
   needs: ["ubuntu26.04:docker-build"]
+
 
 # A specific image, that may be used to install siconos,
 # get examples and provide some notebooks to
@@ -90,7 +66,7 @@ jupyter-notebook:docker-build:
     RESULT_NAME: $SICONOS_REGISTRY/sources/jupyterlab
   extends: .docker-build
   stage: docker-build-layer2
-  needs: ["ubuntu24.04:docker-build"]
+  needs: ["ubuntu26.04:docker-build"]
 
 # The same, based on micromamba.
 mambaenv:docker-build:
@@ -132,7 +108,7 @@ opensuse-tumbleweed:docker-build:
 # Run pre-commit hooks (linter, formaters ...)
 pre-commit:
   stage: configure
-  image: $SICONOS_REGISTRY/sources/ubuntu24.04
+  image: $SICONOS_REGISTRY/sources/ubuntu26.04
   variables:
     PRE_COMMIT_HOME: $CI_PROJECT_DIR/.cache/pre-commit
   script:
@@ -153,38 +129,7 @@ pre-commit:
 #######################
 ### -- Jobs that will always be executed (rule .devel-rules) --
 
-# ------ ubuntu 24, debug setup -------
-ubuntu24.04-debug:configure:
-  variables:
-    IMAGE_NAME: $SICONOS_REGISTRY/sources/ubuntu24.04
-    CDASH_SUBMIT: 1
-    CONF_FILE: $SICONOS_CMAKE_CONF_PATH/siconos_devmode.cmake
-  extends:
-    - .siconos-configure
-    - .devel-rules
-  needs:
-    - job: ubuntu24.04:docker-build
-      optional: true
-
-ubuntu24.04-debug:build:
-  variables:
-      IMAGE_NAME: $SICONOS_REGISTRY/sources/ubuntu24.04
-      CDASH_SUBMIT: 1
-  extends:
-    - .siconos-build
-    - .devel-rules
-  needs: ["ubuntu24.04-debug:configure"]
-
-ubuntu24.04-debug:test:
-    variables:
-      IMAGE_NAME: $SICONOS_REGISTRY/sources/ubuntu24.04
-      CDASH_SUBMIT: 1
-    extends:
-      - .siconos-test
-      - .devel-rules
-    needs: ["ubuntu24.04-debug:build"]
-
-# ------ ubuntu 24, release setup -------
+# ------ ubuntu 24.04 (long-term support): release setup only -------
 ubuntu24.04-release:configure:
   variables:
     IMAGE_NAME: $SICONOS_REGISTRY/sources/ubuntu24.04
@@ -214,44 +159,11 @@ ubuntu24.04-release:test:
       - .devel-rules
     needs: ["ubuntu24.04-release:build"]
 
-# ------ ubuntu 24, asan (sanitizer) setup -------
-ubuntu24.04-asan:configure:
-  variables:
-    IMAGE_NAME: $SICONOS_REGISTRY/sources/ubuntu24.04
-    CDASH_SUBMIT: 1
-    CONF_FILE: $SICONOS_CMAKE_CONF_PATH/siconos_asan.cmake
-  extends:
-    - .siconos-configure
-    - .devel-rules
-  needs:
-    - job: ubuntu24.04:docker-build
-      optional: true
-
-ubuntu24.04-asan:build:
-  variables:
-      IMAGE_NAME: $SICONOS_REGISTRY/sources/ubuntu24.04
-      CDASH_SUBMIT: 1
-      CMAKE_VERBOSE_MODE: 0
-  extends:
-    - .siconos-build
-    - .devel-rules
-  needs: ["ubuntu24.04-asan:configure"]
-
-ubuntu24.04-asan:test:
-  variables:
-    IMAGE_NAME: $SICONOS_REGISTRY/sources/ubuntu24.04
-    CDASH_SUBMIT: 1
-  extends:
-    - .siconos-test
-    - .devel-rules
-  needs: ["ubuntu24.04-asan:build"]
-
-# ------ ubuntu 26.04 (trial, allowed to fail): debug, release, asan -------
-.ubuntu26.04-trial:
+# ------ ubuntu 26.04 (default system): debug (devmode), release, asan -------
+.ubuntu26.04:
   variables:
     IMAGE_NAME: $SICONOS_REGISTRY/sources/ubuntu26.04
     CDASH_SUBMIT: 1
-  allow_failure: true
 
 ubuntu26.04-debug:configure:
   variables:
@@ -259,7 +171,7 @@ ubuntu26.04-debug:configure:
   extends:
     - .siconos-configure
     - .devel-rules
-    - .ubuntu26.04-trial
+    - .ubuntu26.04
   needs:
     - job: ubuntu26.04:docker-build
       optional: true
@@ -268,21 +180,21 @@ ubuntu26.04-debug:build:
   extends:
     - .siconos-build
     - .devel-rules
-    - .ubuntu26.04-trial
+    - .ubuntu26.04
   needs: ["ubuntu26.04-debug:configure"]
 
 ubuntu26.04-debug:test:
   extends:
     - .siconos-test
     - .devel-rules
-    - .ubuntu26.04-trial
+    - .ubuntu26.04
   needs: ["ubuntu26.04-debug:build"]
 
 ubuntu26.04-release:configure:
   extends:
     - .siconos-configure
     - .devel-rules
-    - .ubuntu26.04-trial
+    - .ubuntu26.04
   needs:
     - job: ubuntu26.04:docker-build
       optional: true
@@ -291,14 +203,14 @@ ubuntu26.04-release:build:
   extends:
     - .siconos-build
     - .devel-rules
-    - .ubuntu26.04-trial
+    - .ubuntu26.04
   needs: ["ubuntu26.04-release:configure"]
 
 ubuntu26.04-release:test:
   extends:
     - .siconos-test
     - .devel-rules
-    - .ubuntu26.04-trial
+    - .ubuntu26.04
   needs: ["ubuntu26.04-release:build"]
 
 ubuntu26.04-asan:configure:
@@ -307,7 +219,7 @@ ubuntu26.04-asan:configure:
   extends:
     - .siconos-configure
     - .devel-rules
-    - .ubuntu26.04-trial
+    - .ubuntu26.04
   needs:
     - job: ubuntu26.04:docker-build
       optional: true
@@ -318,14 +230,14 @@ ubuntu26.04-asan:build:
   extends:
     - .siconos-build
     - .devel-rules
-    - .ubuntu26.04-trial
+    - .ubuntu26.04
   needs: ["ubuntu26.04-asan:configure"]
 
 ubuntu26.04-asan:test:
   extends:
     - .siconos-test
     - .devel-rules
-    - .ubuntu26.04-trial
+    - .ubuntu26.04
   needs: ["ubuntu26.04-asan:build"]
 
 
@@ -533,20 +445,6 @@ jupyterlab:install:
   extends:
     - .siconos-jupyterlab-install
     - .devel-rules
-  needs: ["ubuntu24.04-release:build"]
-
-# The same on ubuntu 26.04 (trial): image siconoslab-ubuntu26.04-<branch>, used by the
-# manual job run-examples:ubuntu26.04 of siconos-tutorials.
-jupyterlab-ubuntu26.04:install:
-  variables:
-    IMAGE_NAME: siconoslab
-    DOCKER_BUILD_ARGS: "--build-arg DEFAULT_IMAGE=sources/jupyterlab-ubuntu26.04"
-    RESULT_NAME: $CI_REGISTRY/nonsmooth/siconos-tutorials/siconoslab-ubuntu26.04
-    SICONOS_DOCKER_TARGET: siconoslab
-  extends:
-    - .siconos-jupyterlab-install
-    - .devel-rules
-  allow_failure: true
   needs: ["ubuntu26.04-release:build"]
 
 mambalab:install:

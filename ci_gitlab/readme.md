@@ -37,15 +37,14 @@ built and saved during the current CI pipeline (named siconos-<branch-name> and 
 
 To check the complete pipeline, see https://gricad-gitlab.univ-grenoble-alpes.fr/nonsmooth/siconos/-/pipelines.
 
-* Ubuntu 26.04 (trial of the next default system, before ubuntu 24.04 keeps only a release build):
-  jobs `ubuntu26.04-{debug,release,asan}:{configure,build,test}` run next to the ubuntu 24.04 ones and
-  are allowed to fail. Their image `sources/ubuntu26.04` has no Fortran compiler and is built by
-  `ubuntu26.04:docker-build` (commit message with "[docker-build]"); the PETSc and documentation
-  images (`ubuntu26.04-petsc`, `image4doc-ubuntu26.04`) are manual.
-  `jupyterlab-ubuntu26.04:install` makes the image `siconoslab-ubuntu26.04-<branch>` of siconos-tutorials,
-  used by its manual job `run-examples:ubuntu26.04` (branch of the same name).
-  `DOCKER_BUILD_ARGS` passes extra arguments to the kaniko builds (here the base image of the
-  jupyterlab and siconoslab Dockerfiles).
+* Ubuntu 26.04 is the default system: jobs `ubuntu26.04-{debug,release,asan}:{configure,build,test}`,
+  PETSc image (`ubuntu26.04-petsc`), documentation image (`image4doc`), jupyterlab and siconoslab
+  images (used by siconos-tutorials). Its image `sources/ubuntu26.04` has no Fortran compiler.
+  Ubuntu 24.04 (long-term support) keeps one release build (`ubuntu24.04-release:*`).
+  `ubuntu26.04:docker-build-manual` rebuilds that image without a "[docker-build]" commit (the jobs
+  of that pipeline do not wait for it).
+  `DOCKER_BUILD_ARGS` passes extra arguments to the kaniko builds (e.g. another base image of the
+  jupyterlab and siconoslab Dockerfiles: `--build-arg DEFAULT_IMAGE=sources/ubuntu24.04`).
 
 
 

@@ -129,8 +129,9 @@ accumulation point of the impacts (26877 impacts up to t = 10 instead of 147 and
 ## Builds and CI
 
 - default: `WITH_SUNDIALS=ON`, `WITH_FORTRAN=OFF`: no Fortran compiler needed. CI: GitLab
-  ubuntu24.04 and debian-bookworm jobs (SUNDIALS 6.4), GitHub Actions (no Fortran compiler
-  installed), the conda dev recipe (`ci_gitlab/conda`, conda-forge `sundials` 7.x).
+  ubuntu26.04 debug/release/asan jobs (image without Fortran compiler), ubuntu24.04 release and
+  debian-bookworm jobs (SUNDIALS 6.4), GitHub Actions (no Fortran compiler installed), the conda
+  dev recipe (`ci_gitlab/conda`, conda-forge `sundials` 7.x).
 - `config_samples/siconos_ci_no_sundials.cmake`: Ubuntu 22.04 (SUNDIALS 5.8 < 6.0), without
   event-driven integrator.
 - `with_mechanisms.cmake` keeps Fortran ON (`n2qn1`).
