@@ -10,6 +10,7 @@ RUN echo "deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/$
 RUN apt update  && apt install  --no-install-recommends -y -qq \
         git-core \
         cmake \
+        ccache \
         make \
         #libboost-dev \
         #libboost-serialization-dev \

@@ -6,6 +6,7 @@ FROM opensuse/tumbleweed AS siconos-base
 
 RUN zypper install -n -y \
     cmake \
+    ccache \
     which \
     git-core \
     gcc-c++ \

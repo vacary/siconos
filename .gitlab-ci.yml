@@ -125,311 +125,141 @@ pre-commit:
     - when: always
 
 # -------------- Configure, build and test Siconos --------------
+# One job per configuration (template .siconos-ci: configure, build with ccache, tests in
+# parallel); .siconos-ci-install also keeps the build tree for an install job.
 
 #######################
-### -- Jobs that will always be executed (rule .devel-rules) --
+### -- Jobs executed when a file read by the build changed (rule .devel-rules) --
 
 # ------ ubuntu 24.04 (long-term support): release setup only -------
-ubuntu24.04-release:configure:
+ubuntu24.04-release:
   variables:
     IMAGE_NAME: $SICONOS_REGISTRY/sources/ubuntu24.04
     CDASH_SUBMIT: 1
   extends:
-    - .siconos-configure
+    - .siconos-ci
     - .devel-rules
   needs:
     - job: ubuntu24.04:docker-build
       optional: true
 
-ubuntu24.04-release:build:
-  variables:
-      IMAGE_NAME: $SICONOS_REGISTRY/sources/ubuntu24.04
-      CDASH_SUBMIT: 1
-  extends:
-    - .siconos-build
-    - .devel-rules
-  needs: ["ubuntu24.04-release:configure"]
-
-ubuntu24.04-release:test:
-    variables:
-      IMAGE_NAME: $SICONOS_REGISTRY/sources/ubuntu24.04
-      CDASH_SUBMIT: 1
-    extends:
-      - .siconos-test
-      - .devel-rules
-    needs: ["ubuntu24.04-release:build"]
-
 # ------ ubuntu 26.04 (default system): debug (devmode), release, asan -------
-.ubuntu26.04:
+ubuntu26.04-debug:
   variables:
     IMAGE_NAME: $SICONOS_REGISTRY/sources/ubuntu26.04
     CDASH_SUBMIT: 1
-
-ubuntu26.04-debug:configure:
-  variables:
     CONF_FILE: $SICONOS_CMAKE_CONF_PATH/siconos_devmode.cmake
   extends:
-    - .siconos-configure
+    - .siconos-ci
     - .devel-rules
-    - .ubuntu26.04
   needs:
     - job: ubuntu26.04:docker-build
       optional: true
 
-ubuntu26.04-debug:build:
-  extends:
-    - .siconos-build
-    - .devel-rules
-    - .ubuntu26.04
-  needs: ["ubuntu26.04-debug:configure"]
-
-ubuntu26.04-debug:test:
-  extends:
-    - .siconos-test
-    - .devel-rules
-    - .ubuntu26.04
-  needs: ["ubuntu26.04-debug:build"]
-
-ubuntu26.04-release:configure:
-  extends:
-    - .siconos-configure
-    - .devel-rules
-    - .ubuntu26.04
-  needs:
-    - job: ubuntu26.04:docker-build
-      optional: true
-
-ubuntu26.04-release:build:
-  extends:
-    - .siconos-build
-    - .devel-rules
-    - .ubuntu26.04
-  needs: ["ubuntu26.04-release:configure"]
-
-ubuntu26.04-release:test:
-  extends:
-    - .siconos-test
-    - .devel-rules
-    - .ubuntu26.04
-  needs: ["ubuntu26.04-release:build"]
-
-ubuntu26.04-asan:configure:
+# build tree used by jupyterlab:install (image siconoslab-<branch> of siconos-tutorials)
+ubuntu26.04-release:
   variables:
+    IMAGE_NAME: $SICONOS_REGISTRY/sources/ubuntu26.04
+    CDASH_SUBMIT: 1
+  extends:
+    - .siconos-ci-install
+    - .devel-rules
+  needs:
+    - job: ubuntu26.04:docker-build
+      optional: true
+
+ubuntu26.04-asan:
+  variables:
+    IMAGE_NAME: $SICONOS_REGISTRY/sources/ubuntu26.04
+    CDASH_SUBMIT: 1
     CONF_FILE: $SICONOS_CMAKE_CONF_PATH/siconos_asan.cmake
-  extends:
-    - .siconos-configure
-    - .devel-rules
-    - .ubuntu26.04
-  needs:
-    - job: ubuntu26.04:docker-build
-      optional: true
-
-ubuntu26.04-asan:build:
-  variables:
     CMAKE_VERBOSE_MODE: 0
   extends:
-    - .siconos-build
+    - .siconos-ci
     - .devel-rules
-    - .ubuntu26.04
-  needs: ["ubuntu26.04-asan:configure"]
-
-ubuntu26.04-asan:test:
-  extends:
-    - .siconos-test
-    - .devel-rules
-    - .ubuntu26.04
-  needs: ["ubuntu26.04-asan:build"]
-
+  needs:
+    - job: ubuntu26.04:docker-build
+      optional: true
 
 # --- Siconos inside a notebook, default setup ---
-mambalab:configure:
+mambalab:
   variables:
-     OPENBLAS_NUM_THREADS: 1
-     IMAGE_NAME: $SICONOS_REGISTRY/sources/mambaenv
-     CDASH_SUBMIT: 1
-     BLA_VENDOR: OpenBLAS
+    IMAGE_NAME: $SICONOS_REGISTRY/sources/mambaenv
+    CDASH_SUBMIT: 1
+    BLA_VENDOR: OpenBLAS
   extends:
-    - .siconos-configure
+    - .siconos-ci
     - .devel-rules
   needs:
     - job: mambaenv:docker-build
       optional: true
 
-
-mambalab:build:
+# ------ with mechanisms component (micromamba); build tree used by mambalab:install -------
+with-mechanisms:
   variables:
-    IMAGE_NAME: $SICONOS_REGISTRY/sources/mambaenv
+    IMAGE_NAME: $SICONOS_REGISTRY/sources/opencascade
     CDASH_SUBMIT: 1
+    CONF_FILE: $SICONOS_CMAKE_CONF_PATH/with_mechanisms.cmake
   extends:
-    - .siconos-build
-    - .devel-rules
-  needs: ["mambalab:configure"]
-
-mambalab:test:
-    variables:
-      IMAGE_NAME: $SICONOS_REGISTRY/sources/mambaenv
-      CDASH_SUBMIT: 1
-    extends:
-      - .siconos-test
-      - .devel-rules
-    needs: ["mambalab:build"]
-
-# ------ with mechanisms component -------
-# Based on micromamba
-with-mechanisms:configure:
-  variables:
-     IMAGE_NAME: $SICONOS_REGISTRY/sources/opencascade
-     CDASH_SUBMIT: 1
-     CONF_FILE: $SICONOS_CMAKE_CONF_PATH/with_mechanisms.cmake
-  extends:
-    - .siconos-configure
+    - .siconos-ci-install
     - .devel-rules
   needs:
     - job: opencascade:docker-build
       optional: true
 
-with-mechanisms:build:
-  variables:
-    IMAGE_NAME: $SICONOS_REGISTRY/sources/opencascade
-    CDASH_SUBMIT: 1
-  extends:
-    - .siconos-build
-    - .devel-rules
-  needs: ["with-mechanisms:configure"]
-
-with-mechanisms:test:
-  variables:
-    IMAGE_NAME: $SICONOS_REGISTRY/sources/opencascade
-    CDASH_SUBMIT: 1
-  extends:
-    - .siconos-test
-    - .devel-rules
-  needs: ["with-mechanisms:build"]
-
 #######################
 ## -- Jobs executed for MR or main branch only --
 
 # ------ debian bookworm, default setup -------
-debian-bookworm:configure:
+debian-bookworm:
   variables:
-     IMAGE_NAME: $SICONOS_REGISTRY/sources/debian-bookworm
-     CDASH_SUBMIT: 1
+    IMAGE_NAME: $SICONOS_REGISTRY/sources/debian-bookworm
+    CDASH_SUBMIT: 1
   extends:
-    - .siconos-configure
+    - .siconos-ci
   needs:
     - job: debian-bookworm:docker-build
       optional: true
 
-debian-bookworm:build:
-  variables:
-      IMAGE_NAME: $SICONOS_REGISTRY/sources/debian-bookworm
-      CDASH_SUBMIT: 1
-  extends:
-    - .siconos-build
-  needs: ["debian-bookworm:configure"]
-
-debian-bookworm:test:
-    variables:
-      IMAGE_NAME: $SICONOS_REGISTRY/sources/debian-bookworm
-      CDASH_SUBMIT: 1
-    extends:
-      - .siconos-test
-    needs: ["debian-bookworm:build"]
-
 #######################
 # --- Optional jobs, for legacy or specific tests ---
-# - ubuntu 22 -
-ubuntu22.04-release:configure:
-   variables:
-     IMAGE_NAME: $SICONOS_REGISTRY/sources/ubuntu22.04
-     # SUNDIALS 5.8 in Ubuntu 22.04 (< 6.0): no CvodeOSI (event-driven, ZOH, control)
-     CONF_FILE: $SICONOS_CMAKE_CONF_PATH/siconos_ci_no_sundials.cmake
-     CDASH_SUBMIT: 1
-   extends:
-     - .siconos-configure
-     - .manual-only
-   needs:
-     - job: ubuntu22.04:docker-build
-       optional: true
 
-ubuntu22.04-release:build:
+# - ubuntu 22 - SUNDIALS 5.8 (< 6.0): no CvodeOSI (event-driven, ZOH, control)
+ubuntu22.04-release:
   variables:
-      IMAGE_NAME: $SICONOS_REGISTRY/sources/ubuntu22.04
-      CDASH_SUBMIT: 1
+    IMAGE_NAME: $SICONOS_REGISTRY/sources/ubuntu22.04
+    CDASH_SUBMIT: 1
+    CONF_FILE: $SICONOS_CMAKE_CONF_PATH/siconos_ci_no_sundials.cmake
   extends:
-    - .siconos-build
+    - .siconos-ci
     - .manual-only
-  needs: ["ubuntu22.04-release:configure"]
-
-ubuntu22.04-release:test:
-    variables:
-      IMAGE_NAME: $SICONOS_REGISTRY/sources/ubuntu22.04
-      CDASH_SUBMIT: 1
-    extends:
-      - .siconos-test
-      - .manual-only
-    needs: ["ubuntu22.04-release:build"]
-
+  needs:
+    - job: ubuntu22.04:docker-build
+      optional: true
 
 # --- fedora 38, default setup ---
-fedora-38:configure:
+fedora-38:
   variables:
-     IMAGE_NAME: $SICONOS_REGISTRY/sources/fedora-38
-     CDASH_SUBMIT: 1
+    IMAGE_NAME: $SICONOS_REGISTRY/sources/fedora-38
+    CDASH_SUBMIT: 1
   extends:
-    - .siconos-configure
+    - .siconos-ci
     - .manual-only
   needs:
     - job: fedora-38:docker-build
       optional: true
 
-fedora-38:build:
-  variables:
-    IMAGE_NAME: $SICONOS_REGISTRY/sources/fedora-38
-    CDASH_SUBMIT: 1
-  extends:
-    - .siconos-build
-    - .manual-only
-  needs: ["fedora-38:configure"]
-
-fedora-38:test:
-    variables:
-      IMAGE_NAME: $SICONOS_REGISTRY/sources/fedora-38
-      CDASH_SUBMIT: 1
-    extends:
-    - .siconos-test
-    - .manual-only
-    needs: ["fedora-38:build"]
-
 # --- opensuse-tumbleweed default setup ---
-opensuse-tumbleweed:configure:
-  variables:
-     IMAGE_NAME: $SICONOS_REGISTRY/sources/opensuse-tumbleweed
-     CDASH_SUBMIT: 1
-  extends:
-    - .siconos-configure
-    - .manual-only
-  needs:
-    - job: opensuse-tumbleweed:docker-build
-      optional: true
-
-opensuse-tumbleweed:build:
+opensuse-tumbleweed:
   variables:
     IMAGE_NAME: $SICONOS_REGISTRY/sources/opensuse-tumbleweed
     CDASH_SUBMIT: 1
   extends:
-    - .siconos-build
+    - .siconos-ci
     - .manual-only
-  needs: ["opensuse-tumbleweed:configure"]
-
-opensuse-tumbleweed:test:
-    variables:
-      IMAGE_NAME: $SICONOS_REGISTRY/sources/opensuse-tumbleweed
-      CDASH_SUBMIT: 1
-    extends:
-    - .siconos-test
-    - .manual-only
-    needs: ["opensuse-tumbleweed:build"]
+  needs:
+    - job: opensuse-tumbleweed:docker-build
+      optional: true
 
 #################
 # --- Jobs to install siconos and produce a Docker image "Siconos ready" ---
@@ -445,7 +275,7 @@ jupyterlab:install:
   extends:
     - .siconos-jupyterlab-install
     - .devel-rules
-  needs: ["ubuntu26.04-release:build"]
+  needs: ["ubuntu26.04-release"]
 
 mambalab:install:
     variables:
@@ -454,7 +284,8 @@ mambalab:install:
       SICONOS_DOCKER_TARGET: siconoslab
     extends:
       - .siconos-jupyterlab-install
-    needs: ["with-mechanisms:build"]
+      - .devel-rules
+    needs: ["with-mechanisms"]
 
 #################
 # --- Conda package of the current checkout (ci_gitlab/conda/README.md) ---
@@ -516,7 +347,11 @@ bridge:examples:
     strategy : depend
     #forward :
     #yaml_variables: true # to send LAB_NAME
-  needs: ["mambalab:install"]
+  # siconos-tutorials runs the examples on siconoslab-<branch>, the image of jupyterlab:install
+  # (optional: absent when the change rules of .devel-rules skip the build)
+  needs:
+    - job: jupyterlab:install
+      optional: true
   allow_failure: true
   rules: # This job starts if the commit message contains "[with examples]" or may be triggered manualy
     - if: $CI_COMMIT_MESSAGE =~ /\[with examples\]/

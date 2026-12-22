@@ -108,6 +108,16 @@ if(${CTEST_MODE} STREQUAL "configure" OR ${CTEST_MODE} STREQUAL "all")
 
   list(APPEND SICONOS_CMAKE_OPTIONS -DWITH_GIT=ON) # required to generate siconos-commit.txt to tag cdash build in the examples.
 
+  # ccache when CCACHE_DIR is set (CI template .siconos-ci) and ccache is in the image
+  if(DEFINED ENV{CCACHE_DIR})
+    find_program(CCACHE_PROGRAM ccache)
+    if(CCACHE_PROGRAM)
+      list(APPEND SICONOS_CMAKE_OPTIONS -DWITH_CCACHE=ON)
+    else()
+      message(STATUS "CCACHE_DIR set but ccache not found: build without ccache.")
+    endif()
+  endif()
+
   if(DEFINED ENV{OCE_INSTALL}) # set if oce has been installed using oce repo, in install_oce.sh
     message("Search oce in $ENV{OCE_INSTALL}.")
     list(APPEND SICONOS_CMAKE_OPTIONS -DOCE_DIR=$ENV{OCE_INSTALL})
@@ -145,11 +155,21 @@ if(${CTEST_MODE} STREQUAL "build" OR ${CTEST_MODE} STREQUAL "all")
   # if(NOT ALLOW_PARALLEL_BUILD)
   #   set(NP 1)
   # endif()
+  if(DEFINED ENV{CCACHE_DIR})
+    find_program(CCACHE_PROGRAM ccache)
+  endif()
+  if(CCACHE_PROGRAM)
+    execute_process(COMMAND ${CCACHE_PROGRAM} --zero-stats OUTPUT_QUIET)
+  endif()
   ctest_build(
     FLAGS -j${NP}
     CAPTURE_CMAKE_ERROR _STATUS
     RETURN_VALUE _RESULT
   )
+  if(CCACHE_PROGRAM)
+    message("\n=============== ccache statistics of this build ===============")
+    execute_process(COMMAND ${CCACHE_PROGRAM} --show-stats)
+  endif()
   post_ctest(PHASE build FORCE)
 endif()
 
@@ -161,8 +181,16 @@ if(${CTEST_MODE} STREQUAL "test" OR ${CTEST_MODE} STREQUAL "all")
     ctest_start(APPEND)
   endif()
   message("\n\n=============== Start ctest_test =============== ")
+  # Tests in parallel: environment variable CTEST_PARALLEL_LEVEL, or the number of cores
+  # (as the build). The CI test jobs set OPENBLAS_NUM_THREADS = OMP_NUM_THREADS = 1.
+  if(DEFINED ENV{CTEST_PARALLEL_LEVEL} AND NOT "$ENV{CTEST_PARALLEL_LEVEL}" STREQUAL "")
+    set(_test_np $ENV{CTEST_PARALLEL_LEVEL})
+  else()
+    cmake_host_system_information(RESULT _test_np QUERY NUMBER_OF_LOGICAL_CORES)
+  endif()
+  message(STATUS "Tests run in parallel: ${_test_np}")
   ctest_test(
-    #PARALLEL_LEVEL NP
+    PARALLEL_LEVEL ${_test_np}
     CAPTURE_CMAKE_ERROR _STATUS
     #SCHEDULE_RANDOM ON
     RETURN_VALUE _RESULT

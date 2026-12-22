@@ -46,6 +46,25 @@ To check the complete pipeline, see https://gricad-gitlab.univ-grenoble-alpes.fr
   `DOCKER_BUILD_ARGS` passes extra arguments to the kaniko builds (e.g. another base image of the
   jupyterlab and siconoslab Dockerfiles: `--build-arg DEFAULT_IMAGE=sources/ubuntu24.04`).
 
+* Configure/build/test/install jobs (`.devel-rules`) run on main, for tags and with "[all-jobs]" in
+  the commit message; on the other branches and merge requests, only when a file read by the build
+  changed compared to main (list in `ci_gitlab/gitlab-ci-siconos-templates.yml`): a change of the
+  documentation sources or of markdown files runs only pre-commit. They are interruptible: a newer
+  pipeline on the same branch cancels them (not the docker-build jobs).
+
+* One job per configuration (template `.siconos-ci`): configure, build and tests in a row
+  (`ctest_siconos.sh` in mode "all"); the full output is in the artifact `build/siconos-ctest.log`,
+  its end in the job log. Only `ubuntu26.04-release` and `with-mechanisms` keep the build tree
+  (`.siconos-ci-install`), for `jupyterlab:install` and `mambalab:install`.
+
+* ccache: the images have ccache, the driver then configures with `WITH_CCACHE=ON`; GitLab cache
+  per job and branch (`ccache-<job>-<branch>`, a new branch starts from the cache of main),
+  statistics printed after the build. `CCACHE_SLOPPINESS=pch_defines,time_macros` is needed by
+  the precompiled `SiconosConfig.h`.
+
+* Tests run in parallel: `CTEST_PARALLEL_LEVEL` (CI variable) or the number of cores, with
+  `OPENBLAS_NUM_THREADS = OMP_NUM_THREADS = 1`.
+
 
 
 ## CI configuration

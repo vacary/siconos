@@ -6,6 +6,7 @@ FROM fedora:38 AS siconos-base
 RUN dnf --setopt=deltarpm=false install -y \
 	make \
         cmake \
+        ccache \
         python3 \
         python3-devel \
         lpsolve-devel \
