@@ -600,17 +600,34 @@ void NM_triplet_alloc(NumericsMatrix* A, CS_INT nzmax);
  */
 int NM_zentry(NumericsMatrix* M, int i, int j, double val, double threshold);
 
-/** insert an entry into a NumericsMatrix.
- *  for storageType = NM_SPARSE, a conversion to triplet is done for performing the entry in
- * the matrix. This method is expensive in terms of memory management. For a lot of entries,
- * use preferably a triplet matrix.
+/** insert an entry into a NumericsMatrix (NM_entries with one entry).
+ *  For a matrix whose reference storage is a CSC, each call converts the matrix to a triplet
+ *  and back (O(nnz)): insert many entries with NM_entries.
  *
  *  \param M the NumericsMatrix
  *  \param i row index
  *  \param j column index
  *  \param val the value to be inserted.
+ *  \return 0, or an error code (out of a dense matrix, unsupported storage)
  */
 int NM_entry(NumericsMatrix* M, int i, int j, double val);
+
+/** insert entries into a NumericsMatrix: (rows[k], cols[k]) receives values[k], k < nnz.
+ *  One conversion and one version increment for all of them: a CSC matrix is converted once
+ *  to a triplet, completed and compressed again. As NM_entry: on a dense or sparse block
+ *  matrix the entry is set; on a triplet it is appended (entries at the same position are
+ *  summed by the compression); a sparse matrix grows to contain the entries, a dense one
+ *  rejects an entry out of it.
+ *
+ *  \param M the NumericsMatrix
+ *  \param nnz number of entries
+ *  \param rows row indices (nnz)
+ *  \param cols column indices (nnz)
+ *  \param values the values (nnz)
+ *  \return 0, or an error code
+ */
+int NM_entries(NumericsMatrix* M, int nnz, const int* rows, const int* cols,
+               const double* values);
 
 /** get the value of a NumericsMatrix.
  *

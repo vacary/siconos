@@ -3709,6 +3709,53 @@ static int test_NM_version_sync_latent(void) {
   return info;
 }
 
+/* NM_entries: several entries with one conversion of a CSC matrix (its CSR built before is
+   updated, the matrix grows), the same result as NM_entry one by one, dense range checked */
+static int test_NM_entries(void) {
+  printf("========= start Numerics tests for NumericsMatrix (test_NM_entries) =========\n");
+  const int n = 4;
+  int info = 0;
+  const int rows[3] = {0, 2, 4}, cols[3] = {2, 0, 4};
+  const double values[3] = {9.0, 10.0, 11.0};
+
+  NumericsMatrix* M = version_test_csc_matrix();
+  NumericsMatrix* M1 = version_test_csc_matrix();
+  NM_csr(M);
+  info += NM_entries(M, 3, rows, cols, values);
+  for (int k = 0; k < 3; k++) info += NM_entry(M1, rows[k], cols[k], values[k]);
+  double expected[25] = {0};
+  for (int j = 0; j < n; j++)
+    for (int i = 0; i < n; i++) expected[i + 5 * j] = version_test_values[i + n * j];
+  for (int k = 0; k < 3; k++) expected[rows[k] + 5 * cols[k]] = values[k];
+  double d = 0.0;
+  int sizes_ok = M->size0 == 5 && M->size1 == 5 && M1->size0 == 5 && M1->size1 == 5;
+  if (sizes_ok) {
+    d = fmax(version_test_diff(M, expected), version_test_diff(M1, expected));
+    CSparseMatrix* csr = NM_csr(M);
+    for (CS_INT i = 0; i < 5; i++)
+      for (CS_INT k = csr->p[i]; k < csr->p[i + 1]; k++)
+        d = fmax(d, fabs(csr->x[k] - expected[i + 5 * csr->i[k]]));
+  }
+  int origin_ok = M->sparse->origin == NSM_CSC;
+  printf("NM_entries into a CSC matrix: sizes %d, origin CSC %d, max error %e\n", sizes_ok,
+         origin_ok, d);
+  if (!sizes_ok || !origin_ok || d > 0.0) info = 1;
+  NM_free(M);
+  NM_free(M1);
+
+  NumericsMatrix* D = NM_create_with_data(NM_DENSE, n, n, NV_calloc(n * n));
+  int out = NM_entries(D, 3, rows, cols, values); /* (4, 4) is out of the 4 x 4 matrix */
+  int in = NM_entries(D, 2, rows, cols, values);
+  printf(
+      "NM_entries into a dense matrix: out of range %d (error expected), in range %d, "
+      "D(0,2) %g D(2,0) %g\n",
+      out, in, D->dense[0 + n * 2], D->dense[2 + n * 0]);
+  if (!out || in || D->dense[0 + n * 2] != 9.0 || D->dense[2 + n * 0] != 10.0) info = 1;
+  NM_free(D);
+  printf("========= end Numerics tests for NumericsMatrix (test_NM_entries) =========\n");
+  return info != 0;
+}
+
 static int test_NM_LDLT_solve_unit(NumericsMatrix* M, double* b) {
   assert(M);
   int n = M->size0;
@@ -4705,6 +4752,7 @@ int main(int argc, char* argv[]) {
   info += test_NM_LU_solve_after_preserved_Cholesky();
   info += test_NM_add_to_diag_versions();
   info += test_NM_version_sync_latent();
+  info += test_NM_entries();
   info += test_NM_LDLT_solve();
 
 #ifdef WITH_MA57

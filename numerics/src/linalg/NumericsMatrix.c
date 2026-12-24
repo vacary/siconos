@@ -1342,18 +1342,33 @@ double NM_get_value(const NumericsMatrix* const M, int i, int j) {
   return 0.0;
 }
 
-/* The storage written gets a new version (none before 2026-12-24: a CSC or CSR built
-   before kept the old values, and NM_insert into a CSC matrix lost the block) */
-int NM_entry(NumericsMatrix* M, int i, int j, double val) {
+/* One conversion and one version increment for all the entries. The storage written gets a
+   new version (NM_entry made none before 2026-12-24: a CSC or CSR built before kept the old
+   values). A CSC matrix is converted once to a triplet, completed and compressed again
+   (NM_entry did it for each entry: O(nnz) per entry). */
+int NM_entries(NumericsMatrix* M, int nnz, const int* rows, const int* cols,
+               const double* values) {
+  if (nnz <= 0) return 0;
+  int size0 = M->size0, size1 = M->size1;
+  for (int k = 0; k < nnz; k++) {
+    if (rows[k] < 0 || cols[k] < 0)
+      return numerics_error("NM_entries", "negative index (%d, %d)", rows[k], cols[k]);
+    if (rows[k] >= size0) size0 = rows[k] + 1;
+    if (cols[k] >= size1) size1 = cols[k] + 1;
+  }
   switch (M->storageType) {
     case NM_DENSE: {
-      // column major
-      M->dense[i + j * M->size0] = val;
+      /* the dense array cannot grow (NM_entry wrote out of it before 2026-12-24) */
+      if (size0 != M->size0 || size1 != M->size1)
+        return numerics_error("NM_entries", "entry out of the %d x %d dense matrix", M->size0,
+                              M->size1);
+      for (int k = 0; k < nnz; k++) M->dense[rows[k] + cols[k] * M->size0] = values[k];
       NM_inc_version(M, NM_DENSE);
       break;
     }
     case NM_SPARSE_BLOCK: {
-      CHECK_RETURN(SBM_entry(M->sparse_block, i, j, val));
+      for (int k = 0; k < nnz; k++)
+        CHECK_RETURN(SBM_entry(M->sparse_block, rows[k], cols[k], values[k]));
       NM_inc_version(M, NM_SPARSE_BLOCK);
       break;
     }
@@ -1362,24 +1377,31 @@ int NM_entry(NumericsMatrix* M, int i, int j, double val) {
       switch (M->sparse->origin) {
         case NSM_TRIPLET: {
           assert(M->sparse->triplet);
-          CHECK_RETURN(CSparseMatrix_entry(M->sparse->triplet, (CS_INT)i, (CS_INT)j, val));
+          for (int k = 0; k < nnz; k++)
+            CHECK_RETURN(CSparseMatrix_entry(M->sparse->triplet, (CS_INT)rows[k],
+                                             (CS_INT)cols[k], values[k]));
           NSM_inc_version(M->sparse, NSM_TRIPLET);
           break;
         }
         case NSM_HALF_TRIPLET: {
           /* into the half triplet (it was the triplet before 2026-12-24) */
           assert(M->sparse->half_triplet);
-          CHECK_RETURN(CSparseMatrix_symmetric_entry(M->sparse->half_triplet, (CS_INT)i,
-                                                     (CS_INT)j, val));
+          for (int k = 0; k < nnz; k++)
+            CHECK_RETURN(CSparseMatrix_symmetric_entry(
+                M->sparse->half_triplet, (CS_INT)rows[k], (CS_INT)cols[k], values[k]));
           NSM_inc_version(M->sparse, NSM_HALF_TRIPLET);
           break;
         }
         case NSM_CSC: {
           assert(M->sparse->csc);
-          CHECK_RETURN(CSparseMatrix_entry(NM_triplet(M), (CS_INT)i, (CS_INT)j, val));
+          CSparseMatrix* T = NM_triplet(M);
+          for (int k = 0; k < nnz; k++)
+            CHECK_RETURN(CSparseMatrix_entry(T, (CS_INT)rows[k], (CS_INT)cols[k], values[k]));
           NSM_inc_version(M->sparse, NSM_TRIPLET);
           M->sparse->origin = NSM_TRIPLET;
           NM_clearCSC(M);
+          M->size0 = size0; /* NM_csc checks the size */
+          M->size1 = size1;
           NM_csc(M);
           M->sparse->origin = NSM_CSC;
           NM_clearTriplet(M);
@@ -1387,26 +1409,25 @@ int NM_entry(NumericsMatrix* M, int i, int j, double val) {
           break;
         }
         default: {
-          return numerics_error("NM_entry", "unknown origin %d for sparse matrix\n",
+          return numerics_error("NM_entries", "unknown origin %d for sparse matrix\n",
                                 M->sparse->origin);
         }
       }
       break;
     }
     default:
-      return numerics_error("NM_entry  ", "unknown storageType %d for matrix\n",
+      return numerics_error("NM_entries", "unknown storageType %d for matrix\n",
                             M->storageType);
   }
 
-  if (i > M->size0 - 1) {
-    M->size0 = i + 1;
-  }
-  if (j > M->size1 - 1) {
-    M->size1 = j + 1;
-  }
-
+  M->size0 = size0;
+  M->size1 = size1;
   NM_version_sync(M);
   return 0;
+}
+
+int NM_entry(NumericsMatrix* M, int i, int j, double val) {
+  return NM_entries(M, 1, &i, &j, &val);
 }
 
 int NM_zentry(NumericsMatrix* M, int i, int j, double val, double threshold) {
@@ -2715,7 +2736,11 @@ int NM_insert(NumericsMatrix* A, const NumericsMatrix* const B, const int start_
   }
   /* DEBUG_PRINTF("NM_insert -- B->storageType = %i\n", B->storageType); */
 
-  /* the entries of B are read in its origin storage: B is not modified */
+  /* the entries of B are read in its origin storage (B is not modified), then set in A by
+     one NM_entries */
+  int nnz = 0;
+  int *rows = NULL, *cols = NULL;
+  double* values = NULL;
   switch (B->storageType) {
     case NM_SPARSE: {
       const CSparseMatrix* Bs = NULL;
@@ -2738,30 +2763,42 @@ int NM_insert(NumericsMatrix* A, const NumericsMatrix* const B, const int start_
       const CS_INT* Bp = Bs->p;
       const CS_INT* Bi = Bs->i;
       const double* Bx = Bs->x;
-      if (B->sparse->origin == NSM_TRIPLET) {
+      const int triplet = (B->sparse->origin == NSM_TRIPLET);
+      const int csc = (B->sparse->origin == NSM_CSC);
+      const CS_INT outer = csc ? Bs->n : Bs->m;
+      const CS_INT count = triplet ? Bs->nz : Bp[outer];
+      rows = (int*)malloc((size_t)count * sizeof(int));
+      cols = (int*)malloc((size_t)count * sizeof(int));
+      values = (double*)malloc((size_t)count * sizeof(double));
+      if (triplet) {
         /* entry k: row Bi[k], column Bp[k] */
-        for (CS_INT k = 0; k < Bs->nz; k++)
-          NM_entry(A, (int)Bi[k] + start_i, (int)Bp[k] + start_j, Bx[k]);
+        for (CS_INT k = 0; k < Bs->nz; k++) {
+          rows[nnz] = (int)Bi[k] + start_i;
+          cols[nnz] = (int)Bp[k] + start_j;
+          values[nnz++] = Bx[k];
+        }
       } else {
         /* compressed: Bp indexes the columns (CSC) or the rows (CSR), Bi the other index */
-        const int csc = (B->sparse->origin == NSM_CSC);
-        const CS_INT outer = csc ? Bs->n : Bs->m;
         for (CS_INT o = 0; o < outer; o++)
           for (CS_INT k = Bp[o]; k < Bp[o + 1]; k++) {
-            const int row = (int)(csc ? Bi[k] : o), col = (int)(csc ? o : Bi[k]);
-            NM_entry(A, row + start_i, col + start_j, Bx[k]);
+            rows[nnz] = (int)(csc ? Bi[k] : o) + start_i;
+            cols[nnz] = (int)(csc ? o : Bi[k]) + start_j;
+            values[nnz++] = Bx[k];
           }
       }
       break;
     }
     case NM_SPARSE_BLOCK:
     case NM_DENSE: {
-      /* could be optimized */
-      double val;
+      const size_t count = (size_t)B->size0 * (size_t)B->size1;
+      rows = (int*)malloc(count * sizeof(int));
+      cols = (int*)malloc(count * sizeof(int));
+      values = (double*)malloc(count * sizeof(double));
       for (int i = start_i; i < end_i; ++i) {
         for (int j = start_j; j < end_j; ++j) {
-          val = NM_get_value(B, i - start_i, j - start_j);
-          NM_entry(A, i, j, val);
+          rows[nnz] = i;
+          cols[nnz] = j;
+          values[nnz++] = NM_get_value(B, i - start_i, j - start_j);
         }
       }
       break;
@@ -2771,6 +2808,11 @@ int NM_insert(NumericsMatrix* A, const NumericsMatrix* const B, const int start_
                             B->storageType);
     }
   }
+  int info = NM_entries(A, nnz, rows, cols, values);
+  free(rows);
+  free(cols);
+  free(values);
+  if (info) return info;
   DEBUG_END("NM_insert\n");
   NM_version_sync(A);
   return 0;
