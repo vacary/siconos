@@ -27,6 +27,15 @@
 
 typedef double (*linesearch_fptr)(int n, double theta, double preRHS, search_data*);
 
+/* Solve H d = rhs (in rhs) with the H just computed. keep_H: H is preserved, the LU factors
+   go to a fresh copy of it (before 2026-12-24 the copy made at the first iteration was kept:
+   its factorization flag was reset and the H of the first iteration factorized again). */
+static int newton_solve_descent(NumericsMatrix* H, double* rhs, bool keep_H) {
+  if (keep_H) NM_unpreserve(H);
+  NM_set_LU_factorized(H, false);
+  return NM_LU_solve(keep_H ? NM_preserve(H) : H, rhs, 1);
+}
+
 void newton_LSA(unsigned n, double* z, double* F, int* info, void* data,
                 SolverOptions* options, functions_LSA* functions) {
   /* size of the problem */
@@ -245,8 +254,7 @@ void newton_LSA(unsigned n, double* z, double* F, int* info, void* data,
       NV_copy((int)n, F_merit, workV1);
       NV_scal((int)n, -1.0, workV1);
       // info_dir_search = NM_gesv(H, workV1, params->keep_H);
-      NM_set_LU_factorized(H, false);
-      info_dir_search = NM_LU_solve(params->keep_H ? NM_preserve(H) : H, workV1, 1);
+      info_dir_search = newton_solve_descent(H, workV1, params->keep_H);
     }
     /**************************************************************************
      * END COMPUTATION DESCENT DIRECTION
@@ -297,8 +305,7 @@ void newton_LSA(unsigned n, double* z, double* F, int* info, void* data,
         NV_copy((int)n, F_merit, workV1);
         NV_scal((int)n, -1.0, workV1);
         // info_dir_search = NM_gesv(H, workV1, params->keep_H);
-        NM_set_LU_factorized(H, false);
-        info_dir_search = NM_LU_solve(params->keep_H ? NM_preserve(H) : H, workV1, 1);
+        info_dir_search = newton_solve_descent(H, workV1, params->keep_H);
 
         if (log_hdf5) {
           SN_LOG_SCALAR(log_hdf5, SN_logh5_scalar_integer(info_dir_search,

@@ -261,6 +261,10 @@ int gfc3d_compute_error_r(GlobalFrictionContactProblem* problem, double* reactio
   int info_cholesky = NM_Cholesky_solve(NM_preserve(M), tmp, 1);
   if (info_cholesky) {
     numerics_error_log("gfc3d_compute_error_r", "NM_Cholesky_solve failed, we switch to LU");
+    /* a fresh copy of M and the right-hand side again: the failed Cholesky left a partial
+       factor in the preserved copy, and tmp was not q any more (before 2026-12-24) */
+    NM_unpreserve(M);
+    cblas_dcopy_msan((int)n, q, 1, tmp, 1);
     int info_lu = NM_LU_solve(NM_preserve(M), tmp, 1);
     if (info_lu) {
       numerics_error_log("gfc3d_compute_error_r", "NM_LU_solve failed");

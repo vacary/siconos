@@ -1,16 +1,18 @@
-# Numerics framework: solver registry, error codes, generic NSGS
+# Numerics framework: solver registry, error codes, generic NSGS, matrix storage versions
 
 Infrastructure shared by the problem classes of numerics: how solvers are registered and found
 (`numerics/src/utils/solver_registry.{h,c}`), the error codes and check macros
 (`numerics/src/utils/numerics_errors.{h,c}`), and the generic Gauss–Seidel loop
 (`numerics/src/NonSmoothSolvers/nsgs_generic.h`, `nsgs_local_problem.{h,c}`). The last section
-lists the refactoring proposals of November 2026 and what became of them.
+lists the refactoring proposals of November 2026 and what became of them. The section on matrix
+storage versions gives the rules of the storages of a `NumericsMatrix`.
 
 Contents:
 
 - [Solver registry](#solver-registry)
 - [Error codes and check macros](#error-codes)
 - [Generic NSGS](#generic-nsgs)
+- [Matrix storage versions](#storage-versions)
 - [Refactoring proposals (2026-11)](#refactoring-proposals)
 
 <a id="solver-registry"></a>
@@ -164,6 +166,41 @@ the NSGS loops build their local problems themselves (for `NM_SPARSE` M, once, s
 Adapters for FC2D and rolling FC3D; an OpenMP sweep over independent blocks; selection of the
 local solver from the problem; `fc3d_nsgs` itself on `nsgs_solve` once the overhead of the
 callbacks is measured on the FCLIB collections.
+
+<a id="storage-versions"></a>
+
+## Matrix storage versions
+
+A `NumericsMatrix` may hold several storages of the same matrix: dense (`M->dense`), sparse
+block (`M->sparse_block`) and, in `M->sparse`, a triplet, a half triplet (one triangle of a
+symmetric matrix), a CSC and a CSR, plus caches (the CSC transpose `trans_csc`, the diagonal
+positions `diag_indx`). Each storage has a version (`linalg/NumericsMatrix.c`,
+`NumericsSparseMatrix.c`):
+
+- the storage of highest version holds the values: `M->storageType` and `M->sparse->origin`
+  name it (`NM_version_sync`). `NM_triplet`, `NM_csc`, `NM_csr`, `NM_half_triplet` rebuild a
+  storage that is missing or older, and give it the version it was built from;
+- **every in-place write increments the version of the storage written**
+  (`NSM_inc_version(M->sparse, NSM_CSC)` after writing `NM_csc(M)->x`, `NM_inc_version` for
+  dense and SBM): the other storages are then rebuilt when read. `NM_entry`, `NM_zentry`,
+  `NM_add_to_diag3/5`, `NM_insert`, `NM_gemm`, `NM_clear_cone_matrix_H`,
+  `NM_inverse_diagonal_block_matrix_in_place` do it;
+- a tie (a storage derived from another one has its version) keeps the current origin; a half
+  triplet becomes the origin only when it is the only storage of that version
+  (`NSM_latest_id`). Before 2026-12-24 the order TRIPLET > HALF_TRIPLET > CSC > CSR decided
+  ties: deriving a half triplet (MUMPS LDLᵀ) from a CSC matrix made it the origin, and
+  `NM_triplet`, `NM_get_value`, `NM_to_dense` then saw one triangle;
+- caches: `trans_csc` records the CSC version it was computed from (`NM_csc_trans` recomputes
+  it after an in-place write of the CSC); `diag_indx` (positions in the CSC values) is freed
+  with the CSC or the CSR;
+- factorizations are not versioned: the flags (`NM_set_LU_factorized`, …) and the preserved
+  copy (`NM_preserve`) must be reset by whoever changes the values (`NM_gemm` and `NM_to_dense`
+  into an existing matrix do it; `NM_unpreserve`). Tying the factors to the versions is the
+  next step (one recorded version per factorization).
+
+Python: `set_matrix_*_new` shares the numpy/scipy buffers: the problem wrappers drop the
+derived storages and the factors of M and H at each solve (`reset_wrapped_matrix`), because an
+in-place change of the array is not versioned.
 
 <a id="refactoring-proposals"></a>
 

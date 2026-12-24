@@ -99,6 +99,7 @@ struct NumericsSparseMatrix {
   /**< solver-specific parameters */
 
   NumericsDataVersion versions[5];
+  NumericsDataVersion trans_csc_version; /**< version of the csc trans_csc was computed from */
 };
 
 /** Initialize the fields of a NumericsSparseMatrix
@@ -329,7 +330,9 @@ void NSM_reset_versions(NumericsSparseMatrix* M);
  */
 void NSM_reset_version(NumericsSparseMatrix* M, NSM_t type);
 
-/** Get the NumericsSparseOrigin with the latest version.
+/** Get the NumericsSparseOrigin with the latest version. Among storages of the same
+ *  (highest) version: the current origin if it is one of them, else a full storage (TRIPLET,
+ *  CSC, CSR in this order), the half triplet only when it is the only one.
  *
  *  \param M the NumericsSparseMatrix
  *  \return the NumericsSparseOrigin.

@@ -229,6 +229,7 @@ NumericsMatrix* NM_eye(int size) {
 
 NumericsMatrix* NM_scalar(int size, double s) {
   NumericsMatrix* M = NM_create(NM_SPARSE, size, size);
+  NSM_free(M->sparse); /* the empty one of NM_create (leaked before 2026-12-24) */
   M->sparse = NSM_triplet_scalar(size, s);
   return M;
 }
@@ -443,6 +444,15 @@ void NM_clearHalfTriplet(NumericsMatrix* A) {
   }
 }
 
+/* The diagonal indices (NSM_diag_indices) are positions in the CSC (or CSR) values: they go
+   with it */
+static void NM_clear_diag_indices(NumericsMatrix* A) {
+  if (A->sparse && A->sparse->diag_indx) {
+    free(A->sparse->diag_indx);
+    A->sparse->diag_indx = NULL;
+  }
+}
+
 void NM_clearCSC(NumericsMatrix* A) {
   if (A->sparse) {
     if (A->sparse->csc) {
@@ -450,6 +460,7 @@ void NM_clearCSC(NumericsMatrix* A) {
     }
     A->sparse->csc = NULL;
     NSM_reset_version(A->sparse, NSM_CSC);
+    NM_clear_diag_indices(A);
   }
 }
 
@@ -459,8 +470,8 @@ void NM_clearCSCTranspose(NumericsMatrix* A) {
       cs_spfree(A->sparse->trans_csc);
     }
     A->sparse->trans_csc = NULL;
+    NDV_reset(&A->sparse->trans_csc_version);
   }
-  /* no version for csc transpose as it is a terminal format */
 }
 
 void NM_clearCSR(NumericsMatrix* A) {
@@ -470,6 +481,7 @@ void NM_clearCSR(NumericsMatrix* A) {
     }
     A->sparse->csr = NULL;
     NSM_reset_version(A->sparse, NSM_CSR);
+    NM_clear_diag_indices(A);
   }
 }
 
@@ -747,6 +759,18 @@ RawNumericsMatrix* NM_unpreserve(NumericsMatrix* A) {
     A->destructible = A;
   }
   return A;
+}
+
+/* The values of A were replaced: its factors (preserved copy, factorization flags, inverse
+   in place) no longer correspond to them. */
+static void NM_drop_factors(NumericsMatrix* A) {
+  NM_unpreserve(A);
+  if (A->internalData) {
+    A->internalData->isLUfactorized = false;
+    A->internalData->isCholeskyfactorized = false;
+    A->internalData->isLDLTfactorized = false;
+    A->internalData->isInversed = false;
+  }
 }
 
 void NM_set_LU_factorized(NumericsMatrix* A, bool flag) {
@@ -1263,14 +1287,16 @@ double NM_get_value(const NumericsMatrix* const M, int i, int j) {
           break;
         }
         case NSM_HALF_TRIPLET: {
-          assert(M->sparse->triplet);
-          assert(i < M->sparse->triplet->m);
-          assert(j < M->sparse->triplet->n);
-          CS_INT* Mi = M->sparse->triplet->i;
-          CS_INT* Mp = M->sparse->triplet->p;
-          double* Mx = M->sparse->triplet->x;
+          /* the half triplet (it was the triplet before 2026-12-24) */
+          const CSparseMatrix* T = M->sparse->half_triplet;
+          assert(T);
+          assert(i < T->m);
+          assert(j < T->n);
+          CS_INT* Mi = T->i;
+          CS_INT* Mp = T->p;
+          double* Mx = T->x;
 
-          for (int idx = 0; idx < M->sparse->triplet->nz; idx++) {
+          for (int idx = 0; idx < T->nz; idx++) {
             if ((Mi[idx] == i && Mp[idx] == j) || (Mi[idx] == j && Mp[idx] == i)) {
               return Mx[idx];
             }
@@ -1316,15 +1342,19 @@ double NM_get_value(const NumericsMatrix* const M, int i, int j) {
   return 0.0;
 }
 
+/* The storage written gets a new version (none before 2026-12-24: a CSC or CSR built
+   before kept the old values, and NM_insert into a CSC matrix lost the block) */
 int NM_entry(NumericsMatrix* M, int i, int j, double val) {
   switch (M->storageType) {
     case NM_DENSE: {
       // column major
       M->dense[i + j * M->size0] = val;
+      NM_inc_version(M, NM_DENSE);
       break;
     }
     case NM_SPARSE_BLOCK: {
       CHECK_RETURN(SBM_entry(M->sparse_block, i, j, val));
+      NM_inc_version(M, NM_SPARSE_BLOCK);
       break;
     }
     case NM_SPARSE: {
@@ -1333,17 +1363,21 @@ int NM_entry(NumericsMatrix* M, int i, int j, double val) {
         case NSM_TRIPLET: {
           assert(M->sparse->triplet);
           CHECK_RETURN(CSparseMatrix_entry(M->sparse->triplet, (CS_INT)i, (CS_INT)j, val));
+          NSM_inc_version(M->sparse, NSM_TRIPLET);
           break;
         }
         case NSM_HALF_TRIPLET: {
+          /* into the half triplet (it was the triplet before 2026-12-24) */
           assert(M->sparse->half_triplet);
-          CHECK_RETURN(
-              CSparseMatrix_symmetric_entry(M->sparse->triplet, (CS_INT)i, (CS_INT)j, val));
+          CHECK_RETURN(CSparseMatrix_symmetric_entry(M->sparse->half_triplet, (CS_INT)i,
+                                                     (CS_INT)j, val));
+          NSM_inc_version(M->sparse, NSM_HALF_TRIPLET);
           break;
         }
         case NSM_CSC: {
           assert(M->sparse->csc);
           CHECK_RETURN(CSparseMatrix_entry(NM_triplet(M), (CS_INT)i, (CS_INT)j, val));
+          NSM_inc_version(M->sparse, NSM_TRIPLET);
           M->sparse->origin = NSM_TRIPLET;
           NM_clearCSC(M);
           NM_csc(M);
@@ -1407,8 +1441,8 @@ int NM_zentry(NumericsMatrix* M, int i, int j, double val, double threshold) {
         }
         case NSM_HALF_TRIPLET: {
           assert(M->sparse->half_triplet);
-          insertion = (int)(1 - CSparseMatrix_symmetric_zentry(M->sparse->triplet, i, j, val,
-                                                               threshold));
+          insertion = (int)(1 - CSparseMatrix_symmetric_zentry(M->sparse->half_triplet, i, j,
+                                                               val, threshold));
           NSM_inc_version(M->sparse, NSM_HALF_TRIPLET);
           break;
         }
@@ -1677,9 +1711,13 @@ NumericsMatrix* NM_copy_to_sparse(const NumericsMatrix* A, double threshold) {
 }
 
 int NM_to_dense(NumericsMatrix* A, NumericsMatrix* B) {
+  /* the values of B are replaced (when A == B only the storage changes, but dense factors
+     would be read in the new dense values) */
+  if (A != B || A->storageType != NM_DENSE) NM_drop_factors(B);
   if (!B->dense) {
     B->dense = NV_calloc(A->size0 * A->size1);
-  } else if (B->size0 != A->size0 || B->size0 != A->size0) {
+  } else if (B->size0 != A->size0 || B->size1 != A->size1) {
+    /* size1 was not compared before 2026-12-24 */
     free(B->dense);
     B->dense = NV_calloc(A->size0 * A->size1);
   }
@@ -1893,8 +1931,7 @@ CSparseMatrix* NM_half_triplet(NumericsMatrix* A) {
         NM_clearCSR(A);
         NM_clearCSCTranspose(A);
 
-        A->sparse->origin = NSM_HALF_TRIPLET;
-
+        /* a half triplet (one triangle) is never made the origin by its construction */
         A->sparse->half_triplet = cs_spalloc(0, 0, 1, 1, 1);
 
         numerics_error_log("NM_half_triplet", "conversion from dense is not implemented");
@@ -1909,8 +1946,7 @@ CSparseMatrix* NM_half_triplet(NumericsMatrix* A) {
         NM_clearCSR(A);
         NM_clearCSCTranspose(A);
 
-        A->sparse->origin = NSM_HALF_TRIPLET;
-
+        /* a half triplet (one triangle) is never made the origin by its construction */
         A->sparse->half_triplet = cs_spalloc(0, 0, 1, 1, 1);
 
         assert(A->sparse_block);
@@ -2063,15 +2099,18 @@ CSparseMatrix* NM_csc(NumericsMatrix* A) {
 }
 
 CSparseMatrix* NM_csc_trans(NumericsMatrix* A) {
-  if (!numericsSparseMatrix(A)->trans_csc) {
-    assert(A->sparse);
-    A->sparse->trans_csc = cs_transpose(NM_csc(A), 1); /* value = 1
-                                                        * ->
-                                                        * allocation */
+  /* the transpose is recomputed when the CSC changed since (a new CSC, or values written in
+     place with NSM_inc_version(CSC): the transpose was never recomputed before 2026-12-24) */
+  CSparseMatrix* csc = NM_csc(A);
+  if (!csc) return NULL;
+  NumericsSparseMatrix* S = A->sparse;
+  if (S->trans_csc && NDV_value(&S->trans_csc_version) != NSM_version(S, NSM_CSC))
+    NM_clearCSCTranspose(A);
+  if (!S->trans_csc) {
+    S->trans_csc = cs_transpose(csc, 1); /* 1: values */
+    NDV_set_value(&S->trans_csc_version, NSM_version(S, NSM_CSC));
   }
-
-  // NM_version_sync(A);
-  return A->sparse->trans_csc;
+  return S->trans_csc;
 }
 
 CSparseMatrix* NM_csr(NumericsMatrix* A) {
@@ -2080,8 +2119,6 @@ CSparseMatrix* NM_csr(NumericsMatrix* A) {
 
   if (numericsSparseMatrix(A)->csr &&
       (NM_max_version(A) > NSM_version(numericsSparseMatrix(A), NSM_CSR))) {
-    printf("clear CSR\n");
-
     NM_clearCSR(A);
   }
 
@@ -2095,11 +2132,12 @@ CSparseMatrix* NM_csr(NumericsMatrix* A) {
         NSM_set_version(A->sparse, NSM_CSR, NSM_version(A->sparse, NSM_TRIPLET));
         break;
       }
-        /* MB: there was a bug here */
-        /*    case NSM_CSR:*/
       case NSM_CSC: {
-        A->sparse->csr = NM_csc_to_csr(NM_csr(A));
-        NSM_set_version(A->sparse, NSM_CSC, NSM_version(A->sparse, NSM_CSC));
+        /* from the CSC (before 2026-12-24: NM_csr(A) again, an infinite recursion, and the
+           version set was the CSC one) */
+        assert(A->sparse->csc);
+        A->sparse->csr = NM_csc_to_csr(A->sparse->csc);
+        NSM_set_version(A->sparse, NSM_CSR, NSM_version(A->sparse, NSM_CSC));
         break;
       }
       case NSM_HALF_TRIPLET: {
@@ -2117,7 +2155,7 @@ CSparseMatrix* NM_csr(NumericsMatrix* A) {
 
   assert(NSM_version(A->sparse, NSM_TRIPLET) <= NSM_version(A->sparse, NSM_CSR));
 
-  assert(NSM_version(A->sparse, NSM_CSR) <= NSM_version(A->sparse, NSM_CSR));
+  assert(NSM_version(A->sparse, NSM_CSC) <= NSM_version(A->sparse, NSM_CSR));
 
   NM_version_sync(A);
   return A->sparse->csr;
@@ -2125,6 +2163,8 @@ CSparseMatrix* NM_csr(NumericsMatrix* A) {
 
 /* Numerics Matrix wrapper  for y <- alpha A x + beta y */
 void NM_csc_alloc(NumericsMatrix* A, CS_INT nzmax) {
+  numericsSparseMatrix(A);
+  NM_clearCSC(A); /* a former CSC was leaked before 2026-12-24 */
   numericsSparseMatrix(A)->csc = cs_spalloc(A->size0, A->size1, nzmax, 1, 0);
 }
 
@@ -2137,6 +2177,8 @@ void NM_csc_empty_alloc(NumericsMatrix* A, CS_INT nzmax) {
 }
 
 void NM_triplet_alloc(NumericsMatrix* A, CS_INT nzmax) {
+  numericsSparseMatrix(A);
+  NM_clearTriplet(A); /* a former triplet was leaked before 2026-12-24 */
   numericsSparseMatrix(A)->triplet = cs_spalloc(A->size0, A->size1, nzmax, 1, 1);
   numericsSparseMatrix(A)->origin = NSM_TRIPLET;
 }
@@ -2758,8 +2800,8 @@ void NM_update_size(NumericsMatrix* A) {
           break;
         }
         case NSM_CSR: {
-          A->size0 = (int)A->sparse->csc->m;
-          A->size1 = (int)A->sparse->csc->n;
+          A->size0 = (int)A->sparse->csr->m; /* csc before 2026-12-24 */
+          A->size1 = (int)A->sparse->csr->n;
           break;
         }
         case NSM_TRIPLET: {
@@ -3953,6 +3995,16 @@ int NM_gemm(const double alpha, NumericsMatrix* A, NumericsMatrix* B, const doub
   } else {
     storageType = A->storageType;
   }
+  /* C gets new values: its factors are dropped, the version of its new storage is above
+     every former one and the choice of sparse linear solvers is kept (before 2026-12-24 the
+     dense path kept the factorization flags, the SBM and sparse paths restarted the versions
+     at 0 and dropped the solver choice) */
+  const version_t C_version = NM_max_version(C) + 1;
+  const bool C_has_solver = C->sparse && C->sparse->linearSolverParams;
+  const NSM_linear_solver C_solver = C_has_solver ? C->sparse->linearSolverParams->solver : 0;
+  const NSM_linear_solver C_LDLT_solver =
+      C_has_solver ? C->sparse->linearSolverParams->LDLT_solver : 0;
+  NM_drop_factors(C);
   switch (storageType) {
     case NM_DENSE: {
       assert(A->dense);
@@ -3964,6 +4016,7 @@ int NM_gemm(const double alpha, NumericsMatrix* A, NumericsMatrix* B, const doub
       NM_clearSparseBlock(C);
       NM_clearSparseStorage(C);
       C->storageType = storageType;
+      NM_set_version(C, NM_DENSE, C_version);
       break;
     }
     case NM_SPARSE_BLOCK: {
@@ -3989,6 +4042,7 @@ int NM_gemm(const double alpha, NumericsMatrix* A, NumericsMatrix* B, const doub
       C->size0 = A->size0;
       C->size1 = B->size1;
       C->storageType = storageType;
+      NM_set_version(C, NM_SPARSE_BLOCK, C_version);
       break;
     }
     case NM_SPARSE: {
@@ -4036,12 +4090,18 @@ int NM_gemm(const double alpha, NumericsMatrix* A, NumericsMatrix* B, const doub
       C->size0 = (int)C->sparse->csc->m;
       C->size1 = (int)C->sparse->csc->n;
       numericsSparseMatrix(C)->origin = NSM_CSC;
+      NSM_set_version(C->sparse, NSM_CSC, C_version);
       break;
     }
     default: {
       assert(0 && "NM_gemm unknown storageType");
     }
   }
+  if (C_has_solver) {
+    NSM_linearSolverParams(C)->solver = C_solver;
+    NSM_linearSolverParams(C)->LDLT_solver = C_LDLT_solver;
+  }
+  NM_version_sync(C);
 #ifdef SICONOS_HAS_MPI
   NM_MPI_copy(A, C);
 #endif
@@ -5255,7 +5315,8 @@ int NM_posv_expert(NumericsMatrix* A, double* b, unsigned keep) {
         DEBUG_PRINTF("iwork and dwork are initialized with size %i and %i\n",
                      A->size0 * A->size1, A->size0);
 
-        if (!NM_internalData(A)->isLUfactorized) {
+        /* Cholesky factors: the Cholesky flag (the LU flag before 2026-12-24) */
+        if (!NM_internalData(A)->isCholeskyfactorized) {
           numerics_printf_verbose(2, "NM_posv_expert, we compute factors and keep them");
           DEBUG_PRINT("Start to call DPOTRF for NM_DENSE storage\n");
           // cblas_dcopy_msan(A->size0*A->size1, A->dense, 1, wkspace, 1);
@@ -5280,7 +5341,7 @@ int NM_posv_expert(NumericsMatrix* A, double* b, unsigned keep) {
             return info;
           }
 
-          NM_internalData(A)->isLUfactorized = true;
+          NM_internalData(A)->isCholeskyfactorized = true;
         }
         DEBUG_PRINT("Start to call DPOTRS for NM_DENSE storage\n");
         numerics_printf_verbose(2, "NM_posv_expert, we solve with given factors");
@@ -6399,6 +6460,8 @@ int NM_inverse_diagonal_block_matrix_in_place(NumericsMatrix* A) {
       assert(A->sparse_block);
       info = SBM_inverse_diagonal_block_matrix_in_place(A->sparse_block, ipiv);
       NM_internalData(A)->isInversed = true;
+      /* values changed in place: storages built from the SBM before are rebuilt */
+      NM_inc_version(A, NM_SPARSE_BLOCK);
       break;
     }
     default:
@@ -6883,6 +6946,9 @@ int NM_compute_balancing_matrices(NumericsMatrix* A, double tol, int itermax,
     for (int i = 0; i < size1; i++) {
       D_C_x[i] = 1.0 / sqrt(D_C_x[i]);
     }
+    /* triplet values written in place */
+    NSM_inc_version(D_R->sparse, NSM_TRIPLET);
+    NSM_inc_version(D_C->sparse, NSM_TRIPLET);
 
     /* Update balancing matrix */
     /* NM_gemm(1.0, D1_k, D_R, 0.0, D1_tmp); */
@@ -6897,6 +6963,12 @@ int NM_compute_balancing_matrices(NumericsMatrix* A, double tol, int itermax,
     for (int i = 0; i < size1; i++) {
       D2_k_x[i] = D2_k_x[i] * D_C_x[i];
     }
+    /* triplet values written in place (a CSC of D1, D2 built before was kept, without a
+       version increment, before 2026-12-24) */
+    NSM_inc_version(D1_k->sparse, NSM_TRIPLET);
+    NSM_inc_version(D2_k->sparse, NSM_TRIPLET);
+    NM_version_sync(D1_k);
+    NM_version_sync(D2_k);
 
     /* NM_display(D1_k); */
     /* DEBUG_PRINTF("D1_k ");NV_display(NM_triplet(D1_k)->x, size); */
@@ -7064,8 +7136,13 @@ void NM_clear_cone_matrix_H(NumericsMatrix* H, int n_cones_to_clear, int* cones_
       if (H->sparse->origin == NSM_CSC) {
         NM_triplet(H);
         H->sparse->origin = NSM_TRIPLET;
-        NM_clearCSC(H);
       }
+      /* the triplet is edited in place: the storages derived from it are dropped (a CSC was
+         kept when the origin was the triplet before 2026-12-24) */
+      NM_clearCSC(H);
+      NM_clearCSCTranspose(H);
+      NM_clearCSR(H);
+      NM_clearHalfTriplet(H);
 
       if (H->sparse->origin == NSM_TRIPLET) {
         CSparseMatrix* H_triplet = H->sparse->triplet;
@@ -7138,9 +7215,10 @@ void NM_clear_cone_matrix_H(NumericsMatrix* H, int n_cones_to_clear, int* cones_
           }
         }
 
+        NSM_inc_version(H->sparse, NSM_TRIPLET);
+        H->size0 -= 3 * n_cones_to_clear; /* before NM_csc, which checks the size */
         NM_csc(H);
         H->sparse->origin = NSM_CSC;
-        H->size0 -= 3 * n_cones_to_clear;
       } else
         assert(0 &&
                "NM_clear_cone_matrix_H supports only NSM_TRIPLET and NSM_CSC, or unknown "

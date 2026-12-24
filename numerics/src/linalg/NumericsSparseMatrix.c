@@ -59,18 +59,31 @@ void NSM_inc_version(NumericsSparseMatrix* M, NSM_t type) {
   NSM_set_version(M, type, new_version);
 }
 
-/* internal compare function */
-static inline NSM_t nsm_max(const NumericsSparseMatrix* M, NSM_t type1, NSM_t type2) {
-  return NSM_version(M, type2) > NSM_version(M, type1) ? type2 : type1;
-}
-
+/* The storage of highest version. A storage derived from another one gets its version, so
+   several storages often share the highest version; the choice among them (the origin, on
+   which the in-place writes and NSM_data act) is:
+   - the current origin, when it has the highest version: deriving a storage does not change
+     the origin (before 2026-12-24 the order TRIPLET > HALF_TRIPLET > CSC > CSR decided: a
+     triplet or a half triplet built from a CSC matrix became its origin, and the indices
+     of NSM_diag_indices, positions in the CSC, were applied to the triplet values);
+   - otherwise a full storage (TRIPLET, CSC, CSR in this order), the half triplet (one triangle
+     of a symmetric matrix) only when it is the only storage of the highest version. */
 NSM_t NSM_latest_id(const NumericsSparseMatrix* M) {
   if (!M) {
     numerics_error_log("NSM_latest_id", "Null pointer Matrix");
     return NSM_UNKNOWN;
   }
+  const NSM_t full[3] = {NSM_TRIPLET, NSM_CSC, NSM_CSR};
+  version_t vmax = NSM_version(M, NSM_HALF_TRIPLET);
+  for (int k = 0; k < 3; k++)
+    if (NSM_version(M, full[k]) > vmax) vmax = NSM_version(M, full[k]);
 
-  return (nsm_max(M, nsm_max(M, nsm_max(M, NSM_TRIPLET, NSM_HALF_TRIPLET), NSM_CSC), NSM_CSR));
+  if (M->origin != NSM_UNKNOWN && NSM_version(M, M->origin) == vmax &&
+      M->origin != NSM_HALF_TRIPLET)
+    return M->origin;
+  for (int k = 0; k < 3; k++)
+    if (NSM_version(M, full[k]) == vmax) return full[k];
+  return NSM_HALF_TRIPLET;
 }
 
 version_t NSM_max_version(const NumericsSparseMatrix* M) {
@@ -103,6 +116,7 @@ void NSM_reset_versions(NumericsSparseMatrix* M) {
   NSM_reset_version(M, NSM_HALF_TRIPLET);
   NSM_reset_version(M, NSM_CSC);
   NSM_reset_version(M, NSM_CSR);
+  NDV_reset(&M->trans_csc_version);
 }
 
 void NSM_version_sync(NumericsSparseMatrix* M) {
@@ -222,7 +236,7 @@ int NSM_version_copy(const NumericsSparseMatrix* const A, NumericsSparseMatrix* 
       break;
     }
     case NSM_CSC: {
-      NSM_set_version(B, NSM_CSC, NSM_version(B, NSM_CSC));
+      NSM_set_version(B, NSM_CSC, NSM_version(A, NSM_CSC));
       break;
     }
     default: {
@@ -861,9 +875,15 @@ CS_INT* NSM_diag_indices(NumericsMatrix* M) {
         }
       }
       Np[M->size0] = Ap[M->size0] + inc;
+      /* the new CSC (with the missing diagonal entries) replaces every storage: the indices
+         are kept through the clear, and the version is above the former ones */
+      const version_t v = NSM_max_version(A) + 1;
+      A->diag_indx = NULL;
       NM_clearSparseStorage(M);
+      A->diag_indx = indices;
       A->origin = NSM_CSC;
       A->csc = newMat;
+      NSM_set_version(A, NSM_CSC, v);
       DEBUG_EXPR(NM_display(M););
       break;
     }

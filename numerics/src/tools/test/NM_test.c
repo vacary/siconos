@@ -3508,6 +3508,207 @@ static int test_NM_add_to_diag_versions(void) {
   return info;
 }
 
+/* 4 x 4 symmetric matrix (full storage), NM_SPARSE with only a CSC, as from python or
+   NM_add (origin CSC, version 1) */
+static const double version_test_values[16] = {4, 1, 0, 0.5, 1,   5, 2, 0,
+                                               0, 2, 6, 1,   0.5, 0, 1, 7};
+static NumericsMatrix* version_test_csc_matrix(void) {
+  const int n = 4;
+  CSparseMatrix* T = cs_spalloc(n, n, n * n, 1, 1);
+  for (int j = 0; j < n; j++)
+    for (int i = 0; i < n; i++)
+      if (version_test_values[i + n * j] != 0.0)
+        CSparseMatrix_entry(T, i, j, version_test_values[i + n * j]);
+  NumericsMatrix* M = NM_create(NM_SPARSE, n, n);
+  M->sparse->csc = cs_compress(T);
+  cs_spfree(T);
+  M->sparse->origin = NSM_CSC;
+  NSM_inc_version(M->sparse, NSM_CSC);
+  return M;
+}
+
+/* max |M - expected| over the entries, read through NM_get_value and the dense copy */
+static double version_test_diff(NumericsMatrix* M, const double* expected) {
+  const int n = M->size0;
+  double d = 0.0;
+  for (int j = 0; j < n; j++)
+    for (int i = 0; i < n; i++) d = fmax(d, fabs(NM_get_value(M, i, j) - expected[i + n * j]));
+  NumericsMatrix* D = NM_create_with_data(NM_DENSE, n, n, NV_calloc(n * n));
+  NM_to_dense(M, D);
+  for (int k = 0; k < n * n; k++) d = fmax(d, fabs(D->dense[k] - expected[k]));
+  NM_free(D);
+  return d;
+}
+
+/* Storage versions and caches (latent defects fixed on 2026-12-24) */
+static int test_NM_version_sync_latent(void) {
+  printf(
+      "========= start Numerics tests for NumericsMatrix (test_NM_version_sync_latent) ===\n");
+  const int n = 4;
+  int info = 0;
+  double expected[16];
+
+  /* 1. NM_csr of a CSC matrix (infinite recursion before) */
+  {
+    NumericsMatrix* M = version_test_csc_matrix();
+    CSparseMatrix* csr = NM_csr(M);
+    double d = 0.0;
+    for (CS_INT i = 0; i < n; i++)
+      for (CS_INT k = csr->p[i]; k < csr->p[i + 1]; k++)
+        d = fmax(d, fabs(csr->x[k] - version_test_values[i + n * csr->i[k]]));
+    printf("NM_csr of a CSC matrix: max error %e, CSR version %d CSC version %d\n", d,
+           (int)NSM_version(M->sparse, NSM_CSR), (int)NSM_version(M->sparse, NSM_CSC));
+    if (d > 0.0 || NSM_version(M->sparse, NSM_CSR) != NSM_version(M->sparse, NSM_CSC))
+      info = 1;
+    NM_free(M);
+  }
+
+  /* 2. the CSC transpose follows in-place writes of the CSC (NSM_inc_version) */
+  {
+    NumericsMatrix* M = version_test_csc_matrix();
+    NM_csc_trans(M);
+    CSparseMatrix* C = NM_csc(M);
+    for (CS_INT k = 0; k < C->p[n]; k++) C->x[k] *= 2.0;
+    NSM_inc_version(M->sparse, NSM_CSC);
+    CSparseMatrix* Ct = NM_csc_trans(M);
+    double d = 0.0;
+    for (CS_INT j = 0; j < n; j++) /* column j of the transpose = row j of M */
+      for (CS_INT k = Ct->p[j]; k < Ct->p[j + 1]; k++)
+        d = fmax(d, fabs(Ct->x[k] - 2.0 * version_test_values[j + n * Ct->i[k]]));
+    printf("NM_csc_trans after an in-place write: max error %e\n", d);
+    if (d > 0.0) info = 1;
+    NM_free(M);
+  }
+
+  /* 3. deriving storages keeps the origin: a triplet and a half triplet built from the CSC,
+     then NM_add_to_diag3 (indices in the CSC) and NM_get_value / NM_to_dense */
+  {
+    NumericsMatrix* M = version_test_csc_matrix();
+    NM_triplet(M);
+    NM_half_triplet(M);
+    int origin_ok = (M->sparse->origin == NSM_CSC);
+    NM_add_to_diag3(M, 1.0); /* diagonal indices computed on the CSC */
+    NM_triplet(M);           /* rebuilt from the new CSC, same version */
+    NM_add_to_diag3(M, 1.0); /* the cached indices must be applied to the CSC again */
+    for (int k = 0; k < n * n; k++) expected[k] = version_test_values[k];
+    for (int i = 0; i < n; i++) expected[i + n * i] += 2.0;
+    double d = version_test_diff(M, expected);
+    printf("origin kept by derived storages: %d, add_to_diag3 twice: max error %e\n",
+           origin_ok, d);
+    if (!origin_ok || d > 0.0) info = 1;
+    NM_free(M);
+  }
+
+  /* 4. NM_entry into a CSC matrix whose CSR exists, NM_insert into a CSC matrix */
+  {
+    NumericsMatrix* M = version_test_csc_matrix();
+    NM_csr(M);
+    NM_entry(M, 0, 2, 9.0);
+    for (int k = 0; k < n * n; k++) expected[k] = version_test_values[k];
+    expected[0 + n * 2] = 9.0;
+    double d = version_test_diff(M, expected);
+    CSparseMatrix* csr = NM_csr(M);
+    for (CS_INT i = 0; i < n; i++)
+      for (CS_INT k = csr->p[i]; k < csr->p[i + 1]; k++)
+        d = fmax(d, fabs(csr->x[k] - expected[i + n * csr->i[k]]));
+    printf("NM_entry into a CSC matrix (CSR built before): max error %e\n", d);
+    if (d > 0.0) info = 1;
+    NM_free(M);
+
+    /* into a zero entry: on a triplet, NM_entry appends (entries summed by the compression) */
+    M = version_test_csc_matrix();
+    NumericsMatrix* B = NM_create_with_data(NM_DENSE, 1, 1, NV_calloc(1));
+    B->dense[0] = 10.0;
+    NM_insert(M, B, 2, 0);
+    for (int k = 0; k < n * n; k++) expected[k] = version_test_values[k];
+    expected[2 + n * 0] = 10.0;
+    CSparseMatrix* C = NM_csc(M);
+    d = version_test_diff(M, expected);
+    for (CS_INT j = 0; j < n; j++)
+      for (CS_INT k = C->p[j]; k < C->p[j + 1]; k++)
+        d = fmax(d, fabs(C->x[k] - expected[C->i[k] + n * j]));
+    printf("NM_insert into a CSC matrix: max error %e\n", d);
+    if (d > 0.0) info = 1;
+    NM_free(B);
+    NM_free(M);
+  }
+
+  /* 5. NM_gemm into a sparse C: versions above the former ones, solver choice kept */
+  {
+    NumericsMatrix* A = version_test_csc_matrix();
+    NumericsMatrix* C = version_test_csc_matrix();
+    /* a solver other than the default (the params are recreated with the default) */
+    NSM_linear_solver other =
+        NSM_default_linear_solver() == NSM_CSPARSE ? NSM_KLU : NSM_CSPARSE;
+    if (!NSM_linear_solver_is_available(other)) other = NSM_CSPARSE;
+    NSM_linearSolverParams(C)->solver = other;
+    NSM_inc_version(C->sparse, NSM_CSC);
+    NSM_inc_version(C->sparse, NSM_CSC);
+    const version_t before = NSM_version(C->sparse, NSM_CSC);
+    NSM_linear_solver solver = NSM_linearSolverParams(C)->solver;
+    NM_gemm(1.0, A, A, 0.0, C);
+    const version_t after = NSM_max_version(C->sparse);
+    int ok = after > before && NSM_linearSolverParams(C)->solver == solver;
+    printf("NM_gemm into a sparse C: version %d -> %d, solver kept %d\n", (int)before,
+           (int)after, NSM_linearSolverParams(C)->solver == solver);
+    if (!ok) info = 1;
+    NM_free(A);
+    NM_free(C);
+  }
+
+  /* 6. NM_posv_expert(KEEP): the Cholesky factors are flagged as such (the LU flag was set:
+     NM_LU_solve then took them for LU factors), and a second solve reuses them */
+  {
+    NumericsMatrix* A = NM_create_with_data(NM_DENSE, n, n, NV_calloc(n * n));
+    NumericsMatrix* A0 = NM_create_with_data(NM_DENSE, n, n, NV_calloc(n * n));
+    for (int k = 0; k < n * n; k++) A->dense[k] = A0->dense[k] = version_test_values[k];
+    double x[4] = {1, 2, 3, 4}, y[4] = {4, 3, 2, 1}, r[4];
+    int i_posv = NM_posv_expert(A, x, NM_KEEP_FACTORS);
+    int flags_ok = NM_Cholesky_factorized(A) && !NM_LU_factorized(A);
+    i_posv += NM_posv_expert(A, y, NM_KEEP_FACTORS);
+    double d = 0.0;
+    NM_gemv(1.0, A0, x, 0.0, r);
+    for (int i = 0; i < n; i++) d = fmax(d, fabs(r[i] - (i + 1)));
+    NM_gemv(1.0, A0, y, 0.0, r);
+    for (int i = 0; i < n; i++) d = fmax(d, fabs(r[i] - (n - i)));
+    printf("NM_posv_expert(KEEP): info %d, Cholesky flag %d, residual of two solves %e\n",
+           i_posv, flags_ok, d);
+    if (i_posv || !flags_ok || d > 1e-12) info = 1;
+    NM_free(A);
+    NM_free(A0);
+  }
+
+  /* 7. NM_to_dense into a dense matrix of other size1 */
+  {
+    NumericsMatrix* M = version_test_csc_matrix();
+    NumericsMatrix* D = NM_create_with_data(NM_DENSE, n, 1, NV_calloc(n));
+    NM_to_dense(M, D);
+    double d = 0.0;
+    for (int k = 0; k < n * n; k++) d = fmax(d, fabs(D->dense[k] - version_test_values[k]));
+    printf("NM_to_dense into a %d x 1 matrix: max error %e\n", n, d);
+    if (d > 0.0 || D->size1 != n) info = 1;
+    NM_free(D);
+    NM_free(M);
+  }
+
+  /* 8. NSM_version_copy of a CSC matrix */
+  {
+    NumericsMatrix* M = version_test_csc_matrix();
+    NSM_inc_version(M->sparse, NSM_CSC);
+    NumericsSparseMatrix* B = NSM_new();
+    NSM_version_copy(M->sparse, B);
+    int ok = NSM_version(B, NSM_CSC) == NSM_version(M->sparse, NSM_CSC);
+    printf("NSM_version_copy of a CSC matrix: %d\n", ok);
+    if (!ok) info = 1;
+    NSM_free(B);
+    NM_free(M);
+  }
+
+  printf(
+      "========= end Numerics tests for NumericsMatrix (test_NM_version_sync_latent) ===\n");
+  return info;
+}
+
 static int test_NM_LDLT_solve_unit(NumericsMatrix* M, double* b) {
   assert(M);
   int n = M->size0;
@@ -4503,6 +4704,7 @@ int main(int argc, char* argv[]) {
   info += test_NM_Cholesky_solve_vs_posv_expert();
   info += test_NM_LU_solve_after_preserved_Cholesky();
   info += test_NM_add_to_diag_versions();
+  info += test_NM_version_sync_latent();
   info += test_NM_LDLT_solve();
 
 #ifdef WITH_MA57
