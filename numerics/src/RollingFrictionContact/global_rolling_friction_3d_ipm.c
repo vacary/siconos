@@ -3551,7 +3551,7 @@ void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restric
           if (options->iparam[SICONOS_FRICTION_3D_IPM_IPARAM_REFINEMENT] ==
               SICONOS_FRICTION_3D_IPM_IPARAM_REFINEMENT_YES) {
             NV_copy(m + nd + n_dplus1, rhs, rhs_save);
-            NM_LDLT_refine(J, rhs, rhs_save, 1, tol, 10, 0);
+            NM_LDLT_refine(Jac, rhs, rhs_save, 1, tol, 10, 0);
           } else
             NM_LDLT_solve(Jac, rhs, 1);
 
@@ -4276,7 +4276,7 @@ void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restric
           if (options->iparam[SICONOS_FRICTION_3D_IPM_IPARAM_REFINEMENT] ==
               SICONOS_FRICTION_3D_IPM_IPARAM_REFINEMENT_YES) {
             NV_copy(m + nd, rhs, rhs_save);
-            NM_LDLT_refine(J, rhs, rhs_save, 1, tol, 10, 0);
+            NM_LDLT_refine(Jac, rhs, rhs_save, 1, tol, 10, 0);
           }
 
           else
@@ -4760,7 +4760,7 @@ void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restric
           if (options->iparam[SICONOS_FRICTION_3D_IPM_IPARAM_REFINEMENT] ==
               SICONOS_FRICTION_3D_IPM_IPARAM_REFINEMENT_YES) {
             NV_copy(m + nd, rhs, rhs_save);
-            NM_LDLT_refine(J, rhs, rhs_save, 1, tol, 10, 0);
+            NM_LDLT_refine(Jac, rhs, rhs_save, 1, tol, 10, 0);
           }
 
           else

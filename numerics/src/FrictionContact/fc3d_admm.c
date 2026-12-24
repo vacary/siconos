@@ -586,6 +586,15 @@ static void fc3d_admm_asymmetric(FrictionContactProblem* restrict problem,
     CHECK_RETURN(CSparseMatrix_entry(A_triplet, i + m, i, 1.0));
   }
   A->size0 = 2 * A->size0;
+  /* the triplet [M; I] is now the reference: the other storages copied from M are dropped
+     (before 2026-12-24 a CSC M left its m x m CSC as the latest storage of A, and the
+     products with A and its transpose used M instead of [M; I]) */
+  NM_clearCSC(A);
+  NM_clearCSCTranspose(A);
+  NM_clearCSR(A);
+  NM_clearHalfTriplet(A);
+  A->sparse->origin = NSM_TRIPLET;
+  NSM_inc_version(A->sparse, NSM_TRIPLET);
 
   DEBUG_EXPR(NM_display(A););
   /* NumericsMatrix *_A = NM_new(); */

@@ -140,6 +140,7 @@ if(WITH_TESTING)
     new_test(NAME MLCPtest SOURCES main_mlcp.cpp)
   endif()
   new_test(SOURCES MixedLinearComplementarity_ReadWrite_test.c DEPS externals)
+  new_test(SOURCES mlcp_direct_update_test.c)
 
   # ----------- MCP solvers tests -----------
   begin_tests(src/MCP/test)
@@ -269,6 +270,9 @@ if(WITH_TESTING)
   # iterations (reported since the Newton loop sets info = 1 when the iterations run out)
   set_tests_properties(fc3d_LmgcDriver_test4 PROPERTIES WILL_FAIL TRUE)
   new_test(SOURCES fc3d_LmgcDriver_test5.c)
+
+  # ADMM, non-symmetric W given as a CSC (storage versions of [W; I])
+  new_test(SOURCES fc3d_admm_asymmetric_csc_test.c)
 
   # --- NSGS standalone debug tests ---
   # These are simple debug tests that verify basic NSGS functionality

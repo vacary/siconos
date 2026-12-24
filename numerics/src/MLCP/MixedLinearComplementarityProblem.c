@@ -484,17 +484,19 @@ MixedLinearComplementarityProblem* mixedLinearComplementarity_fromMtoABCD(
     }
   }
 
+  /* C is n x m and D is m x n, column major (leading dimensions n and m; they were swapped
+     before 2026-12-24: wrong C and D, and writes out of bounds, when n != m) */
   mlcp->C = NV_calloc(n * m);
   for (size_t i = 0; i < n; i++) {
     for (size_t j = 0; j < m; j++) {
-      mlcp->C[i + j * m] = problem->M->dense[i + (j + n) * (m + n)];
+      mlcp->C[i + j * n] = problem->M->dense[i + (j + n) * (m + n)];
     }
   }
 
   mlcp->D = NV_calloc(m * n);
   for (size_t i = 0; i < m; i++) {
     for (size_t j = 0; j < n; j++) {
-      mlcp->D[i + j * n] = problem->M->dense[i + n + j * (m + n)];
+      mlcp->D[i + j * m] = problem->M->dense[i + n + j * (m + n)];
     }
   }
 

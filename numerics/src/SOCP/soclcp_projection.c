@@ -78,10 +78,16 @@ void soclcp_projection_free(SecondOrderConeLinearComplementarityProblem* problem
   free(localsolver_options->dWork);
   localsolver_options->dWork = NULL;
 }
+/* The regularized local matrix W_ii + rho I is built in a buffer of the local problem: with an
+   NM_SPARSE_BLOCK M, NM_extract_diag_block returns a pointer to the block of M, and rho was
+   added to M itself at each update (before 2026-12-24). The buffer (n x n, n the largest cone
+   size) is allocated here when the local problem has none (NM_SPARSE_BLOCK M) and freed by
+   soclcp_projection_with_regularization_free. */
 void soclcp_projection_initialize_with_regularization(
     SecondOrderConeLinearComplementarityProblem* problem,
     SecondOrderConeLinearComplementarityProblem* localproblem) {
-  if (!localproblem->M->dense) localproblem->M->dense = NV_alloc(9);
+  if (!localproblem->M->dense)
+    localproblem->M->dense = NV_alloc(localproblem->n * localproblem->n);
 }
 
 void soclcp_projection_update_with_regularization(
@@ -97,26 +103,32 @@ void soclcp_projection_update_with_regularization(
    reaction corresponds to the global vector (size n) of the global problem.
   */
 
-  /* The part of MGlobal which corresponds to the current block is copied into MLocal */
+  /* The part of MGlobal which corresponds to the current block is copied into MLocal (a copy
+     also for NM_SPARSE_BLOCK: rho is added below) */
   int coneStart = problem->coneIndex[cone];
-  CHECK_RETURN(NM_extract_diag_block(problem->M, cone, coneStart,
-                                     problem->coneIndex[cone + 1] - coneStart,
-                                     &localproblem->M->dense) == NUMERICS_OK);
+  int size = problem->coneIndex[cone + 1] - coneStart;
+  double* MLocal = localproblem->M->dense;
+  if (problem->M->storageType == NM_SPARSE_BLOCK) {
+    double* block = NULL;
+    CHECK_RETURN(NM_extract_diag_block(problem->M, cone, coneStart, size, &block) ==
+                 NUMERICS_OK);
+    NV_memcpy(MLocal, block, size * size);
+  } else {
+    CHECK_RETURN(NM_extract_diag_block(problem->M, cone, coneStart, size, &MLocal) ==
+                 NUMERICS_OK);
+  }
 
   /****  Computation of qLocal = qBlock + sum over a row of blocks in MGlobal of the products
      MLocal.reactionBlock, excluding the block corresponding to the current cone. ****/
   soclcp_nsgs_computeqLocal(problem, localproblem, reaction, cone, options);
 
   double rho = options->dparam[SICONOS_DPARAM_SOCLCP_PROJECTION_RHO];
-  for (int i = 0; i < 3; i++) localproblem->M->dense[i + 3 * i] += rho;
+  for (int i = 0; i < size; i++) MLocal[i + size * i] += rho;
 
+  /* qLocal computation (the reactions of the cone start at coneStart, not 3 * cone) */
   double* qLocal = localproblem->q;
-  int in = 3 * cone, it = in + 1, is = it + 1;
-
-  /* qLocal computation*/
-  qLocal[0] -= rho * reaction[in];
-  qLocal[1] -= rho * reaction[it];
-  qLocal[2] -= rho * reaction[is];
+  for (int i = 0; i < size; i++) qLocal[i] -= rho * reaction[coneStart + i];
+  localproblem->n = size;
 
   /* coefficient for current block*/
   localproblem->tau[0] = problem->tau[cone];
@@ -294,7 +306,15 @@ int soclcp_projectionOnConeWithLocalIteration_solve(
 void soclcp_projection_with_regularization_free(
     SecondOrderConeLinearComplementarityProblem* problem,
     SecondOrderConeLinearComplementarityProblem* localproblem,
-    SolverOptions* localsolver_options) {}
+    SolverOptions* localsolver_options) {
+  /* the buffer of soclcp_projection_initialize_with_regularization (the dense local matrix of
+     a dense M is freed with the local problem) */
+  if (problem->M->storageType == NM_SPARSE_BLOCK) {
+    free(localproblem->M->dense);
+    localproblem->M->dense = NULL;
+  }
+  soclcp_projection_free(problem, localproblem, localsolver_options);
+}
 
 int soclcp_projectionOnCylinder_solve(
     SecondOrderConeLinearComplementarityProblem* localproblem, double* reaction,

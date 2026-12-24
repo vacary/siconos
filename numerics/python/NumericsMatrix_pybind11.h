@@ -329,6 +329,50 @@ inline void free_wrapped_matrix(NumericsMatrix* nm, const SparseMatrixMemoryOwne
   NM_free(nm);
 }
 
+/** Reset a NumericsMatrix built by set_matrix_dense_new or set_matrix_sparse_new to its
+    borrowed numpy/scipy values, before a call of numerics on the problem.
+
+    The values are shared with python and may have been changed in place since the last call
+    (problem.M()[:] = ..., problem.M().data[:] = ...), which no numerics version or flag can
+    see. Everything a previous call attached to the matrix is dropped: the other storages
+    (triplet, half triplet, transposed csc, csr, dense copy of a sparse matrix, diagonal
+    blocks), the factors with their flags (internal data, linear solver data), the preserved
+    copy. The borrowed storage is the only one left, as after the construction, so the next
+    call works on the current values. Without it, a second solve after an in-place change of M
+    used the factors of the first M (GFC3D_NSGS_WR returned the solution of the old problem).
+
+    \param nm the matrix (may be NULL)
+    \param sparse_mem memory owner given to set_matrix_sparse_new (may be NULL)
+    \param dense_mem memory owner given to set_matrix_dense_new (may be NULL)
+ */
+inline void reset_wrapped_matrix(NumericsMatrix* nm, const SparseMatrixMemoryOwner* sparse_mem,
+                                 const DenseMatrixMemoryOwner* dense_mem) {
+  if (!nm) return;
+  NM_unpreserve(nm);
+  /* dense factors are in place in a preserved copy (freed above); sparse factors are in the
+     linear solver data (freed with the sparse storage below) */
+  NM_set_LU_factorized(nm, false);
+  NM_set_Cholesky_factorized(nm, false);
+  NM_set_LDLT_factorized(nm, false);
+  if (sparse_mem && sparse_mem->csc_view) {
+    /* the borrowed csc is detached while the sparse storage is cleared, then put back */
+    if (nm->sparse && nm->sparse->csc == sparse_mem->csc_view) nm->sparse->csc = nullptr;
+    NM_clearSparseStorage(nm);
+    NM_clearSparseBlock(nm);
+    if (nm->dense) NM_clearDense(nm);
+    NM_reset_versions(nm);
+    NumericsSparseMatrix* nsm = numericsSparseMatrix(nm);
+    nsm->csc = sparse_mem->csc_view;
+    nsm->origin = NSM_CSC;
+    nm->storageType = NM_SPARSE;
+  } else if (dense_mem && nm->dense == dense_mem->data.data()) {
+    NM_clearSparseStorage(nm);
+    NM_clearSparseBlock(nm);
+    NM_reset_versions(nm);
+    nm->storageType = NM_DENSE;
+  }
+}
+
 template <typename T>
 py::array_t<double> get_array(const T& self, double* array_ptr, int size) {
   return py::array_t<double>({size},                            // Shape

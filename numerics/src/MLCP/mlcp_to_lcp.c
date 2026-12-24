@@ -23,15 +23,14 @@
 #include "siconos_debug.h"
 
 LinearComplementarityProblem* mlcp_to_lcp(MixedLinearComplementarityProblem* problem) {
+  /* A problem given with M (storage 1, as from the kernel) is converted into a local copy
+     with A, B, C, D, a, b; the problem of the caller is left unchanged (it was freed before
+     2026-12-24, and used afterwards by mlcp_lcp_lemke and the caller) */
+  MixedLinearComplementarityProblem* mlcp_abcd = NULL;
   if (!problem->isStorageType2) {
-    // mixedLinearComplementarity_display(problem);
-    numerics_printf_verbose(0, "mlcp_pgs: Wrong Storage (!isStorageType2) for PGS solver\n");
-    MixedLinearComplementarityProblem* mlcp_abcd =
-        mixedLinearComplementarity_fromMtoABCD(problem);
-    mixedLinearComplementarity_free(problem);
-    // mixedLinearComplementarity_display(mlcp_abcd);
+    mlcp_abcd = mixedLinearComplementarity_fromMtoABCD(problem);
+    if (!mlcp_abcd) return NULL;
     problem = mlcp_abcd;
-    // exit(EXIT_FAILURE);
   }
 
   int n = problem->n;
@@ -50,6 +49,7 @@ LinearComplementarityProblem* mlcp_to_lcp(MixedLinearComplementarityProblem* pro
     numerics_printf_verbose(0, "mlcp_to_lcp: NM_gesv_expert_multiple_rhs failed");
     free(AinvC);
     NM_free(A);
+    if (mlcp_abcd) mixedLinearComplementarity_free(mlcp_abcd);
     return NULL;
   }
 
@@ -89,6 +89,7 @@ LinearComplementarityProblem* mlcp_to_lcp(MixedLinearComplementarityProblem* pro
   NM_free(A);
   free(AinvC);
   free(Ainva);
+  if (mlcp_abcd) mixedLinearComplementarity_free(mlcp_abcd);
 
   return lcp;
 }

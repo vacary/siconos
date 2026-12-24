@@ -54,6 +54,7 @@ struct dataComplementarityConf {
   int Usable;
   int used;
   lapack_int* IPV;
+  int npM; /* n + m of the problem the arrays were allocated for */
 };
 
 static double* sp_curDouble = 0;
@@ -74,7 +75,8 @@ static int sProblemChanged = 0;
 
 static double* mydMalloc(int n);
 static int* myiMalloc(int n);
-static int internalPrecompute(MixedLinearComplementarityProblem* problem);
+static int internalPrecompute(MixedLinearComplementarityProblem* problem,
+                              struct dataComplementarityConf* conf);
 static int internalAddConfig(MixedLinearComplementarityProblem* problem, int* zw, int init);
 static int solveWithCurConfig(MixedLinearComplementarityProblem* problem);
 // static int nbConfig(struct dataComplementarityConf * pC);
@@ -87,12 +89,6 @@ double* mydMalloc(int n) {
 int* myiMalloc(int n) {
   int* aux = sp_curInt;
   sp_curInt = sp_curInt + n;
-  return aux;
-}
-// XXX this is going to fail
-static lapack_int* myiMalloc2(int n) {
-  lapack_int* aux = (lapack_int*)sp_curInt;
-  sp_curInt = (int*)&aux[n];
   return aux;
 }
 
@@ -135,10 +131,14 @@ void mlcp_direct_init(MixedLinearComplementarityProblem* problem, SolverOptions*
   // If the problem comes from the kernel (dynamical systems)
   // Then update is needed but no reset of the previous solutions
   // (This avoids some memory loss by the way)
-  if (options->iparam[SICONOS_IPARAM_MLCP_UPDATE_REQUIRED] == 0) {
-    sp_curCC = 0;
-    spFirstCC = 0;
-    s_numberOfCC = 0;
+  /* The configurations own their arrays (zw, M, IPV): they are kept across calls with
+     SICONOS_IPARAM_MLCP_UPDATE_REQUIRED, while mlcp_driver_init frees and allocates again the
+     work arrays of the options at each call of the kernel (configurations allocated in them
+     were used after free before 2026-12-24). They are dropped when the size of the problem
+     changes. */
+  if (options->iparam[SICONOS_IPARAM_MLCP_UPDATE_REQUIRED] == 0 ||
+      (spFirstCC && spFirstCC->npM != s_npM)) {
+    mlcp_direct_reset();
   }
 
   sQ = mydMalloc(s_npM);
@@ -151,28 +151,38 @@ void mlcp_direct_reset() {
   while (spFirstCC) {
     aux = spFirstCC;
     spFirstCC = spFirstCC->next;
+    free(aux->zw);
+    free(aux->M);
+    free(aux->IPV);
     free(aux);
   }
+  sp_curCC = 0;
+  s_numberOfCC = 0;
 }
 
-int internalPrecompute(MixedLinearComplementarityProblem* problem) {
+/* Matrix of the configuration conf for the current M of the problem, and its LU factors (or
+   inverse). Before 2026-12-24 it always worked on spFirstCC: when M had changed
+   (SICONOS_IPARAM_MLCP_UPDATE_REQUIRED), the other configurations were tried with the factors
+   of the M they were added with, and a wrong (z, w) could pass the sign test. */
+int internalPrecompute(MixedLinearComplementarityProblem* problem,
+                       struct dataComplementarityConf* conf) {
   lapack_int INFO = 0;
-  mlcp_enum_build_M(spFirstCC->zw, spFirstCC->M, problem->M->dense, s_n, s_m, s_nbLines);
+  mlcp_enum_build_M(conf->zw, conf->M, problem->M->dense, s_n, s_m, s_nbLines);
   if (verbose) {
     printf("mlcp_direct, precomputed M :\n");
-    NM_dense_display(spFirstCC->M, s_npM, s_npM, 0);
+    NM_dense_display(conf->M, s_npM, s_npM, 0);
   }
-  if (!(spFirstCC->Usable)) return 0;
-  DGETRF(s_npM, s_npM, spFirstCC->M, s_npM, spFirstCC->IPV, &INFO);
+  if (!(conf->Usable)) return 0;
+  DGETRF(s_npM, s_npM, conf->M, s_npM, conf->IPV, &INFO);
   if (INFO) {
-    spFirstCC->Usable = 0;
+    conf->Usable = 0;
     printf("mlcp_direct, internalPrecompute  error, LU impossible\n");
     return 0;
   }
 #ifdef DIRECT_SOLVER_USE_DGETRI
-  DGETRI(s_npM, spFirstCC->M, s_npM, spFirstCC->IPV, &INFO);
+  DGETRI(s_npM, conf->M, s_npM, conf->IPV, &INFO);
   if (INFO) {
-    spFirstCC->Usable = 1;
+    conf->Usable = 1;
     printf("mlcp_direct error, internalPrecompute  DGETRI impossible\n");
     return 0;
   }
@@ -189,14 +199,15 @@ int internalAddConfig(MixedLinearComplementarityProblem* problem, int* zw, int i
     printf("\n");
   }
   if (init) {
-    spFirstCC->zw = myiMalloc(s_m);
-    spFirstCC->IPV = myiMalloc2(s_npM);
-    spFirstCC->M = mydMalloc(s_npM * s_npM);
+    spFirstCC->zw = (int*)malloc((size_t)s_m * sizeof(int));
+    spFirstCC->IPV = (lapack_int*)malloc((size_t)s_npM * sizeof(lapack_int));
+    spFirstCC->M = (double*)malloc((size_t)s_npM * (size_t)s_npM * sizeof(double));
+    spFirstCC->npM = s_npM;
   }
   for (int i = 0; i < s_m; i++) {
     spFirstCC->zw[i] = zw[i];
   }
-  return internalPrecompute(problem);
+  return internalPrecompute(problem, spFirstCC);
 }
 /*memory management about dataComplementarityConf*/
 void mlcp_direct_addConfig(MixedLinearComplementarityProblem* problem, int* zw) {
@@ -263,7 +274,12 @@ int solveWithCurConfig(MixedLinearComplementarityProblem* problem) {
     else
       printf("0");
       printf("\n");*/
-  if (sProblemChanged) internalPrecompute(problem);
+  if (sProblemChanged) {
+    /* M changed since the factorization of this configuration: factorize it again (an LU
+       that failed with an older M is tried again) */
+    sp_curCC->Usable = 1;
+    internalPrecompute(problem, sp_curCC);
+  }
   if (!sp_curCC->Usable) {
     if (verbose) printf("solveWithCurConfig not usable\n");
     return 0;

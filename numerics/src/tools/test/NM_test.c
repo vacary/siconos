@@ -3446,6 +3446,68 @@ static int test_NM_LU_solve_after_preserved_Cholesky(void) {
   return info != 0;
 }
 
+/* diagonal of a triplet or compressed-column CSparseMatrix */
+static void cs_diagonal(const CSparseMatrix* A, double* d) {
+  for (CS_INT j = 0; j < A->n; j++) d[j] = 0.0;
+  if (A->nz >= 0) {
+    for (CS_INT k = 0; k < A->nz; k++)
+      if (A->i[k] == A->p[k]) d[A->i[k]] += A->x[k];
+  } else {
+    for (CS_INT j = 0; j < A->n; j++)
+      for (CS_INT k = A->p[j]; k < A->p[j + 1]; k++)
+        if (A->i[k] == j) d[j] += A->x[k];
+  }
+}
+
+/* NM_add_to_diag3 / NM_add_to_diag5 on an NM_SPARSE matrix whose CSC and CSC transpose were
+   built before: every storage must see alpha afterwards (NM_add_to_diag5 changed one storage
+   without a version increment before 2026-12-24, and the CSC kept the old diagonal) */
+static int test_NM_add_to_diag_versions(void) {
+  printf(
+      "========= start Numerics tests for NumericsMatrix (test_NM_add_to_diag_versions) "
+      "====\n");
+  const int n = 15; /* a multiple of 3 and of 5 */
+  int info = 0;
+  for (int five = 0; five < 2; five++) {
+    NumericsMatrix* M = NM_create(NM_SPARSE, n, n);
+    NM_triplet_alloc(M, 0);
+    CSparseMatrix* T = NM_triplet(M);
+    for (int i = 0; i < n; i++) {
+      CSparseMatrix_entry(T, i, i, 1.0 + i);
+      if (i + 1 < n) CSparseMatrix_entry(T, i, i + 1, 0.5);
+    }
+    M->sparse->origin = NSM_TRIPLET;
+    NSM_inc_version(M->sparse, NSM_TRIPLET);
+    NM_csc(M);       /* built from the triplet */
+    NM_csc_trans(M); /* idem */
+
+    const double alpha = 2.0;
+    if (five)
+      NM_add_to_diag5(M, alpha);
+    else
+      NM_add_to_diag3(M, alpha);
+
+    double d_triplet[15], d_csc[15], d_trans[15];
+    cs_diagonal(NM_triplet(M), d_triplet);
+    cs_diagonal(NM_csc(M), d_csc);
+    cs_diagonal(NM_csc_trans(M), d_trans);
+    double err = 0.0;
+    for (int i = 0; i < n; i++) {
+      const double expected = 1.0 + i + alpha;
+      err = fmax(err, fabs(d_triplet[i] - expected));
+      err = fmax(err, fabs(d_csc[i] - expected));
+      err = fmax(err, fabs(d_trans[i] - expected));
+    }
+    printf("NM_add_to_diag%d: max error on the diagonals (triplet, csc, csc^T) %e\n",
+           five ? 5 : 3, err);
+    if (err > 0.0) info = 1;
+    NM_free(M);
+  }
+  printf(
+      "========= end Numerics tests for NumericsMatrix (test_NM_add_to_diag_versions) ====\n");
+  return info;
+}
+
 static int test_NM_LDLT_solve_unit(NumericsMatrix* M, double* b) {
   assert(M);
   int n = M->size0;
@@ -4440,6 +4502,7 @@ int main(int argc, char* argv[]) {
   info += test_NM_Cholesky_solve();
   info += test_NM_Cholesky_solve_vs_posv_expert();
   info += test_NM_LU_solve_after_preserved_Cholesky();
+  info += test_NM_add_to_diag_versions();
   info += test_NM_LDLT_solve();
 
 #ifdef WITH_MA57

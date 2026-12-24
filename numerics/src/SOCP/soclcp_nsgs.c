@@ -90,6 +90,8 @@ static void soclcp_initializeLocalSolver_nsgs(
       *freeSolver = (FreeSolverNSGS_soclcp_Ptr)&soclcp_projection_with_regularization_free;
       *computeError = (ComputeError_soclcp_Ptr)&soclcp_compute_error;
       soclcp_projection_initialize_with_regularization(problem, localproblem);
+      /* work vector of soclcp_projectionOnCone_solve (not allocated before 2026-12-24) */
+      soclcp_projection_initialize(problem, localproblem, localsolver_options);
       break;
     }
     /* /\* Newton solver (Alart-Curnier) *\/ */

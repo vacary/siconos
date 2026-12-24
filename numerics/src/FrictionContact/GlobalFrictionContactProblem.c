@@ -304,7 +304,9 @@ int globalFrictionContact_computeGlobalVelocity(GlobalFrictionContactProblem* pr
     NM_gemv(alpha, problem->M_inverse, vtmp, beta2, globalVelocity);
     free(vtmp);
   } else {
-    info = NM_LU_solve(problem->M, globalVelocity, 1);
+    /* preserved: a dense M would be overwritten by its LU factors (the M of the caller, a
+       numpy array from python) */
+    info = NM_LU_solve(NM_preserve(problem->M), globalVelocity, 1);
   }
   DEBUG_EXPR(NM_vector_display(globalVelocity, n));
 

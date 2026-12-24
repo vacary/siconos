@@ -56,8 +56,10 @@ void mlcp_lcp_lemke(MixedLinearComplementarityProblem* problem, double* z, doubl
   double* z_lcp = z + n;
   double* w_lcp = w + n;
 
+  /* the LCP solver reads its own id in the options: restored below on every path */
   options->solverId = SICONOS_LCP_LEMKE;
   lcp_lexicolemke(lcp, z_lcp, w_lcp, info, options);
+  options->solverId = SICONOS_MLCP_LCP_LEMKE;
 
   DEBUG_EXPR(double* lcp_error; lcp_compute_error(
                  lcp, z_lcp, w_lcp, options->dparam[SICONOS_DPARAM_TOL], lcp_error);
@@ -68,17 +70,27 @@ void mlcp_lcp_lemke(MixedLinearComplementarityProblem* problem, double* z, doubl
     return;
   }
 
+  /* A, C and a of a problem given with M (storage 1, as from the kernel): local copy; they
+     were read in the problem, NULL with this storage, before 2026-12-24 */
+  MixedLinearComplementarityProblem* abcd =
+      problem->isStorageType2 ? problem : mixedLinearComplementarity_fromMtoABCD(problem);
+  if (!abcd) {
+    freeLinearComplementarityProblem(lcp);
+    *info = 1;
+    return;
+  }
+
   DEBUG_EXPR(NV_display(z_lcp, m));
   DEBUG_EXPR(NV_display(w_lcp, m));
 
   /* compute u  = -A^{1}(Cv + a)*/
   double* u = z;
-  NV_memcpy(u, problem->a, problem->n);
-  NumericsMatrix* C = NM_create_with_data(NM_DENSE, n, m, problem->C);
+  NV_memcpy(u, abcd->a, problem->n);
+  NumericsMatrix* C = NM_create_with_data(NM_DENSE, n, m, abcd->C);
   NM_gemv(-1.0, C, z_lcp, -1.0, u);
 
   double* A_copy = NV_calloc(n * n);
-  NV_memcpy(A_copy, problem->A, n * n); /* we preserve the original A */
+  NV_memcpy(A_copy, abcd->A, n * n); /* we preserve the original A */
   NumericsMatrix* A = NM_create_with_data(NM_DENSE, n, n, A_copy);
   NM_gesv_expert(A, u, NM_KEEP_FACTORS);
 
@@ -98,14 +110,13 @@ void mlcp_lcp_lemke(MixedLinearComplementarityProblem* problem, double* z, doubl
 
   options->dparam[SICONOS_DPARAM_RESIDU] = error;
 
-  options->solverId = SICONOS_MLCP_LCP_LEMKE;
-
   freeLinearComplementarityProblem(lcp);
   A->dense = NULL;
   NM_free(A);
   free(A_copy);
   C->dense = NULL;
   NM_free(C);
+  if (abcd != problem) mixedLinearComplementarity_free(abcd);
   DEBUG_END("mlcp_lcp_lemke(...)\n");
   return;
 }

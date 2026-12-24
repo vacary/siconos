@@ -2283,6 +2283,7 @@ int NM_add_to_diag3(NumericsMatrix* M, double alpha) {
       for (size_t i = 0; i < n; ++i) Mx[diag_indices[i]] += alpha;
 
       NSM_inc_version(M->sparse, M->sparse->origin);
+      NM_clearCSCTranspose(M); /* not versioned */
       break;
     }
     default:
@@ -2298,6 +2299,7 @@ int NM_add_to_diag5(NumericsMatrix* M, double alpha) {
   switch (M->storageType) {
     case NM_DENSE: {
       for (size_t indx = 0; indx < n * n; indx += n + 1) M->dense[indx] += alpha;
+      NM_inc_version(M, NM_DENSE);
       break;
     }
     case NM_SPARSE_BLOCK: {
@@ -2309,9 +2311,11 @@ int NM_add_to_diag5(NumericsMatrix* M, double alpha) {
         M->sparse_block->block[diagPos][18] += alpha;
         M->sparse_block->block[diagPos][24] += alpha;
       }
+      NM_inc_version(M, NM_SPARSE_BLOCK);
       break;
     }
     case NM_SPARSE: {
+      /* NSM_diag_indices modifies M->sparse->origin */
       CS_INT* diag_indices = NSM_diag_indices(M);
 
       DEBUG_EXPR(printf("diag_indices:\n"); for (size_t i = 0; i < n; ++i)
@@ -2320,6 +2324,10 @@ int NM_add_to_diag5(NumericsMatrix* M, double alpha) {
       double* Mx = NSM_data(M->sparse);
       for (size_t i = 0; i < n; ++i) Mx[diag_indices[i]] += alpha;
 
+      /* the other storages are rebuilt from the changed one (no version increment before
+         2026-12-24: a CSC built earlier stayed the latest storage, without alpha) */
+      NSM_inc_version(M->sparse, M->sparse->origin);
+      NM_clearCSCTranspose(M);
       break;
     }
     default:

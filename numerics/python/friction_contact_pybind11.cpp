@@ -126,8 +126,14 @@ struct FrictionContactProblemWrapper {
   py::array_t<double> q() const { return q_array; }
   py::array_t<double> mu() const { return mu_array; }
 
+  /* M as built from the python values, before each call of numerics (reset_wrapped_matrix) */
+  void reset_matrices() {
+    reset_wrapped_matrix(problem_->M, mem_for_Msparse.get(), mem_for_Mdense.get());
+  }
+
   int solve(py::array r_obj, py::array w_obj, SolverOptions* solver_options) {
     int info = -1;
+    reset_matrices();
     const ssize_t size = (ssize_t)problem_->dimension * problem_->numberOfContacts;
     double* r = checked_output(r_obj, size, "reactions");
     double* w = checked_output(w_obj, size, "velocities");
@@ -180,6 +186,7 @@ struct FrictionContactProblemWrapper {
     }
     std::vector<double> rr(r.data(), r.data() + m), uu(u.data(), u.data() + m);
     double error = 0.0;
+    reset_matrices();
     const int info =
         dim == 3
             ? fc3d_compute_error(problem_, rr.data(), uu.data(), tolerance, options, &error)
@@ -196,6 +203,7 @@ struct FrictionContactProblemWrapper {
 
     int nc = problem_->numberOfContacts;
     py::array_t<double> rho({nc, 3});
+    reset_matrices();
     int info = fc3d_compute_rho(problem_, rho_strategy, rho_value, rho.mutable_data());
     check_numerics_error(info, "FrictionContactProblem.compute_rho");
     return rho;
@@ -422,9 +430,17 @@ struct GlobalFrictionContactProblemWrapper {
   py::array_t<double> mu() const { return mu_array; }
   py::array_t<double> b() const { return b_array; }
 
+  /* M and H as built from the python values, before each call of numerics
+     (reset_wrapped_matrix) */
+  void reset_matrices() {
+    reset_wrapped_matrix(problem->M, mem_for_Msparse.get(), mem_for_Mdense.get());
+    reset_wrapped_matrix(problem->H, mem_for_Hsparse.get(), mem_for_Hdense.get());
+  }
+
   int solve(py::array reaction_obj, py::array velocity_obj, py::array global_velocity_obj,
             SolverOptions* solver_options, py::object rho_obj = py::none()) {
     int info = -1;
+    reset_matrices();
     const ssize_t size = (ssize_t)problem->dimension * problem->numberOfContacts;
     double* reaction = checked_output(reaction_obj, size, "reaction");
     double* velocity = checked_output(velocity_obj, size, "velocity");
@@ -494,6 +510,7 @@ struct GlobalFrictionContactProblemWrapper {
     const double norm_q = cblas_dnrm2(static_cast<int>(n), problem->q, 1);
     const double norm_b = problem->b ? cblas_dnrm2(static_cast<int>(m), problem->b, 1) : 0.0;
     double error = 0.0;
+    reset_matrices();
     const int info = dim == 3
                          ? gfc3d_compute_error(problem, rr.data(), uu.data(), vv.data(),
                                                tolerance, options, norm_q, norm_b, &error)
@@ -510,6 +527,7 @@ struct GlobalFrictionContactProblemWrapper {
       throw std::runtime_error(
           "compute_rho_from_diagonal_approximation: only 2D and 3D problems are supported");
     py::array_t<double> rho(static_cast<py::ssize_t>(dim) * problem->numberOfContacts);
+    reset_matrices();
     int info = globalFrictionContact_compute_rho_from_diagonal_approximation(
         problem, rho.mutable_data());
     check_numerics_error(
@@ -530,6 +548,7 @@ struct GlobalFrictionContactProblemWrapper {
     options.homogeneous = homogeneous ? 1 : 0;
     options.verbose = verbose;
     gfc3d_existence_result res;
+    reset_matrices();
     const int info = gfc3d_check_existence(problem, &options, &res);
     py::dict out;
     const char* status[] = {"strictly_feasible", "jammed", "undecided"};
@@ -569,6 +588,7 @@ struct GlobalFrictionContactProblemWrapper {
       solver_options = solver_options_create(SICONOS_GLOBAL_FRICTION_2D_NSN_AC);
       default_solver_options = 1;
     }
+    reset_matrices();
     int info =
         gfc2d_nsn_ac_warm_start(problem, reaction, velocity, globalVelocity, solver_options);
     if (default_solver_options) {

@@ -802,3 +802,101 @@ def test_gfc3d_invalid_arguments(gfc3d_from_file):
     for r, u, v in bad_outputs:
         with pytest.raises(RuntimeError):
             problem.solve(r, u, v, options)
+
+
+GFC3D_IN_PLACE_SOLVERS = ("NSN_AC", "NSGS_WR", "NSGS", "IPM_SNM", "ADMM")
+
+
+@pytest.mark.parametrize("storage", ("dense", "csc"))
+@pytest.mark.parametrize("solver", GFC3D_IN_PLACE_SOLVERS)
+def test_gfc3d_in_place_change_of_M(solver, storage):
+    """problem.M() shares the values with python: a solve after an in-place change of M gives
+    the solution of the new M (the storages and factors of the previous solve are dropped)."""
+    n, nc = 6, 2
+    m = 3 * nc
+    rng = np.random.default_rng(1)
+    A = rng.standard_normal((n, n))
+    M0 = A @ A.T + n * np.eye(n)
+    H = np.asfortranarray(rng.standard_normal((n, m)))
+    q = rng.standard_normal(n)
+    b = np.array([-1.0, 0.0, 0.0, -0.5, 0.0, 0.0])
+    mu = np.full(nc, 0.3)
+
+    def matrix(X):
+        return sp.csc_matrix(X) if storage == "csc" else np.asfortranarray(X.copy())
+
+    def solve(problem):
+        options = sn.SolverOptions(
+            getattr(sn.solver_ids, f"SICONOS_GLOBAL_FRICTION_3D_{solver}")
+        )
+        options.dparam[sn.params.SICONOS_DPARAM_TOL] = 1e-10
+        options.iparam[sn.params.SICONOS_IPARAM_MAX_ITER] = 20000
+        r, u, v = np.zeros(m), np.zeros(m), np.zeros(n)
+        problem.solve(r, u, v, options)
+        return r, v
+
+    problem = sn.GlobalFrictionContactProblem(3, nc, matrix(M0), matrix(H), q, mu, b)
+    solve(problem)
+    Mv = problem.M()
+    if storage == "csc":
+        Mv.data[:] *= 4.0
+    else:
+        Mv[:] *= 4.0
+    r, v = solve(problem)
+    fresh = sn.GlobalFrictionContactProblem(
+        3, nc, matrix(4.0 * M0), matrix(H), q, mu, b
+    )
+    r_ref, v_ref = solve(fresh)
+    assert np.allclose(r, r_ref, atol=1e-6)
+    assert np.allclose(v, v_ref, atol=1e-6)
+
+
+@pytest.mark.parametrize("storage", ("dense", "csc"))
+def test_fc3d_in_place_change_of_M(storage):
+    """Same for the local problem: problem.M() changed in place between two solves."""
+    nc = 2
+    m = 3 * nc
+    rng = np.random.default_rng(2)
+    A = rng.standard_normal((m, m))
+    W0 = A @ A.T + m * np.eye(m)
+    q = np.array([-1.0, 0.2, 0.1, -0.5, -0.1, 0.3])
+    mu = np.full(nc, 0.3)
+
+    def matrix(X):
+        return sp.csc_matrix(X) if storage == "csc" else np.asfortranarray(X.copy())
+
+    def solve(problem):
+        options = sn.SolverOptions(sn.solver_ids.SICONOS_FRICTION_3D_NSN_AC)
+        options.dparam[sn.params.SICONOS_DPARAM_TOL] = 1e-12
+        r, u = np.zeros(m), np.zeros(m)
+        problem.solve(r, u, options)
+        return r
+
+    problem = sn.FrictionContactProblem(3, nc, matrix(W0), q, mu)
+    solve(problem)
+    Wv = problem.M()
+    if storage == "csc":
+        Wv.data[:] *= 4.0
+    else:
+        Wv[:] *= 4.0
+    r = solve(problem)
+    r_ref = solve(sn.FrictionContactProblem(3, nc, matrix(4.0 * W0), q, mu))
+    assert np.allclose(r, r_ref, atol=1e-8)
+
+
+def test_gfc3d_no_contact_keeps_M():
+    """Without contact the velocity is M^{-1} q: the M of the caller is not overwritten by
+    its LU factors."""
+    n = 4
+    M = np.asfortranarray(np.diag([2.0, 3.0, 4.0, 5.0]) + 0.5)
+    M_before = M.copy()
+    q = np.array([1.0, -2.0, 0.5, 3.0])
+    problem = sn.GlobalFrictionContactProblem(
+        3, 0, M, np.zeros((n, 0), order="F"), q, np.zeros(0), np.zeros(0)
+    )
+    r, u, v = np.zeros(0), np.zeros(0), np.zeros(n)
+    problem.solve(
+        r, u, v, sn.SolverOptions(sn.solver_ids.SICONOS_GLOBAL_FRICTION_3D_NSGS_WR)
+    )
+    assert np.array_equal(problem.M(), M_before)
+    assert np.allclose(M_before @ v, q)

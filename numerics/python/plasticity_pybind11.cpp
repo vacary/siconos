@@ -252,14 +252,16 @@ void wrap_plasticity(py::module_& m, py::module_& params, py::module_& solver_id
             if (self.W->storageType == NM_SPARSE) NM_csc(self.W);
             return get_matrix_sparse(self, &GlobalPlasticityProblem::W);
           },
-          "W (n x n, scipy csc matrix sharing the data)")
+          "W (n x n, scipy csc matrix sharing the data; after an in-place change, call "
+          "reset_condensation before the next solve)")
       .def_property_readonly(
           "H",
           [](GlobalPlasticityProblem& self) {
             if (self.H->storageType == NM_SPARSE) NM_csc(self.H);
             return get_matrix_sparse(self, &GlobalPlasticityProblem::H);
           },
-          "H (n x m, scipy csc matrix sharing the data)")
+          "H (n x m, scipy csc matrix sharing the data; after an in-place change, call "
+          "reset_condensation before the next solve)")
       .def_property_readonly(
           "q",
           [](GlobalPlasticityProblem& self) {
@@ -273,7 +275,14 @@ void wrap_plasticity(py::module_& m, py::module_& params, py::module_& solver_id
           },
           "b (copy)")
       .def_readonly("model_type", &GlobalPlasticityProblem::model_type)
-      .def_readonly("stress_coordinates", &GlobalPlasticityProblem::stress_coordinates);
+      .def_readonly("stress_coordinates", &GlobalPlasticityProblem::stress_coordinates)
+      .def(
+          "reset_condensation",
+          [](GlobalPlasticityProblem& self) { globalPlasticity_reset_condensation(&self); },
+          "Drop the condensation cached by globalPlasticity_driver (its matrices and "
+          "factorizations are built from W and H at the first solve and reused): call it "
+          "after "
+          "changing W or H in place");
 
   m.def(
       "globalPlasticity_new_from_filename",

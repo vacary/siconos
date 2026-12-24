@@ -495,3 +495,26 @@ def test_global_problem_strip():
     assert np.linalg.norm(stresses[0] - stresses[1]) < 1e-8 * np.linalg.norm(
         stresses[0]
     )
+
+
+def test_global_problem_in_place_change_of_W():
+    """W of a GlobalPlasticityProblem changed in place through its scipy view, then
+    reset_condensation: the next solve uses the new W (the condensation is cached by the
+    driver)."""
+    problem = sn.globalPlasticity_new_from_filename(
+        "data/global_plasticity_strip_vonmises.dat"
+    )
+    W, H, q = problem.W, problem.H, problem.q
+    n, m = H.shape
+    options = sn.SolverOptions(int(IDS.PLASTICITY_2D_NSN))
+    z, y, x = np.zeros(m), np.zeros(m), np.zeros(n)
+    assert sn.globalPlasticity_driver(problem, z, y, x, options) == 0
+    W0 = W.copy()
+    W.data *= 2.0
+    problem.reset_condensation()
+    z, y, x = np.zeros(m), np.zeros(m), np.zeros(n)
+    assert sn.globalPlasticity_driver(problem, z, y, x, options) == 0
+    W2 = problem.W
+    assert abs(W2 - 2.0 * W0).max() == 0.0
+    r = W2 @ x - q - H @ z
+    assert np.linalg.norm(r) < 1e-10 * (np.linalg.norm(q) + np.linalg.norm(H @ z))
