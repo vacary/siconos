@@ -322,6 +322,10 @@ if(WITH_TESTING)
   # (fc3d_nsgs on the assembled W) up to rounding, for several local solvers and variants.
   new_test(NAME test_gfc3d_nsgs_vs_wr SOURCES test_gfc3d_nsgs_vs_wr.c)
 
+  # GFC3D solvers called several times with the same SolverOptions (as in a time stepping):
+  # same results as with fresh options, dense and sparse storage, a crash fails the solver.
+  new_test(NAME test_gfc3d_reuse_options SOURCES test_gfc3d_reuse_options.c)
+
   # gfc3d_check_existence (existence condition of a global friction-contact problem) on
   # small problems with a known margin, strictly feasible or jammed (certificate checked).
   new_test(NAME test_gfc3d_existence SOURCES test_gfc3d_existence.c)
