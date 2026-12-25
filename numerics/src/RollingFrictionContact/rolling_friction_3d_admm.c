@@ -10,6 +10,7 @@
 #include <math.h>    // for sqrt, fabs, fmax, INFINITY
 #include <stdio.h>   // for NULL, printf
 #include <stdlib.h>  // for calloc, free, malloc
+#include <string.h>  // for memset
 
 #include "CSparseMatrix.h"            // for CSparseMatrix_zentry, CSparseMatrix
 #include "FrictionContact_options.h"  // for SICONOS_FRICTION_3D_ADMM_IPARAM_...
@@ -31,7 +32,9 @@
 /* #define DEBUG_MESSAGES */
 #include "siconos_debug.h"  // for DEBUG_EXPR, DEBUG_PRINTF, DEBUG_...
 
+/* State of RFC3D_ADMM kept in options->solverState between its calls (zeroed at each call) */
 typedef struct {
+  SolverState header; /* first member */
   double* xi;
   double* xi_k;
   double* xi_hat;
@@ -40,77 +43,86 @@ typedef struct {
   double* z_hat;
 
   double* q;
-  double* b;
+  double* b;    /* asymmetric case only */
+  double* work; /* 2 m (asymmetric case) */
 } Rolling_Fc3d_Admm_data;
 
 /** pointer to function used to call local solver */
 typedef int (*LinearSolverPtr)(NumericsMatrix* M, double* b, size_t nrhs);
 
-void rolling_friction_3d_admm_init(RollingFrictionContactProblem* problem,
-                                   SolverOptions* options) {
+static void rolling_fc3d_admm_state_free(SolverState* state) {
+  Rolling_Fc3d_Admm_data* data = (Rolling_Fc3d_Admm_data*)state;
+  if (!data) return;
+  free(data->xi);
+  free(data->xi_hat);
+  free(data->z_hat);
+  free(data->xi_k);
+  free(data->z_k);
+  free(data->z);
+  free(data->q);
+  free(data->b);
+  free(data->work);
+  free(data);
+}
+
+static void rolling_fc3d_admm_zero(size_t n, double* x) {
+  if (x && n > 0) memset(x, 0, n * sizeof(double));
+}
+
+/* the state of this call: the one of the options if it is RFC3D_ADMM's and of the same sizes,
+ * else a new one kept in the options; zero arrays (each call starts as with a new state) */
+static Rolling_Fc3d_Admm_data* rolling_fc3d_admm_state(RollingFrictionContactProblem* problem,
+                                                       SolverOptions* options) {
   size_t nc = (size_t)problem->numberOfContacts;
-  /* int n = problem->M->size0; */
   size_t m = 5 * nc;
+  int asymmetric = options->iparam[SICONOS_FRICTION_3D_ADMM_IPARAM_SYMMETRY] ==
+                       SICONOS_FRICTION_3D_ADMM_FORCED_ASYMMETRY ||
+                   options->iparam[SICONOS_FRICTION_3D_ADMM_IPARAM_SYMMETRY] ==
+                       SICONOS_FRICTION_3D_ADMM_CHECK_SYMMETRY;
+  size_t nb_constraints = asymmetric ? 2 * m : m;
 
-  size_t nb_constraints = m;
-  options->solverData = (Rolling_Fc3d_Admm_data*)malloc(sizeof(Rolling_Fc3d_Admm_data));
-  Rolling_Fc3d_Admm_data* data = (Rolling_Fc3d_Admm_data*)options->solverData;
-  if (options->iparam[SICONOS_FRICTION_3D_ADMM_IPARAM_SYMMETRY] ==
-          SICONOS_FRICTION_3D_ADMM_FORCED_ASYMMETRY ||
-      options->iparam[SICONOS_FRICTION_3D_ADMM_IPARAM_SYMMETRY] ==
-          SICONOS_FRICTION_3D_ADMM_CHECK_SYMMETRY) {
-    nb_constraints = 2 * m;
-  }
-
-  if (options->iparam[SICONOS_FRICTION_3D_ADMM_IPARAM_ACCELERATION] ==
-          SICONOS_FRICTION_3D_ADMM_ACCELERATION ||
-      options->iparam[SICONOS_FRICTION_3D_ADMM_IPARAM_ACCELERATION] ==
-          SICONOS_FRICTION_3D_ADMM_ACCELERATION_AND_RESTART ||
-      options->iparam[SICONOS_FRICTION_3D_ADMM_IPARAM_ACCELERATION] ==
-          SICONOS_FRICTION_3D_ADMM_NO_ACCELERATION) {
+  Rolling_Fc3d_Admm_data* data = (Rolling_Fc3d_Admm_data*)solver_state_get(
+      options, SICONOS_ROLLING_FRICTION_3D_ADMM, (int)m, (int)nb_constraints, asymmetric);
+  if (!data) {
+    data = (Rolling_Fc3d_Admm_data*)calloc(1, sizeof(Rolling_Fc3d_Admm_data));
     data->xi_hat = NV_calloc(nb_constraints);
     data->xi = NV_calloc(nb_constraints);
     data->xi_k = NV_calloc(nb_constraints);
-
     data->z_hat = NV_calloc(nb_constraints);
     data->z = NV_calloc(nb_constraints);
     data->z_k = NV_calloc(nb_constraints);
     data->q = NV_calloc(m);
-  }
-
-  if (options->iparam[SICONOS_FRICTION_3D_ADMM_IPARAM_SYMMETRY] ==
-          SICONOS_FRICTION_3D_ADMM_FORCED_ASYMMETRY ||
-      options->iparam[SICONOS_FRICTION_3D_ADMM_IPARAM_SYMMETRY] ==
-          SICONOS_FRICTION_3D_ADMM_CHECK_SYMMETRY) {
-    data->b = NV_calloc(nb_constraints);
-    if (!options->dWork || options->dWorkSize < 2 * m) {
-      double* p = (double*)realloc(options->dWork, 2 * m * sizeof(double));
-      if (!p) {
-        numerics_error_log("gfc3d_compute_error_convex", "bad alloc");
-        return;
-      }
-      options->dWork = p;
-      options->dWorkSize = 2 * m;
+    if (asymmetric) {
+      data->b = NV_calloc(nb_constraints);
+      data->work = NV_calloc(2 * m);
     }
-  } else {
-    data->b = NULL;
+    solver_state_set(options, &data->header, SICONOS_ROLLING_FRICTION_3D_ADMM, (int)m,
+                     (int)nb_constraints, asymmetric, rolling_fc3d_admm_state_free);
+    return data;
   }
+  rolling_fc3d_admm_zero(nb_constraints, data->xi_hat);
+  rolling_fc3d_admm_zero(nb_constraints, data->xi);
+  rolling_fc3d_admm_zero(nb_constraints, data->xi_k);
+  rolling_fc3d_admm_zero(nb_constraints, data->z_hat);
+  rolling_fc3d_admm_zero(nb_constraints, data->z);
+  rolling_fc3d_admm_zero(nb_constraints, data->z_k);
+  rolling_fc3d_admm_zero(m, data->q);
+  if (asymmetric) {
+    rolling_fc3d_admm_zero(nb_constraints, data->b);
+    rolling_fc3d_admm_zero(2 * m, data->work);
+  }
+  return data;
 }
+
+void rolling_friction_3d_admm_init(RollingFrictionContactProblem* problem,
+                                   SolverOptions* options) {
+  (void)rolling_fc3d_admm_state(problem, options);
+}
+
 void rolling_friction_3d_admm_free(RollingFrictionContactProblem* problem,
                                    SolverOptions* options) {
-  if (options->solverData) {
-    Rolling_Fc3d_Admm_data* data = (Rolling_Fc3d_Admm_data*)options->solverData;
-    free(data->xi);
-    free(data->xi_hat);
-    free(data->z_hat);
-    free(data->xi_k);
-    free(data->z_k);
-    free(data->z);
-    free(data->q);
-    free(data->b);
-    free(data);
-  }
-  options->solverData = NULL;
+  (void)problem;
+  solver_state_free(options);
 }
 
 static void rolling_friction_3d_admm_symmetric(RollingFrictionContactProblem* restrict problem,
@@ -186,7 +198,7 @@ static void rolling_friction_3d_admm_symmetric(RollingFrictionContactProblem* re
   assert(br_tau > 1);
   assert(br_phi > 1);
 
-  Rolling_Fc3d_Admm_data* data = (Rolling_Fc3d_Admm_data*)options->solverData;
+  Rolling_Fc3d_Admm_data* data = (Rolling_Fc3d_Admm_data*)options->solverState;
 
   /* we use velocity as a tmp */
   double* tmp = velocity;
@@ -553,9 +565,9 @@ static void rolling_friction_3d_admm_asymmetric(
   assert(br_tau > 1);
   assert(br_phi > 1);
 
-  Rolling_Fc3d_Admm_data* data = (Rolling_Fc3d_Admm_data*)options->solverData;
+  Rolling_Fc3d_Admm_data* data = (Rolling_Fc3d_Admm_data*)options->solverState;
 
-  double* tmp2 = options->dWork;
+  double* tmp2 = data->work;
 
   /* we use velocity as a tmp */
   double* tmp = velocity;
@@ -985,11 +997,8 @@ void rolling_friction_3d_admm(RollingFrictionContactProblem* restrict problem,
     numerics_printf_verbose(1, "---- RFC3D - ADMM - inf-norm of M = %g ",
                             NM_norm_inf(problem->M));
   }
-  int internal_allocation = 0;
-  if (!(Rolling_Fc3d_Admm_data*)options->solverData) {
-    rolling_friction_3d_admm_init(problem, options);
-    internal_allocation = 1;
-  }
+  /* the state of the solver (kept in options->solverState between the calls, zeroed) */
+  (void)rolling_fc3d_admm_state(problem, options);
 
   int is_rho_variable = 0;
   double rho = rolling_friction_3d_admm_select_rho(M, &is_rho_variable, options);
@@ -1047,11 +1056,6 @@ void rolling_friction_3d_admm(RollingFrictionContactProblem* restrict problem,
                           NV_nrm2(m, velocity), norm_q);
   numerics_printf_verbose(1, "---- RFC3D - ADMM - norm of reaction = %e", NV_nrm2(m, reaction),
                           norm_q);
-
-  /***** Free memory *****/
-  if (internal_allocation) {
-    rolling_friction_3d_admm_free(problem, options);
-  }
 }
 
 void rolling_friction_3d_admm_set_default(SolverOptions* options) {
@@ -1097,11 +1101,7 @@ static int rolling_friction_3d_admm_solve_wrap(void* problem, double* reaction,
 }
 
 static void rolling_friction_3d_admm_free_wrap(void* problem, SolverOptions* options) {
-  /* Cleanup if needed */
-  (void)problem;
-  if (options->solverData) {
-    rolling_friction_3d_admm_free((RollingFrictionContactProblem*)problem, options);
-  }
+  rolling_friction_3d_admm_free((RollingFrictionContactProblem*)problem, options);
 }
 
 REGISTER_SOLVER(SICONOS_ROLLING_FRICTION_3D_ADMM, "RFC3D_ADMM",
