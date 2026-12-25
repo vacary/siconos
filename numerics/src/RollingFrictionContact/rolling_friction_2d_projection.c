@@ -127,27 +127,22 @@ void rolling_friction_2d_projectionOnConeWithLocalIteration_initialize(
   localsolver_options->iparam[SICONOS_FRICTION_3D_NUMBER_OF_CONTACTS] = (int)nc;
   /* printf("rolling_friction_2d_projectionOnConeWithLocalIteration_initialize. Allocation of
    * dwork\n"); */
-  if (!localsolver_options->dWork || localsolver_options->dWorkSize < nc) {
-    if (localsolver_options
-            ->iparam[SICONOS_FRICTION_3D_NSGS_LOCALSOLVER_IPARAM_USE_TRIVIAL_SOLUTION] ==
-        SICONOS_FRICTION_3D_NSGS_LOCALSOLVER_USE_TRIVIAL_SOLUTION_TRUE) {
-      /* nc for rho parameter + 30 * nc for inverse of diagonal matrix */
-      unsigned int d_size = (unsigned int)(nc + 10 * nc);
-      localsolver_options->dWork =
-          (double*)realloc(localsolver_options->dWork, d_size * sizeof(double));
-      localsolver_options->dWorkSize = d_size;
-      unsigned int i_size = (unsigned int)(3 * nc);
-      localsolver_options->iWork =
-          (int*)realloc(localsolver_options->iWork, i_size * sizeof(int));
-      localsolver_options->iWorkSize = i_size;
-
-    } else {
-      /* nc for rho parameter */
-      unsigned int size = (unsigned int)nc;
-      localsolver_options->dWork =
-          (double*)realloc(localsolver_options->dWork, size * sizeof(double));
-      localsolver_options->dWorkSize = size;
-    }
+  int trivial =
+      localsolver_options
+          ->iparam[SICONOS_FRICTION_3D_NSGS_LOCALSOLVER_IPARAM_USE_TRIVIAL_SOLUTION] ==
+      SICONOS_FRICTION_3D_NSGS_LOCALSOLVER_USE_TRIVIAL_SOLUTION_TRUE;
+  /* nc for rho parameter (+ 10 nc for the LU factors of the diagonal blocks and 3 nc pivots
+     with the trivial solution check): the sizes are checked for both arrays */
+  size_t d_size = trivial ? 11 * nc : nc;
+  if (!localsolver_options->dWork || localsolver_options->dWorkSize < d_size) {
+    localsolver_options->dWork =
+        (double*)realloc(localsolver_options->dWork, d_size * sizeof(double));
+    localsolver_options->dWorkSize = d_size;
+  }
+  if (trivial && (!localsolver_options->iWork || localsolver_options->iWorkSize < 3 * nc)) {
+    localsolver_options->iWork =
+        (int*)realloc(localsolver_options->iWork, 3 * nc * sizeof(int));
+    localsolver_options->iWorkSize = 3 * nc;
   }
 
   for (size_t i = 0; i < nc; i++) {
@@ -175,6 +170,10 @@ void rolling_friction_2d_projectionOnConeWithLocalIteration_free(
     SolverOptions* localsolver_options) {
   free(localsolver_options->dWork);
   localsolver_options->dWork = NULL;
+  localsolver_options->dWorkSize = 0;
+  free(localsolver_options->iWork);
+  localsolver_options->iWork = NULL;
+  localsolver_options->iWorkSize = 0;
 }
 
 static int rolling_friction_2d_check_trivial_solution(unsigned int contact, unsigned int nc,
