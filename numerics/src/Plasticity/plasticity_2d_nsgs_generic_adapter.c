@@ -136,16 +136,6 @@ static PlasticityProblem* plasticity_2d_nsgs_local_problem_new(PlasticityProblem
       case PLASTICITY_2D_ONECONE_ProjectionOnCone:
         solver = &plasticity_2d_projectionOnCone_solve;
         plasticity_2d_projection_initialize(problem, localproblem);
-        /* Allocate dWork for rho values (needed by projection solver) */
-        if (!localsolver_options->dWork ||
-            localsolver_options->dWorkSize < to_size_t(problem->numberOfCones)) {
-          localsolver_options->dWork = (double*)realloc(
-              localsolver_options->dWork, (size_t)problem->numberOfCones * sizeof(double));
-          localsolver_options->dWorkSize = (size_t)problem->numberOfCones;
-        }
-        for (size_t i = 0; i < (size_t)problem->numberOfCones; i++) {
-          localsolver_options->dWork[i] = 1.0;
-        }
         break;
       case PLASTICITY_2D_ONECONE_DRUCKERPRAGER_RETURN_MAPPING:
       case PLASTICITY_2D_ONECONE_VONMISES_RETURN_MAPPING:
