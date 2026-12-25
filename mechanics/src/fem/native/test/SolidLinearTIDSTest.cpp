@@ -266,6 +266,20 @@ void SolidLinearTIDSTest::testDruckerPragerLaw() {
   std::cout << "✅ Drucker-Prager / Mohr-Coulomb law test ended with success." << std::endl;
 }
 
+namespace {
+// dense H of a relation that gives its contact matrix by columns (contactMatrixColumns)
+siconos::algebra::SiconosMatrix denseContactMatrix(const siconos::modeling::LagrangianR& r,
+                                                   siconos::algebra::Index rows,
+                                                   siconos::algebra::Index cols) {
+  const std::vector<siconos::algebra::Index>* columns = nullptr;
+  auto C = r.contactMatrixColumns(columns);
+  CPPUNIT_ASSERT_MESSAGE("column form of H", C && !r.hasContactMatrix());
+  siconos::algebra::SiconosMatrix H = siconos::algebra::SiconosMatrix::Zero(rows, cols);
+  for (std::size_t j = 0; j < columns->size(); j++) H.col((*columns)[j]) += C->col(j);
+  return H;
+}
+}  // namespace
+
 // NodeRigidEdge2DR between node 3 (1, 1) of square_6.msh (displaced) and an edge of a
 // translated and rotated rigid body: y = (g, s) against the position of the node in the
 // body frame, the normal row of H against finite differences of g (solid and body dofs),
@@ -299,7 +313,7 @@ void SolidLinearTIDSTest::testNodeRigidEdgeRelation() {
   siconos::algebra::SiconosVector y(2);
   relation->computeh(q, y);
   relation->computeContactMatrix(q);
-  siconos::algebra::SiconosMatrix H = relation->contactMatrix();
+  siconos::algebra::SiconosMatrix H = denseContactMatrix(*relation, 2, n + 3);
 
   // node in the body frame: p = R^T (P - x_b); the edge in the body frame
   auto dofs = node->global_dof_index();
@@ -446,7 +460,7 @@ void SolidLinearTIDSTest::testNodeEdgeRelation() {
   siconos::algebra::SiconosVector y(2);
   relation->computeh(q, y);
   relation->computeContactMatrix(q);
-  siconos::algebra::SiconosMatrix H = relation->contactMatrix();
+  siconos::algebra::SiconosMatrix H = denseContactMatrix(*relation, 2, n);
 
   const auto& u = *solid->q();
   auto pos = [&](const FENode& nd) {
@@ -484,7 +498,7 @@ void SolidLinearTIDSTest::testNodeEdgeRelation() {
   auto C = nodeAt(*solid, 0., 2.01);
   relation->setEdge(C, A);
   relation->computeContactMatrix(q);
-  siconos::algebra::SiconosMatrix H2 = relation->contactMatrix();
+  siconos::algebra::SiconosMatrix H2 = denseContactMatrix(*relation, 2, n);
   auto dB = B->global_dof_index();
   double stale = std::max(std::abs(H2(0, dB[0])), std::abs(H2(1, dB[1])));
   std::cout << "errors: y " << err_y << ", H_N (finite differences) " << err_hn << ", H_N v "

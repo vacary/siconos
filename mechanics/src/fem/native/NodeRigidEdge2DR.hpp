@@ -10,6 +10,8 @@
 #ifndef NodeRigidEdge2DR_H
 #define NodeRigidEdge2DR_H
 
+#include <vector>
+
 #include "LagrangianScleronomousR.hpp"
 
 namespace siconos::mechanics::fem {
@@ -45,6 +47,10 @@ class FENode;
  *  P - C is along n); H_T v is the relative tangential velocity of the node with respect to
  *  the material point of the body at C.
  *
+ *  H is stored by its nonzero columns only (contactMatrixColumns, no dense H over all the
+ *  dofs of the solid): supported by the global formulations (MoreauJeanGOSI,
+ *  GlobalFrictionContact).
+ *
  *  The edge (and so the frame) is chosen by the user or by RigidEdgeContactDetection (see
  *  FemTools.hpp), which assigns each candidate node to an edge of a convex polygon and
  *  removes the contact when the projection leaves the edge.
@@ -69,6 +75,11 @@ class NodeRigidEdge2DR : public modeling::LagrangianScleronomousR {
   Vector2 leverArm_ = Vector2::Zero();      // r = C - x_b
   double gap_{0.}, abscissa_{0.};
 
+  /** H by its nonzero columns (LagrangianR::contactMatrixColumns): the 2 dofs of the node,
+   *  then x_b, y_b, theta of the body (if any) */
+  std::vector<siconos::algebra::Index> columns_ = {};
+  siconos::algebra::SiconosMatrix columnsValues_{};
+
   /** world frame of the edge and projection of the node for the positions q */
   void updateFrame(const siconos::algebra::BlockVector& q);
 
@@ -88,7 +99,17 @@ class NodeRigidEdge2DR : public modeling::LagrangianScleronomousR {
   void computeh(const siconos::algebra::BlockVector& q,
                 Eigen::Ref<siconos::algebra::SiconosVector> y) override;
 
+  /** sizes the column form of H (no dense H) */
+  void initialize(modeling::Interaction& inter) override;
+
   void computeContactMatrix(const siconos::algebra::BlockVector& q) override;
+
+  /** H by its nonzero columns: the dofs of the node, then those of the body */
+  const siconos::algebra::SiconosMatrix* contactMatrixColumns(
+      const std::vector<siconos::algebra::Index>*& columns) const override {
+    columns = &columns_;
+    return &columnsValues_;
+  }
 
   inline std::shared_ptr<FENode> node() const { return node_; }
   /** node position P at the last evaluation */

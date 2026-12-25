@@ -11,6 +11,7 @@
 
 #include "BlockVector.hpp"
 #include "FENode.hpp"
+#include "Interaction.hpp"
 #include "SiconosException.hpp"
 #include "SiconosMatrix.hpp"
 #include "SiconosVector.hpp"
@@ -59,28 +60,30 @@ void siconos::mechanics::fem::NodeEdge2DR::computeh(
   if (y.size() > 1) y(1) = abscissa_;
 }
 
+void siconos::mechanics::fem::NodeEdge2DR::initialize(modeling::Interaction& inter) {
+  columnsValues_ = siconos::algebra::SiconosMatrix::Zero(inter.dimension(), 6);
+  columns_.assign(6, 0);
+}
+
 void siconos::mechanics::fem::NodeEdge2DR::computeContactMatrix(
     const siconos::algebra::BlockVector& q) {
   updateFrame(q);
-  auto& H = *contactMatrix_view_;
   const double xi = abscissa_ / length_;
-  const bool friction = H.rows() > 1;
-  // the three nodes are distinct: each entry is written once
-  auto set = [&](const FENode& nd, double w) {
+  const bool friction = columnsValues_.rows() > 1;
+  auto set = [&](const FENode& nd, double w, std::size_t j) {
     auto dofs = nd.global_dof_index();
-    H(0, dofs[0]) = w * nc_.x();
-    H(0, dofs[1]) = w * nc_.y();
+    columns_[j] = dofs[0];
+    columns_[j + 1] = dofs[1];
+    columnsValues_(0, j) = w * nc_.x();
+    columnsValues_(0, j + 1) = w * nc_.y();
     if (friction) {
-      H(1, dofs[0]) = w * tangent_.x();
-      H(1, dofs[1]) = w * tangent_.y();
+      columnsValues_(1, j) = w * tangent_.x();
+      columnsValues_(1, j + 1) = w * tangent_.y();
     }
   };
-  for (const auto& nd : written_)  // columns of a previous edge
-    if (nd) set(*nd, 0.);
-  set(*node_, 1.);
-  set(*a_, -(1. - xi));
-  set(*b_, -xi);
-  written_ = {node_, a_, b_};
+  set(*node_, 1., 0);
+  set(*a_, -(1. - xi), 2);
+  set(*b_, -xi, 4);
 }
 
 void siconos::mechanics::fem::NodeEdge2DR::display() const {

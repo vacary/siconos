@@ -10,7 +10,7 @@
 #ifndef NodeEdge2DR_H
 #define NodeEdge2DR_H
 
-#include <array>
+#include <vector>
 
 #include "LagrangianScleronomousR.hpp"
 
@@ -42,8 +42,10 @@ class FENode;
  *  B gives the terms in xi); H_T v is the relative tangential velocity of the node with
  *  respect to the material point of the edge at C (linear interpolation of the edge).
  *
- *  The frame is computed from the positions at each evaluation. The edge is chosen by the
- *  user or by FEContactDetection (see FemTools.hpp).
+ *  H is stored by its 6 nonzero columns only (contactMatrixColumns, no dense H over all the
+ *  dofs of the solid): supported by the global formulations (MoreauJeanGOSI,
+ *  GlobalFrictionContact). The frame is computed from the positions at each evaluation. The
+ * edge is chosen by the user or by FEContactDetection (see FemTools.hpp).
  */
 class NodeEdge2DR : public modeling::LagrangianScleronomousR {
  public:
@@ -60,9 +62,9 @@ class NodeEdge2DR : public modeling::LagrangianScleronomousR {
   Vector2 tangent_ = Vector2::UnitX();      // t
   double gap_{0.}, abscissa_{0.}, length_{1.};
 
-  /** nodes whose columns of H were written by the last computeContactMatrix (cleared
-   *  first when the edge changes) */
-  std::array<std::shared_ptr<FENode>, 3> written_ = {};
+  /** H by its nonzero columns (LagrangianR::contactMatrixColumns): the dofs of P, A, B */
+  std::vector<siconos::algebra::Index> columns_ = {};
+  siconos::algebra::SiconosMatrix columnsValues_{};
 
   /** frame of the edge and projection of the node for the positions q */
   void updateFrame(const siconos::algebra::BlockVector& q);
@@ -84,7 +86,17 @@ class NodeEdge2DR : public modeling::LagrangianScleronomousR {
   void computeh(const siconos::algebra::BlockVector& q,
                 Eigen::Ref<siconos::algebra::SiconosVector> y) override;
 
+  /** sizes the column form of H (no dense H) */
+  void initialize(modeling::Interaction& inter) override;
+
   void computeContactMatrix(const siconos::algebra::BlockVector& q) override;
+
+  /** H by its nonzero columns: the dofs of P, A and B */
+  const siconos::algebra::SiconosMatrix* contactMatrixColumns(
+      const std::vector<siconos::algebra::Index>*& columns) const override {
+    columns = &columns_;
+    return &columnsValues_;
+  }
 
   inline std::shared_ptr<FENode> node() const { return node_; }
   inline std::shared_ptr<FENode> edgeStart() const { return a_; }

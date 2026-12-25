@@ -12,6 +12,7 @@
 
 #include "BlockVector.hpp"
 #include "FENode.hpp"
+#include "Interaction.hpp"
 #include "SiconosException.hpp"
 #include "SiconosMatrix.hpp"
 #include "SiconosVector.hpp"
@@ -79,27 +80,39 @@ void siconos::mechanics::fem::NodeRigidEdge2DR::computeh(
   if (y.size() > 1) y(1) = abscissa_;
 }
 
+void siconos::mechanics::fem::NodeRigidEdge2DR::initialize(modeling::Interaction& inter) {
+  // the node, then the body (3 dofs) if the interaction links two systems
+  std::size_t ncols = inter.has2Bodies() ? 5 : 2;
+  columnsValues_ = siconos::algebra::SiconosMatrix::Zero(inter.dimension(), ncols);
+  columns_.assign(ncols, 0);
+}
+
 void siconos::mechanics::fem::NodeRigidEdge2DR::computeContactMatrix(
     const siconos::algebra::BlockVector& q) {
   updateFrame(q);
-  auto& H = *contactMatrix_view_;
+  auto& C = columnsValues_;
   auto dofs = node_->global_dof_index();
-  H(0, dofs[0]) = nc_.x();
-  H(0, dofs[1]) = nc_.y();
-  bool friction = H.rows() > 1;
+  const bool friction = C.rows() > 1;
+  columns_[0] = dofs[0];
+  columns_[1] = dofs[1];
+  C(0, 0) = nc_.x();
+  C(0, 1) = nc_.y();
   if (friction) {
-    H(1, dofs[0]) = tangent_.x();
-    H(1, dofs[1]) = tangent_.y();
+    C(1, 0) = tangent_.x();
+    C(1, 1) = tangent_.y();
   }
   if (q.numberOfBlocks() > 1) {
+    if (C.cols() != 5)
+      THROW_EXCEPTION("NodeRigidEdge2DR: a rigid body in q but not in the interaction");
     auto nf = q.vector(0)->size();
-    H(0, nf) = -nc_.x();
-    H(0, nf + 1) = -nc_.y();
-    H(0, nf + 2) = -cross(leverArm_, nc_);
+    for (siconos::algebra::Index k = 0; k < 3; k++) columns_[2 + k] = nf + k;
+    C(0, 2) = -nc_.x();
+    C(0, 3) = -nc_.y();
+    C(0, 4) = -cross(leverArm_, nc_);
     if (friction) {
-      H(1, nf) = -tangent_.x();
-      H(1, nf + 1) = -tangent_.y();
-      H(1, nf + 2) = -cross(leverArm_, tangent_);
+      C(1, 2) = -tangent_.x();
+      C(1, 3) = -tangent_.y();
+      C(1, 4) = -cross(leverArm_, tangent_);
     }
   }
 }
