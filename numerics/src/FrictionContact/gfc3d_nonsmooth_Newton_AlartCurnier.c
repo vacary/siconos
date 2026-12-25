@@ -190,6 +190,47 @@ static size_t compute_iwork_size(int num_contact_dofs) {
          * sizeof(CS_INT);
 }
 
+/** State of GFC3D_NSN_AC kept in options->solverState between its calls: the work arrays
+ *  (same layout as the former options->dWork and options->iWork). */
+typedef struct {
+  SolverState header; /* first member */
+  double* dwork;
+  size_t dwork_size; /* number of doubles */
+  int* iwork;
+  size_t iwork_size; /* number of bytes */
+} Gfc3d_NSN_AC_state;
+
+static void gfc3d_nsn_ac_state_free(SolverState* state) {
+  Gfc3d_NSN_AC_state* st = (Gfc3d_NSN_AC_state*)state;
+  if (!st) return;
+  free(st->dwork);
+  free(st->iwork);
+  free(st);
+}
+
+/* the state of this call: the one of the options if it is GFC3D_NSN_AC's and of the same
+ * sizes, else a new one (zero work arrays) kept in the options; NULL on allocation failure */
+static Gfc3d_NSN_AC_state* gfc3d_nsn_ac_state(SolverOptions* options, int num_global_dofs,
+                                              int num_contact_dofs, int system_size) {
+  Gfc3d_NSN_AC_state* st =
+      (Gfc3d_NSN_AC_state*)solver_state_get(options, SICONOS_GLOBAL_FRICTION_3D_NSN_AC,
+                                            num_global_dofs, num_contact_dofs, system_size);
+  if (st) return st;
+  st = (Gfc3d_NSN_AC_state*)calloc(1, sizeof(Gfc3d_NSN_AC_state));
+  if (!st) return NULL;
+  st->dwork_size = compute_dwork_size(num_global_dofs, num_contact_dofs, system_size);
+  st->dwork = NV_calloc(st->dwork_size);
+  st->iwork_size = compute_iwork_size(num_contact_dofs);
+  st->iwork = (int*)calloc(1, st->iwork_size);
+  if (!st->dwork || !st->iwork) {
+    gfc3d_nsn_ac_state_free(&st->header);
+    return NULL;
+  }
+  solver_state_set(options, &st->header, SICONOS_GLOBAL_FRICTION_3D_NSN_AC, num_global_dofs,
+                   num_contact_dofs, system_size, gfc3d_nsn_ac_state_free);
+  return st;
+}
+
 /**
  * \brief Evaluate the global residual \f$\Psi(v, u, r)\f$.
  *
@@ -929,52 +970,21 @@ void gfc3d_nonsmooth_Newton_AlartCurnier(GlobalFrictionContactProblem* problem,
   gfc3d_nsn_ac_warm_start(problem, reaction, velocity, globalVelocity, options);
 
   /* ====================================================================== *
-   * Allocate persistent solver workspace on first call
+   * Persistent solver workspace (options->solverState)
    * ====================================================================== */
-  if (options->iparam[SICONOS_FRICTION_3D_NSN_MEMORY_ALLOCATED] == 0) {
-    assert(options->dWork == NULL);
-    assert(options->iWork == NULL);
-
-    options->dWorkSize = compute_dwork_size(num_global_dofs, num_contact_dofs, system_size);
-    options->dWork = NV_calloc(options->dWorkSize);
-
-    options->iWorkSize = compute_iwork_size(num_contact_dofs);
-    options->iWork = (int*)malloc(options->iWorkSize);
-
-    options->iparam[SICONOS_FRICTION_3D_NSN_MEMORY_ALLOCATED] = 1;
+  Gfc3d_NSN_AC_state* state =
+      gfc3d_nsn_ac_state(options, num_global_dofs, num_contact_dofs, system_size);
+  if (!state) {
+    numerics_error_log("gfc3d_nonsmooth_Newton_AlartCurnier", "bad alloc");
+    *info = NUMERICS_ERR_MEMORY;
+    return;
   }
-
-  const size_t required_dwork_size =
-      compute_dwork_size(num_global_dofs, num_contact_dofs, system_size);
-  const size_t required_iwork_size = compute_iwork_size(num_contact_dofs);
-
-  if (!options->dWork || options->dWorkSize < required_dwork_size) {
-    double* p = (double*)realloc(options->dWork, required_dwork_size * sizeof(double));
-
-    if (!p) {
-      numerics_error_log("gfc3d_nonsmooth_Newton_AlartCurnier", "bad alloc");
-      *info = NUMERICS_ERR_MEMORY;
-      return;
-    }
-    options->dWork = p;
-    options->dWorkSize = required_dwork_size;
-  }
-
-  if (!options->iWork || options->iWorkSize < required_iwork_size) {
-    int* p = (int*)realloc(options->iWork, required_iwork_size);
-    if (!p) {
-      numerics_error_log("gfc3d_nonsmooth_Newton_AlartCurnier", "bad alloc");
-      *info = NUMERICS_ERR_MEMORY;
-      return;
-    }
-    options->iWork = p;
-    options->iWorkSize = required_iwork_size;
-  }
+  options->iparam[SICONOS_FRICTION_3D_NSN_MEMORY_ALLOCATED] = 1;
 
   /* ====================================================================== *
    * Slice the workspace into named arrays
    * ====================================================================== */
-  double* contact_ac_values = options->dWork + 2 * problem->M->size0;
+  double* contact_ac_values = state->dwork + 2 * problem->M->size0;
   double* jac_A = contact_ac_values + num_contact_dofs;
   double* jac_B = jac_A + 3 * num_contact_dofs;
   double* rho = jac_B + 3 * num_contact_dofs;
@@ -987,7 +997,7 @@ void gfc3d_nonsmooth_Newton_AlartCurnier(GlobalFrictionContactProblem* problem,
   double* current_solution = linear_residual_workspace + system_size;
 
   /* The iWork buffer is reused as row/column index storage for A and B. */
-  CS_INT* jac_A_rows = (CS_INT*)options->iWork;
+  CS_INT* jac_A_rows = (CS_INT*)state->iwork;
   CS_INT* jac_B_rows = jac_A_rows + 3 * num_contact_dofs;
   CS_INT* jac_A_cols = jac_B_rows + 3 * num_contact_dofs;
   CS_INT* jac_B_cols = jac_A_cols + 3 * num_contact_dofs;
@@ -1678,9 +1688,8 @@ static int gfc3d_nsn_ac_solve_wrap(void* problem, double* reaction, double* velo
 }
 
 static void gfc3d_nsn_ac_free_wrap(void* problem, SolverOptions* options) {
-  /* Cleanup if needed */
   (void)problem;
-  (void)options;
+  solver_state_free(options);
 }
 
 REGISTER_SOLVER_3VAR(SICONOS_GLOBAL_FRICTION_3D_NSN_AC, "GFC3D_NSN_AC",
