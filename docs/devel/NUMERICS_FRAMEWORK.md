@@ -56,6 +56,10 @@ void solver_registry_print(void);
 take the defaults of the entry (`max_iter`, `tol`, then `set_default`), so a solver's defaults
 are written once, next to the solver.
 
+What a solver keeps in its options between calls (`solverState`), and who owns `dWork`, `iWork`
+and `solverData`: [SOLVER_STATE.md](SOLVER_STATE.md). The registry free function of a solver
+with a state calls `solver_state_free(options)`.
+
 ### Drivers
 
 The drivers of FC2D, FC3D, rolling FC2D/FC3D, cohesive FC3D and PLASTICITY_2D dispatch through the
