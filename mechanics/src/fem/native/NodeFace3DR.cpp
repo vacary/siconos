@@ -1,0 +1,158 @@
+// SPDX-FileCopyrightText: INRIA
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+// Siconos is a program dedicated to modeling, simulation and control
+// of non smooth dynamical systems.
+
+#include "NodeFace3DR.hpp"
+
+#include <iostream>
+
+#include "BlockVector.hpp"
+#include "FENode.hpp"
+#include "Interaction.hpp"
+#include "SiconosException.hpp"
+#include "SiconosMatrix.hpp"
+#include "SiconosVector.hpp"
+
+namespace {
+using Vector3 = siconos::algebra::SiconosVector3;
+
+Vector3 currentPosition(const siconos::algebra::SiconosVector& u,
+                        const siconos::mechanics::fem::FENode& nd) {
+  auto dofs = nd.global_dof_index();
+  return Vector3(nd.x() + u(dofs[0]), nd.y() + u(dofs[1]), nd.z() + u(dofs[2]));
+}
+
+/** sizes the column form of H: rows = dimension of the interaction (1 or 3) */
+void sizeColumns(const siconos::modeling::Interaction& inter, std::size_t ncols,
+                 std::vector<siconos::algebra::Index>& columns,
+                 siconos::algebra::SiconosMatrix& values, const char* name) {
+  auto rows = inter.dimension();
+  if (rows != 1 && rows != 3)
+    THROW_EXCEPTION(std::string(name) +
+                    ": the nonsmooth law must be of size 1 (no friction) or 3");
+  values = siconos::algebra::SiconosMatrix::Zero(rows, static_cast<Eigen::Index>(ncols));
+  columns.assign(ncols, 0);
+}
+
+/** columns of the node nd with weight w along the rows (n, t1, t2) */
+void setColumns(const siconos::mechanics::fem::FENode& nd, double w, std::size_t j,
+                const Vector3& n, const Vector3& t1, const Vector3& t2,
+                std::vector<siconos::algebra::Index>& columns,
+                siconos::algebra::SiconosMatrix& values) {
+  auto dofs = nd.global_dof_index();
+  for (std::size_t d = 0; d < 3; d++) {
+    auto col = static_cast<Eigen::Index>(j + d);
+    columns[j + d] = dofs[d];
+    values(0, col) = w * n(static_cast<Eigen::Index>(d));
+    if (values.rows() > 1) {
+      values(1, col) = w * t1(static_cast<Eigen::Index>(d));
+      values(2, col) = w * t2(static_cast<Eigen::Index>(d));
+    }
+  }
+}
+}  // namespace
+
+siconos::mechanics::fem::NodeFace3DR::NodeFace3DR(NodePtr node, NodePtr a, NodePtr b,
+                                                  NodePtr c)
+    : LagrangianScleronomousR(), node_(node) {
+  if (!node_) THROW_EXCEPTION("NodeFace3DR: null node");
+  setFace(a, b, c);
+}
+
+void siconos::mechanics::fem::NodeFace3DR::setFace(NodePtr a, NodePtr b, NodePtr c) {
+  if (!a || !b || !c) THROW_EXCEPTION("NodeFace3DR: null face node");
+  if (a == b || b == c || a == c || a == node_ || b == node_ || c == node_)
+    THROW_EXCEPTION("NodeFace3DR: the node and the three vertices of the face must differ");
+  face_ = {a, b, c};
+}
+
+void siconos::mechanics::fem::NodeFace3DR::updateFrame(
+    const siconos::algebra::BlockVector& q) {
+  const auto& u = *q.vector(0);
+  position_ = currentPosition(u, *node_);
+  Vector3 A = currentPosition(u, *face_[0]);
+  Vector3 e1 = currentPosition(u, *face_[1]) - A, e2 = currentPosition(u, *face_[2]) - A;
+  Vector3 normal = e1.cross(e2);
+  double area2 = normal.norm(), length = e1.norm();
+  if (!(area2 > 0.) || !(length > 0.)) THROW_EXCEPTION("NodeFace3DR: degenerate face");
+  nc_ = normal / area2;
+  t1_ = e1 / length;
+  t2_ = nc_.cross(t1_);
+  Vector3 d = position_ - A;
+  gap_ = nc_.dot(d);
+  contactPoint_ = position_ - gap_ * nc_;
+  // barycentric coordinates of the projection (the normal component drops out)
+  double d00 = e1.dot(e1), d01 = e1.dot(e2), d11 = e2.dot(e2);
+  double d20 = d.dot(e1), d21 = d.dot(e2), det = d00 * d11 - d01 * d01;
+  double lb = (d11 * d20 - d01 * d21) / det, lc = (d00 * d21 - d01 * d20) / det;
+  barycentric_ << 1. - lb - lc, lb, lc;
+}
+
+void siconos::mechanics::fem::NodeFace3DR::computeh(
+    const siconos::algebra::BlockVector& q, Eigen::Ref<siconos::algebra::SiconosVector> y) {
+  updateFrame(q);
+  y(0) = gap_;
+  if (y.size() > 1) {
+    Vector3 d = contactPoint_ - currentPosition(*q.vector(0), *face_[0]);
+    y(1) = t1_.dot(d);
+    y(2) = t2_.dot(d);
+  }
+}
+
+void siconos::mechanics::fem::NodeFace3DR::initialize(modeling::Interaction& inter) {
+  sizeColumns(inter, 12, columns_, columnsValues_, "NodeFace3DR");
+}
+
+void siconos::mechanics::fem::NodeFace3DR::computeContactMatrix(
+    const siconos::algebra::BlockVector& q) {
+  updateFrame(q);
+  setColumns(*node_, 1., 0, nc_, t1_, t2_, columns_, columnsValues_);
+  for (std::size_t k = 0; k < 3; k++)
+    setColumns(*face_[k], -barycentric_(static_cast<Eigen::Index>(k)), 3 * (k + 1), nc_, t1_,
+               t2_, columns_, columnsValues_);
+}
+
+void siconos::mechanics::fem::NodeFace3DR::display() const {
+  LagrangianR::display();
+  std::cout << " node position: " << position_.transpose()
+            << "\n contact point: " << contactPoint_.transpose()
+            << "\n normal: " << nc_.transpose() << "\n gap: " << gap_
+            << ", barycentric coordinates: " << barycentric_.transpose() << "\n";
+}
+
+siconos::mechanics::fem::NodePlane3DR::NodePlane3DR(std::shared_ptr<FENode> node,
+                                                    const Vector3& origin,
+                                                    const Vector3& normal)
+    : LagrangianScleronomousR(), node_(node), origin_(origin) {
+  if (!node_) THROW_EXCEPTION("NodePlane3DR: null node");
+  if (!(normal.norm() > 0.)) THROW_EXCEPTION("NodePlane3DR: null normal");
+  nc_ = normal.normalized();
+  // t1: the unit vector of the axis the most orthogonal to n, projected
+  Eigen::Index axis;
+  nc_.cwiseAbs().minCoeff(&axis);
+  t1_ = Vector3::Unit(axis) - nc_(axis) * nc_;
+  t1_.normalize();
+  t2_ = nc_.cross(t1_);
+}
+
+void siconos::mechanics::fem::NodePlane3DR::computeh(
+    const siconos::algebra::BlockVector& q, Eigen::Ref<siconos::algebra::SiconosVector> y) {
+  Vector3 d = currentPosition(*q.vector(0), *node_) - origin_;
+  y(0) = nc_.dot(d);
+  if (y.size() > 1) {
+    y(1) = t1_.dot(d);
+    y(2) = t2_.dot(d);
+  }
+}
+
+void siconos::mechanics::fem::NodePlane3DR::initialize(modeling::Interaction& inter) {
+  sizeColumns(inter, 3, columns_, columnsValues_, "NodePlane3DR");
+}
+
+void siconos::mechanics::fem::NodePlane3DR::computeContactMatrix(
+    const siconos::algebra::BlockVector&) {
+  setColumns(*node_, 1., 0, nc_, t1_, t2_, columns_, columnsValues_);
+}

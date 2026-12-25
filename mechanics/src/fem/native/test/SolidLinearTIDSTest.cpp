@@ -7,10 +7,13 @@
 
 #include "SolidLinearTIDSTest.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <functional>
 #include <set>
 
 #include "DruckerPragerPlasticityNSL.hpp"
+#include "FEContactDetection3D.hpp"
 #include "FEM-MoreauJeanGOSI.hpp"
 #include "FEM-Plasticity.hpp"
 #include "FENode.hpp"
@@ -24,6 +27,7 @@
 #include "MoreauJeanGOSI.hpp"
 #include "NewtonImpactFrictionNSL.hpp"
 #include "NodeEdge2DR.hpp"
+#include "NodeFace3DR.hpp"
 #include "NodeRigidEdge2DR.hpp"
 #include "NonSmoothDynamicalSystem.hpp"
 #include "SolidLinearTIDS.hpp"
@@ -644,4 +648,311 @@ void SolidLinearTIDSTest::testTwoBodiesAtRest() {
   CPPUNIT_ASSERT_MESSAGE("no penetration", gmin > -1e-4);
   CPPUNIT_ASSERT_MESSAGE("weight of the upper square", std::abs(fn - weight) < 1e-2 * weight);
   std::cout << "✅ Two bodies at rest test ended with success." << std::endl;
+}
+
+namespace {
+// node of a solid at the reference position (x, y, z)
+std::shared_ptr<siconos::mechanics::fem::FENode> nodeAt3(
+    siconos::mechanics::fem::FiniteElementLinearTIDS& solid, double x, double y, double z) {
+  for (const auto& nd : solid.FEModel()->nodes())
+    if (std::abs(nd->x() - x) < 1e-12 && std::abs(nd->y() - y) < 1e-12 &&
+        std::abs(nd->z() - z) < 1e-12)
+      return nd;
+  return nullptr;
+}
+}  // namespace
+
+// NodeFace3DR in two_cubes.msh (cubes [0, 1]^3 and [0, 1]^2 x [1.01, 2.01], one solid,
+// displaced): corner (1, 1, 1) of the lower cube against a face of the bottom of the upper
+// one (from FEContactDetection3D). y against a direct computation, the normal row of H
+// against finite differences of g, the tangent rows against the relative velocity of the
+// node and of the point of the face at the projection; the columns of the previous face are
+// gone when the face changes. NodePlane3DR: gap and H of a node against an inclined plane.
+void SolidLinearTIDSTest::testNodeFace3DRelation() {
+  std::cout << "--> Test: NodeFace3DR." << std::endl;
+  using namespace siconos::mechanics::fem;
+  using Vector3 = siconos::algebra::SiconosVector3;
+  std::map<int, const Material> materials = {{1, mat}};
+  auto solid = std::make_shared<FiniteElementLinearTIDS>(createMeshFromGMSH2("two_cubes.msh"),
+                                                         materials);
+  auto n = solid->dimension();
+  auto nslaw = std::make_shared<siconos::modeling::NewtonImpactFrictionNSL>(0., 0., 0.3, 3);
+  FEContactDetection3D detection(solid, nslaw, 0.05);
+  // two faces of the bottom of the upper cube (outward normal -z)
+  std::vector<FEContactDetection3D::Face> bottom;
+  for (const auto& f : detection.bodies()[1].faces)
+    if (std::abs(f[0]->z() - 1.01) + std::abs(f[1]->z() - 1.01) + std::abs(f[2]->z() - 1.01) <
+        1e-12)
+      bottom.push_back(f);
+  CPPUNIT_ASSERT(bottom.size() >= 2);
+  for (siconos::algebra::Index i = 0; i < n; i++) (*solid->q())(i) = 1e-2 * std::sin(i + 1.);
+  auto P = nodeAt3(*solid, 1., 1., 1.);
+  CPPUNIT_ASSERT(P);
+  auto relation = std::make_shared<NodeFace3DR>(P, bottom[0][0], bottom[0][1], bottom[0][2]);
+  auto inter = std::make_shared<siconos::modeling::Interaction>(nslaw, relation);
+  inter->setDSSizes(n);
+  inter->initialize_read_access_to_ds_variables(*solid, *solid);
+
+  siconos::algebra::BlockVector q(1);
+  q.setVectorPtr(0, solid->q());
+  siconos::algebra::SiconosVector y(3);
+  relation->computeh(q, y);
+  relation->computeContactMatrix(q);
+  siconos::algebra::SiconosMatrix H = denseContactMatrix(*relation, 3, n);
+
+  const auto& u = *solid->q();
+  auto pos = [&](const FENode& nd) {
+    auto d = nd.global_dof_index();
+    return Vector3(nd.x() + u(d[0]), nd.y() + u(d[1]), nd.z() + u(d[2]));
+  };
+  Vector3 A = pos(*bottom[0][0]), e1 = pos(*bottom[0][1]) - A, e2 = pos(*bottom[0][2]) - A;
+  Vector3 nn = e1.cross(e2).normalized(), t1 = e1.normalized(), t2 = nn.cross(t1);
+  Vector3 d = pos(*P) - A;
+  double err_y = std::max(
+      {std::abs(y(0) - nn.dot(d)), std::abs(y(1) - t1.dot(d)), std::abs(y(2) - t2.dot(d))});
+  double err_normal = std::abs(nn.z() + 1.);
+
+  double err_hn = 0., eps = 1e-6;
+  auto gap = [&](siconos::algebra::Index j, double dd) {
+    (*solid->q())(j) += dd;
+    siconos::algebra::SiconosVector yy(3);
+    relation->computeh(q, yy);
+    (*solid->q())(j) -= dd;
+    return yy(0);
+  };
+  for (siconos::algebra::Index j = 0; j < n; j++)
+    err_hn = std::max(err_hn, std::abs((gap(j, eps) - gap(j, -eps)) / (2 * eps) - H(0, j)));
+
+  siconos::algebra::SiconosVector v(n);
+  for (siconos::algebra::Index i = 0; i < n; i++) v(i) = std::cos(3. * i);
+  relation->computeh(q, y);
+  auto vel = [&](const FENode& nd) {
+    auto dd = nd.global_dof_index();
+    return Vector3(v(dd[0]), v(dd[1]), v(dd[2]));
+  };
+  const auto& lam = relation->barycentric();
+  Vector3 dv = vel(*P) - lam(0) * vel(*bottom[0][0]) - lam(1) * vel(*bottom[0][1]) -
+               lam(2) * vel(*bottom[0][2]);
+  double err_hv = std::max({std::abs(H.row(0).dot(v) - relation->nc().dot(dv)),
+                            std::abs(H.row(1).dot(v) - relation->tangent1().dot(dv)),
+                            std::abs(H.row(2).dot(v) - relation->tangent2().dot(dv))});
+  double err_bary =
+      (lam(0) * A + lam(1) * (A + e1) + lam(2) * (A + e2) - relation->contactPoint()).norm();
+
+  // other face: no entry left at the vertices of the first one that are not in the second
+  relation->setFace(bottom[1][0], bottom[1][1], bottom[1][2]);
+  relation->computeContactMatrix(q);
+  siconos::algebra::SiconosMatrix H2 = denseContactMatrix(*relation, 3, n);
+  double stale = 0.;
+  for (const auto& a : bottom[0])
+    if (std::find(bottom[1].begin(), bottom[1].end(), a) == bottom[1].end())
+      for (auto j : a->global_dof_index())
+        stale = std::max(stale, H2.col(j).cwiseAbs().maxCoeff());
+
+  // NodePlane3DR: plane through (0, 0, -0.1), normal (0.1, 0.2, 1)
+  Vector3 O(0., 0., -0.1), np = Vector3(0.1, 0.2, 1.).normalized();
+  auto plane = std::make_shared<NodePlane3DR>(P, O, np);
+  auto inter_p = std::make_shared<siconos::modeling::Interaction>(nslaw, plane);
+  inter_p->setDSSizes(n);
+  inter_p->initialize_read_access_to_ds_variables(*solid, *solid);
+  plane->computeh(q, y);
+  plane->computeContactMatrix(q);
+  siconos::algebra::SiconosMatrix Hp = denseContactMatrix(*plane, 3, n);
+  siconos::algebra::SiconosMatrix frame(3, 3);
+  for (int r = 0; r < 3; r++)
+    for (int c = 0; c < 3; c++) frame(r, c) = Hp(r, P->global_dof_index()[c]);
+  double err_plane =
+      std::max({std::abs(y(0) - np.dot(pos(*P) - O)), (frame.row(0).transpose() - np).norm(),
+                (frame * frame.transpose() - siconos::algebra::SiconosMatrix::Identity(3, 3))
+                    .cwiseAbs()
+                    .maxCoeff(),
+                std::abs(Hp.cwiseAbs().sum() - frame.cwiseAbs().sum())});
+
+  std::cout << "errors: y " << err_y << ", normal " << err_normal
+            << ", H_N (finite differences) " << err_hn << ", H v " << err_hv
+            << ", barycentric " << err_bary << ", stale entries " << stale << ", plane "
+            << err_plane << std::endl;
+  CPPUNIT_ASSERT_MESSAGE("NodeFace3DR: y", err_y < 1e-14);
+  CPPUNIT_ASSERT_MESSAGE("NodeFace3DR: outward normal of the bottom face", err_normal < 1e-2);
+  CPPUNIT_ASSERT_MESSAGE("NodeFace3DR: H_N", err_hn < 1e-8);
+  CPPUNIT_ASSERT_MESSAGE("NodeFace3DR: H v", err_hv < 1e-13);
+  CPPUNIT_ASSERT_MESSAGE("NodeFace3DR: barycentric coordinates", err_bary < 1e-14);
+  CPPUNIT_ASSERT_MESSAGE("NodeFace3DR: stale entries", stale == 0.);
+  CPPUNIT_ASSERT_MESSAGE("NodePlane3DR", err_plane < 1e-14);
+  std::cout << "✅ NodeFace3DR test ended with success." << std::endl;
+}
+
+// FEContactDetection3D on two_cubes.msh: two bodies (lower: 0, upper: 1) with closed,
+// outward boundaries (sum of the face area vectors zero, volume from the divergence theorem
+// equal to 1). One pass: the nodes of the top face of the lower cube against the bottom of
+// the upper one (gap 0.01, normal -z); the upper cube moved by 0.6 along x: only the nodes
+// with x >= 0.6; lifted: no contact; two passes: also the nodes of the bottom of the upper
+// cube. A fixed plane z = -0.01: the nodes of the bottom of the lower cube.
+void SolidLinearTIDSTest::testFEContactDetection3D() {
+  std::cout << "--> Test: FEContactDetection3D." << std::endl;
+  using namespace siconos::mechanics::fem;
+  using Vector3 = siconos::algebra::SiconosVector3;
+  std::map<int, const Material> materials = {{1, mat}};
+  auto solid = std::make_shared<FiniteElementLinearTIDS>(createMeshFromGMSH2("two_cubes.msh"),
+                                                         materials);
+  auto nsds = std::make_shared<siconos::modeling::NonSmoothDynamicalSystem>(0., 1.);
+  nsds->insertDynamicalSystem(solid);
+  auto osi = std::make_shared<siconos::integrators::MoreauJeanGOSI>(1.0);
+  auto td = std::make_shared<siconos::simulation::TimeDiscretisation>(0., 1e-3);
+  auto osnspb = std::make_shared<siconos::nonsmooth_formulations::GlobalFrictionContact>(
+      3, SICONOS_GLOBAL_FRICTION_3D_NSN_AC);
+  auto s = std::make_shared<siconos::simulation::TimeStepping>(nsds, td, osi, osnspb);
+  auto nslaw = std::make_shared<siconos::modeling::NewtonImpactFrictionNSL>(0., 0., 0.3, 3);
+
+  auto one = std::make_shared<FEContactDetection3D>(solid, nslaw, 0.05, 1e-12);
+  CPPUNIT_ASSERT_EQUAL(static_cast<size_t>(2), one->bodies().size());
+  for (std::size_t b = 0; b < 2; b++) {
+    Vector3 sum = Vector3::Zero();
+    double volume = 0.;
+    for (const auto& f : one->bodies()[b].faces) {
+      Vector3 A(f[0]->x(), f[0]->y(), f[0]->z()), B(f[1]->x(), f[1]->y(), f[1]->z()),
+          C(f[2]->x(), f[2]->y(), f[2]->z());
+      Vector3 an = (B - A).cross(C - A);
+      sum += an;
+      volume += A.dot(an) / 6.;
+    }
+    std::cout << "body " << b << ": " << one->bodies()[b].faces.size() << " faces, "
+              << one->bodies()[b].nodes.size() << " boundary nodes, volume " << volume
+              << std::endl;
+    CPPUNIT_ASSERT_MESSAGE("closed boundary", sum.norm() < 1e-12);
+    CPPUNIT_ASSERT_MESSAGE("outward faces, volume", std::abs(volume - 1.) < 1e-12);
+  }
+  CPPUNIT_ASSERT_EQUAL(static_cast<size_t>(1), one->bodyOf(nodeAt3(*solid, 1., 1., 2.01)));
+  CPPUNIT_ASSERT_EQUAL(static_cast<size_t>(0), one->bodyOf(nodeAt3(*solid, 0., 0., 0.)));
+
+  using Nodes = std::set<const FENode*>;
+  auto contacts = [](const FEContactDetection3D& d) {
+    Nodes s;
+    for (const auto& [k, c] : d.feContacts()) s.insert(c.node.get());
+    return s;
+  };
+  auto boundary = [&](std::size_t b, const std::function<bool(const FENode&)>& keep) {
+    Nodes s;
+    for (const auto& nd : one->bodies()[b].nodes)
+      if (keep(*nd)) s.insert(nd.get());
+    return s;
+  };
+  Nodes top = boundary(0, [](const FENode& nd) { return std::abs(nd.z() - 1.) < 1e-12; });
+  one->updateInteractions(s);
+  CPPUNIT_ASSERT_MESSAGE("one pass", contacts(*one) == top);
+  siconos::algebra::BlockVector q(1);
+  q.setVectorPtr(0, solid->q());
+  for (const auto& [k, c] : one->feContacts()) {
+    auto r = std::static_pointer_cast<NodeFace3DR>(c.interaction->relation());
+    siconos::algebra::SiconosVector y(3);
+    r->computeh(q, y);
+    CPPUNIT_ASSERT_MESSAGE(
+        "bottom face of the upper cube",
+        std::abs(r->nc().z() + 1.) < 1e-14 && std::abs(y(0) - 0.01) < 1e-14);
+  }
+  CPPUNIT_ASSERT_EQUAL(top.size(), static_cast<size_t>(nsds->getNumberOfInteractions()));
+
+  // upper cube moved by 0.6 along x
+  for (const auto& nd : solid->FEModel()->nodes())
+    if (one->bodyOf(nd) == 1) (*solid->q())(nd->global_dof_index()[0]) = 0.6;
+  one->updateInteractions(s);
+  Nodes right = boundary(0, [](const FENode& nd) {
+    return std::abs(nd.z() - 1.) < 1e-12 && nd.x() > 0.6 - 1e-12;
+  });
+  CPPUNIT_ASSERT_MESSAGE("moved along x", contacts(*one) == right);
+  // lifted by 0.1: gap 0.11 > 0.05
+  for (const auto& nd : solid->FEModel()->nodes())
+    if (one->bodyOf(nd) == 1) (*solid->q())(nd->global_dof_index()[2]) = 0.1;
+  one->updateInteractions(s);
+  CPPUNIT_ASSERT_MESSAGE("lifted", contacts(*one).empty());
+  CPPUNIT_ASSERT_EQUAL(static_cast<size_t>(0), nsds->getNumberOfInteractions());
+
+  // two passes, back to the reference configuration, and the floor
+  solid->q()->setZero();
+  auto two = std::make_shared<FEContactDetection3D>(solid, nslaw, 0.05, 1e-12, true);
+  two->addPlane(two->bodies()[0].nodes, Vector3(0., 0., -0.01), Vector3::UnitZ(), nslaw, 0.05);
+  two->updateInteractions(s);
+  Nodes both = top;
+  for (auto nd : boundary(1, [](const FENode& nd) { return std::abs(nd.z() - 1.01) < 1e-12; }))
+    both.insert(nd);
+  CPPUNIT_ASSERT_MESSAGE("two passes", contacts(*two) == both);
+  Nodes floor,
+      expected_floor = boundary(0, [](const FENode& nd) { return std::abs(nd.z()) < 1e-12; });
+  for (const auto& [k, inter] : two->planeContacts())
+    floor.insert(std::static_pointer_cast<NodePlane3DR>(inter->relation())->node().get());
+  CPPUNIT_ASSERT_MESSAGE("floor", floor == expected_floor);
+  std::cout << "contacts: one pass " << top.size() << ", moved " << right.size()
+            << ", two passes " << both.size() << ", floor " << floor.size() << std::endl;
+  std::cout << "✅ FEContactDetection3D test ended with success." << std::endl;
+}
+
+// two_cubes.msh under gravity on a fixed floor z = -0.01 (FEContactDetection3D with a
+// plane), MoreauJeanGOSI and GFC3D: the cubes fall, land and come to rest. At the end the
+// velocities are small, the gaps are closed (no penetration beyond a small tolerance), the
+// normal forces between the cubes carry the weight of the upper one and the floor carries
+// both weights.
+void SolidLinearTIDSTest::testTwoCubesAtRest() {
+  std::cout << "--> Test: two cubes at rest (FEContactDetection3D, MoreauJeanGOSI)."
+            << std::endl;
+  using namespace siconos::mechanics::fem;
+  using Vector3 = siconos::algebra::SiconosVector3;
+  Material soft{1000., 1e8, 0.3};
+  std::map<int, const Material> materials = {{1, soft}};
+  auto solid = std::make_shared<FiniteElementLinearTIDS>(createMeshFromGMSH2("two_cubes.msh"),
+                                                         materials);
+  siconos::algebra::SiconosVector g(3);
+  g << 0., 0., -9.81;
+  solid->applyGravity(g);
+  double h = 1e-3, T = 0.5, T_mean = 0.1;
+  auto nsds = std::make_shared<siconos::modeling::NonSmoothDynamicalSystem>(0., T);
+  nsds->insertDynamicalSystem(solid);
+  auto osi = std::make_shared<siconos::integrators::MoreauJeanGOSI>(1.0);
+  auto td = std::make_shared<siconos::simulation::TimeDiscretisation>(0., h);
+  auto osnspb = std::make_shared<siconos::nonsmooth_formulations::GlobalFrictionContact>(
+      3, SICONOS_GLOBAL_FRICTION_3D_NSN_AC);
+  osnspb->numericsSolverOptions()->dparam[SICONOS_DPARAM_TOL] = 1e-10;
+  auto s = std::make_shared<siconos::simulation::TimeStepping>(nsds, td, osi, osnspb);
+  auto nslaw = std::make_shared<siconos::modeling::NewtonImpactFrictionNSL>(0., 0., 0.5, 3);
+  auto detection = std::make_shared<FEContactDetection3D>(solid, nslaw, 0.02, 0.05);
+  std::vector<std::shared_ptr<FENode>> lower(detection->bodies()[0].nodes);
+  detection->addPlane(lower, Vector3(0., 0., -0.01), Vector3::UnitZ(), nslaw, 0.02);
+  s->insertInteractionManager(detection);
+  // normal forces between the cubes and on the floor, mean over the last T_mean
+  double fn = 0., ff = 0.;
+  int n_mean = 0;
+  while (s->hasNextEvent()) {
+    s->computeOneStep();
+    if (s->nextTime() > T - T_mean + 1e-12) {
+      for (const auto& [k, c] : detection->feContacts())
+        fn += (*c.interaction->lambda(1))(0) / h;
+      for (const auto& [k, inter] : detection->planeContacts())
+        ff += (*inter->lambda(1))(0) / h;
+      n_mean++;
+    }
+    s->nextStep();
+  }
+  fn /= n_mean;
+  ff /= n_mean;
+  double vmax = solid->velocity()->cwiseAbs().maxCoeff();
+  double gmin = std::numeric_limits<double>::infinity();
+  siconos::algebra::BlockVector q(1);
+  q.setVectorPtr(0, solid->q());
+  for (const auto& [k, c] : detection->feContacts()) {
+    siconos::algebra::SiconosVector y(3);
+    std::static_pointer_cast<NodeFace3DR>(c.interaction->relation())->computeh(q, y);
+    gmin = std::min(gmin, y(0));
+  }
+  double weight = 1000. * 1. * 9.81;  // one cube
+  std::cout << "contacts between the cubes: " << detection->feContacts().size()
+            << ", with the floor: " << detection->planeContacts().size() << ", max |v| "
+            << vmax << ", min gap " << gmin << ", mean normal force between the cubes " << fn
+            << " (weight " << weight << "), on the floor " << ff << " (" << 2 * weight << ")"
+            << std::endl;
+  CPPUNIT_ASSERT_MESSAGE("contacts between the cubes", detection->feContacts().size() >= 4);
+  CPPUNIT_ASSERT_MESSAGE("at rest", vmax < 1e-2);
+  CPPUNIT_ASSERT_MESSAGE("no penetration", gmin > -1e-4);
+  CPPUNIT_ASSERT_MESSAGE("weight of the upper cube", std::abs(fn - weight) < 1e-2 * weight);
+  CPPUNIT_ASSERT_MESSAGE("weight of the two cubes",
+                         std::abs(ff - 2 * weight) < 1e-2 * 2 * weight);
+  std::cout << "✅ Two cubes at rest test ended with success." << std::endl;
 }

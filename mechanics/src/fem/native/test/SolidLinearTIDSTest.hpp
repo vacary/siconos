@@ -32,6 +32,9 @@ class SolidLinearTIDSTest : public CppUnit::TestFixture {
   CPPUNIT_TEST(testNodeEdgeRelation);
   CPPUNIT_TEST(testFEContactDetection);
   CPPUNIT_TEST(testTwoBodiesAtRest);
+  CPPUNIT_TEST(testNodeFace3DRelation);
+  CPPUNIT_TEST(testFEContactDetection3D);
+  CPPUNIT_TEST(testTwoCubesAtRest);
   CPPUNIT_TEST_SUITE_END();
 
   // \todo exception test
@@ -48,6 +51,9 @@ class SolidLinearTIDSTest : public CppUnit::TestFixture {
   void testNodeEdgeRelation();
   void testFEContactDetection();
   void testTwoBodiesAtRest();
+  void testNodeFace3DRelation();
+  void testFEContactDetection3D();
+  void testTwoCubesAtRest();
 
   // Members
 

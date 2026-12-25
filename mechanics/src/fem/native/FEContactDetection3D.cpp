@@ -1,0 +1,303 @@
+// SPDX-FileCopyrightText: INRIA
+//
+// SPDX-License-Identifier: Apache-2.0
+//
+// Siconos is a program dedicated to modeling, simulation and control
+// of non smooth dynamical systems.
+
+#include "FEContactDetection3D.hpp"
+
+#include <algorithm>
+#include <functional>
+#include <iostream>
+#include <limits>
+#include <numeric>
+#include <set>
+#include <tuple>
+
+#include "FENode.hpp"
+#include "FiniteElement.hpp"
+#include "FiniteElementLinearTIDS.hpp"
+#include "FiniteElementModel.hpp"
+#include "Interaction.hpp"
+#include "NodeFace3DR.hpp"
+#include "NonSmoothLaw.hpp"
+#include "SiconosException.hpp"
+#include "Simulation.hpp"
+
+siconos::mechanics::fem::FEContactDetection3D::FEContactDetection3D(
+    std::shared_ptr<FiniteElementLinearTIDS> fesolid,
+    std::shared_ptr<siconos::modeling::NonSmoothLaw> nslaw, double activation_distance,
+    double edge_tolerance, bool two_pass)
+    : fesolid_(fesolid),
+      nslaw_(nslaw),
+      activation_distance_(activation_distance),
+      edge_tolerance_(edge_tolerance),
+      two_pass_(two_pass) {
+  if (!fesolid_) THROW_EXCEPTION("FEContactDetection3D: null solid");
+  if (!nslaw_) THROW_EXCEPTION("FEContactDetection3D: null nonsmooth law");
+  auto femodel = fesolid_->FEModel();
+  auto nodes = femodel->nodes();
+  std::map<const FENode*, std::size_t> index;
+  for (std::size_t k = 0; k < nodes.size(); k++) index[nodes[k].get()] = k;
+  auto X = [&nodes](std::size_t k) {
+    return Vector3(nodes[k]->x(), nodes[k]->y(), nodes[k]->z());
+  };
+
+  // connected components of the tetrahedra (union-find on the nodes)
+  std::vector<std::size_t> parent(nodes.size());
+  std::iota(parent.begin(), parent.end(), 0);
+  std::function<std::size_t(std::size_t)> root = [&](std::size_t k) {
+    while (parent[k] != k) k = parent[k] = parent[parent[k]];
+    return k;
+  };
+  // outward faces of the tetrahedra, counted without orientation
+  std::map<std::array<std::size_t, 3>, int> count;
+  std::vector<std::array<std::size_t, 3>> oriented;
+  for (const auto& e : femodel->elements()) {
+    if (e->type() != FiniteElementType::TH4) continue;
+    std::array<std::size_t, 4> v;
+    std::size_t m = 0;
+    for (const auto& nd : e->nodes()) v[m++] = index.at(nd.get());
+    for (std::size_t k = 1; k < 4; k++) parent[root(v[k])] = root(v[0]);
+    for (std::size_t opp = 0; opp < 4; opp++) {
+      std::array<std::size_t, 3> f;
+      std::size_t l = 0;
+      for (std::size_t k = 0; k < 4; k++)
+        if (k != opp) f[l++] = v[k];
+      Vector3 normal = (X(f[1]) - X(f[0])).cross(X(f[2]) - X(f[0]));
+      if (normal.dot(X(v[opp]) - X(f[0])) > 0.) std::swap(f[1], f[2]);
+      oriented.push_back(f);
+      auto key = f;
+      std::sort(key.begin(), key.end());
+      count[key]++;
+    }
+  }
+  if (oriented.empty())
+    THROW_EXCEPTION("FEContactDetection3D: no linear tetrahedron (TH4) in the mesh");
+
+  // bodies: components, sorted by the z, then y, then x, of their centroid (reference)
+  std::map<std::size_t, std::vector<std::size_t>> components;
+  for (const auto& f : oriented) components[root(f[0])];
+  for (std::size_t k = 0; k < nodes.size(); k++)
+    if (components.count(root(k))) components[root(k)].push_back(k);
+  std::vector<std::pair<std::array<double, 3>, std::size_t>> order;
+  for (const auto& [r, members] : components) {
+    Vector3 c = Vector3::Zero();
+    for (auto k : members) c += X(k);
+    c /= static_cast<double>(members.size());
+    order.push_back({{c.z(), c.y(), c.x()}, r});
+  }
+  std::sort(order.begin(), order.end());
+  std::map<std::size_t, std::size_t> body_of_root;
+  for (std::size_t i = 0; i < order.size(); i++) body_of_root[order[i].second] = i;
+  bodies_.resize(order.size());
+  for (const auto& [r, members] : components)
+    for (auto k : members) body_of_[nodes[k].get()] = body_of_root.at(r);
+
+  // boundary faces and nodes
+  for (const auto& f : oriented) {
+    auto key = f;
+    std::sort(key.begin(), key.end());
+    if (count.at(key) != 1) continue;
+    bodies_[body_of_root.at(root(f[0]))].faces.push_back(
+        {nodes[f[0]], nodes[f[1]], nodes[f[2]]});
+  }
+  for (auto& body : bodies_) {
+    std::map<const FENode*, std::size_t> local;
+    for (std::size_t f = 0; f < body.faces.size(); f++)
+      for (const auto& nd : body.faces[f]) {
+        auto [it, inserted] = local.try_emplace(nd.get(), body.nodes.size());
+        if (inserted) {
+          body.nodes.push_back(nd);
+          body.node_faces.emplace_back();
+        }
+        body.node_faces[it->second].push_back(f);
+      }
+    // closed boundary: each edge in two faces, in opposite directions
+    std::map<std::pair<const FENode*, const FENode*>, int> edges;
+    for (const auto& face : body.faces)
+      for (std::size_t k = 0; k < 3; k++) edges[{face[k].get(), face[(k + 1) % 3].get()}]++;
+    for (const auto& [e, c] : edges)
+      if (c != 1 || !edges.count({e.second, e.first}))
+        THROW_EXCEPTION("FEContactDetection3D: the boundary of a body is not closed");
+  }
+  std::cout << "FEContactDetection3D: " << bodies_.size() << " bodies" << std::endl;
+}
+
+std::size_t siconos::mechanics::fem::FEContactDetection3D::addPlane(
+    const std::vector<NodePtr>& candidates, const Vector3& origin, const Vector3& normal,
+    std::shared_ptr<siconos::modeling::NonSmoothLaw> nslaw, double activation_distance) {
+  if (!nslaw) THROW_EXCEPTION("FEContactDetection3D::addPlane: null nonsmooth law");
+  if (!(normal.norm() > 0.)) THROW_EXCEPTION("FEContactDetection3D::addPlane: null normal");
+  Plane p;
+  p.candidates = candidates;
+  p.origin = origin;
+  p.normal = normal.normalized();
+  p.nslaw = nslaw;
+  p.activation_distance = activation_distance;
+  planes_.push_back(std::move(p));
+  return planes_.size() - 1;
+}
+
+std::size_t siconos::mechanics::fem::FEContactDetection3D::bodyOf(const NodePtr& node) const {
+  auto it = body_of_.find(node.get());
+  return it == body_of_.end() ? std::numeric_limits<std::size_t>::max() : it->second;
+}
+
+void siconos::mechanics::fem::FEContactDetection3D::updateInteractions(
+    std::shared_ptr<siconos::simulation::Simulation> simulation) {
+  const auto& u = fesolid_->q_read();
+  auto position = [&u](const FENode& nd) {
+    auto dofs = nd.global_dof_index();
+    return Vector3(nd.x() + u(dofs[0]), nd.y() + u(dofs[1]), nd.z() + u(dofs[2]));
+  };
+
+  // fixed planes
+  for (auto& p : planes_) {
+    for (const auto& node : p.candidates) {
+      auto key = static_cast<std::size_t>(node->global_dof_index()[0]);
+      auto it = p.contacts.find(key);
+      bool contact = p.normal.dot(position(*node) - p.origin) < p.activation_distance;
+      if (contact && it == p.contacts.end()) {
+        auto relation = std::make_shared<NodePlane3DR>(node, p.origin, p.normal);
+        auto inter = std::make_shared<siconos::modeling::Interaction>(p.nslaw, relation);
+        simulation->link(inter, fesolid_);
+        p.contacts[key] = inter;
+      } else if (!contact && it != p.contacts.end()) {
+        simulation->unlink(it->second);
+        p.contacts.erase(it);
+      }
+    }
+  }
+
+  // current geometry of the bodies: boxes, frames of the faces
+  struct FaceFrame {
+    Vector3 A, n, lo, hi;
+    std::array<Vector3, 3> vertex;
+    std::array<double, 3> height;  // distance of each vertex to its opposite edge
+    Vector3 area_normal;           // (B - A) x (C - A)
+  };
+  auto nb = bodies_.size();
+  std::vector<std::pair<Vector3, Vector3>> box(nb);
+  std::vector<std::vector<FaceFrame>> frames(nb);
+  const double margin = activation_distance_ + edge_tolerance_;
+  for (std::size_t i = 0; i < nb; i++) {
+    Vector3 lo = Vector3::Constant(std::numeric_limits<double>::infinity()), hi = -lo;
+    for (const auto& nd : bodies_[i].nodes) {
+      Vector3 P = position(*nd);
+      lo = lo.cwiseMin(P);
+      hi = hi.cwiseMax(P);
+    }
+    box[i] = {lo, hi};
+    frames[i].reserve(bodies_[i].faces.size());
+    for (const auto& face : bodies_[i].faces) {
+      FaceFrame fr;
+      for (std::size_t k = 0; k < 3; k++) fr.vertex[k] = position(*face[k]);
+      fr.A = fr.vertex[0];
+      fr.area_normal = (fr.vertex[1] - fr.A).cross(fr.vertex[2] - fr.A);
+      double area2 = fr.area_normal.norm();
+      fr.n = fr.area_normal / area2;
+      for (std::size_t k = 0; k < 3; k++)
+        fr.height[k] = area2 / (fr.vertex[(k + 2) % 3] - fr.vertex[(k + 1) % 3]).norm();
+      fr.lo = fr.vertex[0].cwiseMin(fr.vertex[1]).cwiseMin(fr.vertex[2]) -
+              Vector3::Constant(margin);
+      fr.hi = fr.vertex[0].cwiseMax(fr.vertex[1]).cwiseMax(fr.vertex[2]) +
+              Vector3::Constant(margin);
+      frames[i].push_back(fr);
+    }
+  }
+  auto overlap = [&](std::size_t i, std::size_t j, double m) {
+    return (box[i].first.array() <= box[j].second.array() + m).all() &&
+           (box[j].first.array() <= box[i].second.array() + m).all();
+  };
+
+  std::set<std::pair<std::size_t, std::size_t>> seen;
+  for (std::size_t i = 0; i < nb; i++) {
+    const auto& slave = bodies_[i];
+    for (std::size_t j = 0; j < nb; j++) {
+      if (j == i || (!two_pass_ && j < i)) continue;
+      if (!overlap(i, j, activation_distance_)) continue;
+      const auto& master = bodies_[j];
+      for (std::size_t k = 0; k < slave.nodes.size(); k++) {
+        const auto& node = slave.nodes[k];
+        Vector3 P = position(*node);
+        if (((P.array() < box[j].first.array() - activation_distance_) ||
+             (P.array() > box[j].second.array() + activation_distance_))
+                .any())
+          continue;
+        // outward normal of the slave body at the node (area weighted)
+        Vector3 nP = Vector3::Zero();
+        for (auto f : slave.node_faces[k]) nP += frames[i][f].area_normal;
+        nP.normalize();
+
+        auto key = std::make_pair(static_cast<std::size_t>(node->global_dof_index()[0]), j);
+        auto it = fe_contacts_.find(key);
+        std::vector<std::tuple<std::size_t, double, double>> considered;  // face, g, n_f.n_P
+        double g_max = -std::numeric_limits<double>::infinity();
+        bool kept = false;
+        std::size_t best = 0;
+        double g_best = 0.;
+        for (std::size_t f = 0; f < frames[j].size(); f++) {
+          const auto& fr = frames[j][f];
+          if (((P.array() < fr.lo.array()) || (P.array() > fr.hi.array())).any()) continue;
+          double c = fr.n.dot(nP);
+          if (!(c < 0.)) continue;
+          Vector3 d = P - fr.A;
+          double g = fr.n.dot(d);
+          // distances of the projection to the edges (positive inside): lambda_k h_k
+          Vector3 Q = P - g * fr.n;
+          bool inside = true;
+          for (std::size_t m = 0; m < 3 && inside; m++) {
+            const Vector3& a = fr.vertex[(m + 1) % 3];
+            const Vector3& b = fr.vertex[(m + 2) % 3];
+            double lambda =
+                (b - a).cross(Q - a).dot(fr.area_normal) / fr.area_normal.squaredNorm();
+            inside = lambda * fr.height[m] >= -edge_tolerance_;
+          }
+          if (!inside) continue;
+          if (it != fe_contacts_.end() && it->second.face == f) {
+            kept = true;
+            best = f;
+            g_best = g;
+            break;
+          }
+          considered.emplace_back(f, g, c);
+          g_max = std::max(g_max, g);
+        }
+        if (!kept && !considered.empty()) {
+          double c_best = std::numeric_limits<double>::infinity();
+          for (const auto& [f, g, c] : considered)
+            if (g >= g_max - activation_distance_ && c < c_best) {
+              c_best = c;
+              best = f;
+              g_best = g;
+            }
+        }
+        bool contact = (kept || !considered.empty()) && g_best < activation_distance_;
+        if (!contact) continue;
+        seen.insert(key);
+        const auto& face = master.faces[best];
+        if (it == fe_contacts_.end()) {
+          auto relation = std::make_shared<NodeFace3DR>(node, face[0], face[1], face[2]);
+          auto inter = std::make_shared<siconos::modeling::Interaction>(nslaw_, relation);
+          simulation->link(inter, fesolid_);
+          fe_contacts_[key] = {node, inter, i, j, best};
+        } else if (it->second.face != best) {
+          std::static_pointer_cast<NodeFace3DR>(it->second.interaction->relation())
+              ->setFace(face[0], face[1], face[2]);
+          it->second.face = best;
+        }
+      }
+    }
+  }
+  // contacts not seen any more (no longer a contact, or bodies apart)
+  for (auto it = fe_contacts_.begin(); it != fe_contacts_.end();) {
+    if (seen.count(it->first)) {
+      ++it;
+    } else {
+      simulation->unlink(it->second.interaction);
+      it = fe_contacts_.erase(it);
+    }
+  }
+}
