@@ -3756,6 +3756,131 @@ static int test_NM_entries(void) {
   return info != 0;
 }
 
+/* max |A x - b|, A given by its dense column-major values */
+static double factors_test_residual(const double* A, const double* x, const double* b, int n) {
+  double r = 0.0;
+  for (int i = 0; i < n; i++) {
+    double s = -b[i];
+    for (int j = 0; j < n; j++) s += A[i + n * j] * x[j];
+    r = fmax(r, fabs(s));
+  }
+  return r;
+}
+
+/* solve with the factorization of kind 0 (LU), 1 (Cholesky), 2 (LDL^T) */
+static int factors_test_solve(NumericsMatrix* M, int kind, double* x) {
+  for (int i = 0; i < M->size0; i++) x[i] = 1.0;
+  if (kind == 0) return NM_LU_solve(M, x, 1);
+  if (kind == 1) return NM_Cholesky_solve(M, x, 1);
+  return NM_LDLT_solve(M, x, 1);
+}
+
+static bool factors_test_factorized(NumericsMatrix* M, int kind) {
+  return kind == 0   ? NM_LU_factorized(M)
+         : kind == 1 ? NM_Cholesky_factorized(M)
+                     : NM_LDLT_factorized(M);
+}
+
+/* Factorizations stamped with the version of the matrix (2026-12-25): a matrix modified
+   through the API is factorized again at the next solve without any reset of its flags, the
+   preserved copy is taken again; an unchanged matrix is not factorized again. Before, the
+   solve used the factors (and the preserved copy) of the former values. */
+static int test_NM_factors_versions(void) {
+  printf(
+      "========= start Numerics tests for NumericsMatrix (test_NM_factors_versions) =====\n");
+  const int n = 4;
+  const char* kinds[3] = {"LU", "Cholesky", "LDLT"};
+  double b[4] = {1, 1, 1, 1}, x[4], vals[16];
+  int info = 0;
+  for (int dense = 0; dense < 2; dense++)
+    for (int preserved = 0; preserved < 2; preserved++)
+      for (int kind = 0; kind < 3; kind++) {
+        memcpy(vals, version_test_values, sizeof(vals));
+        NumericsMatrix* M = dense ? NM_create_with_data(NM_DENSE, n, n, NV_calloc(n * n))
+                                  : version_test_csc_matrix();
+        if (dense)
+          NM_entries(M, 16, (int[]){0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3},
+                     (int[]){0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3}, vals);
+        if (preserved) NM_preserve(M);
+        int err = factors_test_solve(M, kind, x);
+        double r0 = factors_test_residual(vals, x, b, n);
+        /* unchanged: the factors are kept (same copy, same solver data) */
+        NumericsMatrix* copy = M->destructible;
+        void* data = (!dense && copy->sparse && copy->sparse->linearSolverParams)
+                         ? copy->sparse->linearSolverParams->linear_solver_data
+                         : NULL;
+        bool kept = factors_test_factorized(M, kind);
+        err += factors_test_solve(M, kind, x);
+        kept =
+            kept && M->destructible == copy &&
+            (dense || M->destructible->sparse->linearSolverParams->linear_solver_data == data);
+        /* new values through the API, no reset of the flags: (0,2) and (2,0), zero, set to
+           0.5 (an entry written over a nonzero of a CSC matrix is duplicated, not summed). The
+           dense matrix is filled again (its values hold the factors when not preserved) */
+        vals[0 + n * 2] = vals[2 + n * 0] = 0.5;
+        if (dense)
+          NM_entries(M, 16, (int[]){0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3},
+                     (int[]){0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3}, vals);
+        else
+          NM_entries(M, 2, (int[]){0, 2}, (int[]){2, 0}, (double[]){0.5, 0.5});
+        bool stale = !factors_test_factorized(M, kind);
+        err += factors_test_solve(M, kind, x);
+        double r1 = factors_test_residual(vals, x, b, n);
+        printf(
+            "%s %s%s: residual %.1e, kept when unchanged %d, stale after the change %d, "
+            "residual after %.1e\n",
+            dense ? "dense" : "sparse", kinds[kind], preserved ? " (preserved)" : "", r0, kept,
+            stale, r1);
+        if (err || r0 > 1e-12 || r1 > 1e-12 || !kept || !stale) info = 1;
+        NM_free(M);
+      }
+
+  /* refactorization of the kept pattern: the new factors are current (an LDL^T
+     refactorization was factorized again by the next solve before) */
+  for (int kind = 0; kind < 3; kind += 2) {
+    memcpy(vals, version_test_values, sizeof(vals));
+    NumericsMatrix* M = version_test_csc_matrix();
+    int err = factors_test_solve(M, kind, x);
+    NM_entries(M, 2, (int[]){0, 2}, (int[]){2, 0}, (double[]){0.5, 0.5});
+    vals[0 + n * 2] = vals[2 + n * 0] = 0.5;
+    err += kind == 0 ? NM_LU_refactorize(M) : NM_LDLT_refactorize(M);
+    bool current = factors_test_factorized(M, kind);
+    err += factors_test_solve(M, kind, x);
+    double r = factors_test_residual(vals, x, b, n);
+    printf("sparse %s refactorized: current %d, residual %.1e\n", kinds[kind], current, r);
+    if (err || !current || r > 1e-12) info = 1;
+    NM_free(M);
+  }
+
+  /* dense gesv/posv with kept factors (in the matrix itself), values written again */
+  for (int kind = 0; kind < 2; kind++) {
+    memcpy(vals, version_test_values, sizeof(vals));
+    NumericsMatrix* M = NM_create_with_data(NM_DENSE, n, n, NV_calloc(n * n));
+    int rows[16], cols[16];
+    for (int k = 0; k < 16; k++) {
+      rows[k] = k % n;
+      cols[k] = k / n;
+    }
+    NM_entries(M, 16, rows, cols, vals);
+    for (int i = 0; i < n; i++) x[i] = 1.0;
+    int err = kind == 0 ? NM_gesv_expert(M, x, NM_KEEP_FACTORS)
+                        : NM_posv_expert(M, x, NM_KEEP_FACTORS);
+    vals[0 + n * 2] = vals[2 + n * 0] = 0.5;
+    NM_entries(M, 16, rows, cols, vals);
+    for (int i = 0; i < n; i++) x[i] = 1.0;
+    err += kind == 0 ? NM_gesv_expert(M, x, NM_KEEP_FACTORS)
+                     : NM_posv_expert(M, x, NM_KEEP_FACTORS);
+    double r = factors_test_residual(vals, x, b, n);
+    printf("dense %s_expert (keep), values written again: residual %.1e\n",
+           kind == 0 ? "gesv" : "posv", r);
+    if (err || r > 1e-12) info = 1;
+    NM_free(M);
+  }
+  printf(
+      "========= end Numerics tests for NumericsMatrix (test_NM_factors_versions) =======\n");
+  return info;
+}
+
 static int test_NM_LDLT_solve_unit(NumericsMatrix* M, double* b) {
   assert(M);
   int n = M->size0;
@@ -4753,6 +4878,7 @@ int main(int argc, char* argv[]) {
   info += test_NM_add_to_diag_versions();
   info += test_NM_version_sync_latent();
   info += test_NM_entries();
+  info += test_NM_factors_versions();
   info += test_NM_LDLT_solve();
 
 #ifdef WITH_MA57

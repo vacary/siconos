@@ -193,10 +193,40 @@ positions `diag_indx`). Each storage has a version (`linalg/NumericsMatrix.c`,
 - caches: `trans_csc` records the CSC version it was computed from (`NM_csc_trans` recomputes
   it after an in-place write of the CSC); `diag_indx` (positions in the CSC values) is freed
   with the CSC or the CSR;
-- factorizations are not versioned: the flags (`NM_set_LU_factorized`, …) and the preserved
-  copy (`NM_preserve`) must be reset by whoever changes the values (`NM_gemm` and `NM_to_dense`
-  into an existing matrix do it; `NM_unpreserve`). Tying the factors to the versions is the
-  next step (one recorded version per factorization).
+- factorizations are stamped with the version of the matrix whose values they factorize
+  (`NumericsMatrixInternalData::factors_version`, since 2026-12-25), see below.
+
+### Factorizations
+
+The factors of `A` (LU, Cholesky, LDLᵀ) are held by `A->destructible`: `A` itself (dense
+factors in place of the values, sparse factors in the linear solver data of `A->sparse`), or
+the copy made by `NM_preserve(A)`. With each factorization the version of `A` is recorded
+(`factors_version`, the maximum of the storage versions):
+
+- `NM_LU_factorized(A)`, `NM_Cholesky_factorized(A)`, `NM_LDLT_factorized(A)` are true only
+  while `A` keeps that version (and, for a preserved copy, the copy is of that version);
+- before a factorization (`NM_drop_stale_factors`), factors of a former version are freed and
+  a preserved copy of former values is taken again. `NM_LU_refactorize` and
+  `NM_LDLT_refactorize` keep the symbolic analysis of `A` itself (the new values are read
+  from the storage), but a stale preserved copy is copied again and factorized; on success
+  they record the new version (the LDLᵀ refactorization did not set the flag: the next solve
+  factorized again);
+- `NM_gesv_expert` / `NM_posv_expert` with `NM_KEEP_FACTORS` keep the dense factors in `A`
+  itself and check its stamp the same way;
+- the factorizations do not change the version of `A` (asserted in debug builds): an
+  unchanged matrix is not factorized again. Over the whole ctest suite the number of
+  backend factorizations (LAPACK, CSparse, KLU, LDL, CHOLMOD) is the same as before;
+- a non-preserved dense matrix holds its factors in place of its values: writing new values
+  means writing all of them (`NM_entries` of every entry, `NM_to_dense` into it…), not one
+  entry over the factors.
+
+Writes that bypass the API (into `NM_csc(A)->x` without `NSM_inc_version`, Python views of the
+arrays) are not seen: they still need `NM_set_*_factorized(A, false)` (or the version
+increment). Before 2026-12-25 every writer had to reset the flags and unpreserve, and a
+missed reset solved with the factors of the former values (three fixes in December 2026);
+`NM_gemm`, `NM_to_dense` and the Python `reset_wrapped_matrix` still drop the factors
+explicitly, which is now redundant but harmless. `isInversed` (in-place inverse) is not
+versioned: it describes the values themselves.
 
 Python: `set_matrix_*_new` shares the numpy/scipy buffers: the problem wrappers drop the
 derived storages and the factors of M and H at each solve (`reset_wrapped_matrix`), because an

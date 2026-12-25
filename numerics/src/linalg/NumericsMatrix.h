@@ -42,6 +42,9 @@ typedef struct {
   bool isCholeskyfactorized; /**<  true if the matrix has already been Cholesky factorized */
   bool isLDLTfactorized;     /**<  true if the matrix has already been LDLT factorized */
   bool isInversed; /**<  true if the matrix contains its inverse (in place inversion) */
+  version_t factors_version; /**< version of the matrix (NM_preserve: of the preserved matrix,
+                              * not of this copy) whose values were factorized: the
+                              * factorization flags hold only while the matrix keeps it */
 #ifdef SICONOS_HAS_MPI
   MPI_Comm mpi_comm; /**< optional mpi communicator */
 #endif
@@ -331,6 +334,10 @@ bool NM_destructible(const NumericsMatrix* A);
  *  or after an in-place inverse, the values of the copy are first restored from A (before
  *  2026-12-12 the new factorization was computed on the old factors, silently wrong).
  *
+ *  The copy is taken from the values of the current version of A; when A gets a new version
+ *  (its values are modified), the factorizations copy it again (since 2026-12-25; before, the
+ *  copy and its factors kept the former values until NM_unpreserve).
+ *
  *  \param[in] A the NumericsMatrix
  *  \return a pointer on the preserved Matrix;
  */
@@ -343,28 +350,33 @@ RawNumericsMatrix* NM_preserve(NumericsMatrix* A);
  */
 RawNumericsMatrix* NM_unpreserve(NumericsMatrix* A);
 
-/** Check for a previous LU factorization.
+/** Check for a previous LU factorization of the current values.
+ *  The factors are stamped with the version of A they were computed from: after a change of
+ *  the values through the API (new version) this returns false, and the next factorization
+ *  computes new factors (docs/devel/NUMERICS_FRAMEWORK.md#storage-versions).
  *
  *  \param[in] A the NumericsMatrix
- *  \return true if the matrix has been LU factorized.
+ *  \return true if the current values of the matrix have been LU factorized.
  */
 bool NM_LU_factorized(const NumericsMatrix* const A);
 
-/** Check for a previous Cholesky factorization.
+/** Check for a previous Cholesky factorization of the current values (as NM_LU_factorized).
  *
  *  \param[in] A the NumericsMatrix
- *  \return true if the matrix has been Cholesky factorized.
+ *  \return true if the current values of the matrix have been Cholesky factorized.
  */
 bool NM_Cholesky_factorized(const NumericsMatrix* const A);
 
-/** Check for a previous LDLT factorization.
+/** Check for a previous LDLT factorization of the current values (as NM_LU_factorized).
  *
  *  \param[in] A the NumericsMatrix
- *  \return true if the matrix has been Cholesky factorized.
+ *  \return true if the current values of the matrix have been LDLT factorized.
  */
 bool NM_LDLT_factorized(const NumericsMatrix* const A);
 
-/** Set the factorization flag.
+/** Set the factorization flag. true records the current version of A (the factors held by
+ *  A->destructible are those of its current values); false is needed only after a change of
+ *  the values that bypasses the API (no new version).
  *
  *  \param[in] A the NumericsMatrix,
  *  \param[in] flag a boolean.
@@ -970,10 +982,11 @@ int NM_gemm(const double alpha, NumericsMatrix* A, NumericsMatrix* B, const doub
             NumericsMatrix* C);
 
 /**
-   LU factorization of the matrix. If the matrix has already been
+   LU factorization of the matrix. If the current values have already been
    factorized (i.e if NM_LU_factorized(A) return true), nothing is
-   done. To force a new factorization one has to set factorization
-   flag to false : NM_set_LU_factorized(A, false) before the call to
+   done. A change of the values through the API (new version of A) makes the factors stale:
+   they are recomputed (and a preserved copy taken again). After a write that bypasses the
+   API, set the flag to false: NM_set_LU_factorized(A, false) before the call to
    NM_LU_factorize.
    If the matrix is preserved, that means that a call to
    NM_preserve(A) has been done before the call to NM_LU_factorize,

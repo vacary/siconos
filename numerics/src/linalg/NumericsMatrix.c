@@ -587,6 +587,7 @@ void NM_internalData_alloc(NumericsMatrix* M) {
   M->internalData->isLUfactorized = false;
   M->internalData->isCholeskyfactorized = false;
   M->internalData->isLDLTfactorized = false;
+  M->internalData->factors_version = 0;
   M->internalData->sizeof_elt = 1;
 #ifdef SICONOS_HAS_MPI
   M->internalData->mpi_comm = MPI_COMM_NULL;
@@ -681,6 +682,7 @@ void NM_internalData_copy(const NumericsMatrix* const A, NumericsMatrix* B) {
         factors_in_values && A->internalData->isCholeskyfactorized;
     B->internalData->isLDLTfactorized = factors_in_values && A->internalData->isLDLTfactorized;
     B->internalData->isInversed = A->internalData->isInversed;
+    B->internalData->factors_version = A->internalData->factors_version;
   }
 }
 NumericsMatrixInternalData* NM_internalData(NumericsMatrix* A) {
@@ -773,26 +775,100 @@ static void NM_drop_factors(NumericsMatrix* A) {
   }
 }
 
+/* Factorizations and versions. The factors of A (flags and solver data of A->destructible)
+   are stamped with the version of A whose values were factorized (factors_version); they are
+   valid only while A keeps that version: a matrix modified through the API (new version)
+   is factorized again, without the reset of its flags that each writer had to make before
+   2026-12-25. A preserved copy holds the values of its version (it is copied again when A gets
+   a new one). The factorizations do not change the version of A. Direct writes into the
+   storages without a new version still need NM_set_*_factorized(A, false). */
+static bool NM_factors_current(const NumericsMatrix* A) {
+  const NumericsMatrix* D = A->destructible;
+  const version_t v = NM_max_version(A);
+  return D->internalData && D->internalData->factors_version == v &&
+         (D == A || NM_max_version(D) == v);
+}
+
+/* the factorization of kind 0 (LU), 1 (Cholesky) or 2 (LDL^T) of the values of the current
+   version of A is held by A->destructible */
+static void NM_set_factorized(NumericsMatrix* A, int kind) {
+  NumericsMatrixInternalData* d = NM_internalData(A->destructible);
+  assert(A->destructible == A || NM_max_version(A->destructible) == NM_max_version(A));
+  d->factors_version = NM_max_version(A);
+  if (kind == 0) d->isLUfactorized = true;
+  if (kind == 1) d->isCholeskyfactorized = true;
+  if (kind == 2) d->isLDLTfactorized = true;
+}
+
+/* gesv/posv expert keep the dense factors in A itself (not in A->destructible) */
+static bool NM_own_factors_current(NumericsMatrix* A, bool flag) {
+  return flag && NM_internalData(A)->factors_version == NM_max_version(A);
+}
+static void NM_stamp_own_factors(NumericsMatrix* A) {
+  NM_internalData(A)->factors_version = NM_max_version(A);
+}
+
+/* Before a factorization of A: factors computed from the values of a former version of A are
+   dropped, and a preserved copy of former values is taken again. */
+static void NM_drop_stale_factors(NumericsMatrix* A) {
+  NumericsMatrix* D = A->destructible;
+  const version_t v = NM_max_version(A);
+  if (D != A && NM_max_version(D) != v) {
+    numerics_printf_verbose(2, "NM factorization: the matrix changed, preserved copy renewed");
+    NM_unpreserve(A);
+    NM_preserve(A);
+    D = A->destructible;
+  }
+  NumericsMatrixInternalData* d = D->internalData;
+  if (!d || d->factors_version == v ||
+      !(d->isLUfactorized || d->isCholeskyfactorized || d->isLDLTfactorized))
+    return;
+  numerics_printf_verbose(2, "NM factorization: the matrix changed, former factors dropped");
+  d->isLUfactorized = false;
+  d->isCholeskyfactorized = false;
+  d->isLDLTfactorized = false;
+  if (D->sparse && D->sparse->linearSolverParams) {
+    NSM_linear_solver_params* p = D->sparse->linearSolverParams;
+    if (p->linear_solver_data && p->solver_free_hook) p->solver_free_hook(p);
+    p->linear_solver_data = NULL;
+    p->solver_free_hook = NULL;
+    if (p->dWork) { /* allocated with the factors (asserted by the factorizations) */
+      free(p->dWork);
+      p->dWork = NULL;
+      p->dWorkSize = 0;
+    }
+  }
+}
+
 void NM_set_LU_factorized(NumericsMatrix* A, bool flag) {
-  NM_internalData(A->destructible)->isLUfactorized = flag;
+  if (flag)
+    NM_set_factorized(A, 0);
+  else
+    NM_internalData(A->destructible)->isLUfactorized = false;
 }
 
 void NM_set_Cholesky_factorized(NumericsMatrix* A, bool flag) {
-  NM_internalData(A->destructible)->isCholeskyfactorized = flag;
+  if (flag)
+    NM_set_factorized(A, 1);
+  else
+    NM_internalData(A->destructible)->isCholeskyfactorized = false;
 }
 
 void NM_set_LDLT_factorized(NumericsMatrix* A, bool flag) {
-  NM_internalData(A->destructible)->isLDLTfactorized = flag;
+  if (flag)
+    NM_set_factorized(A, 2);
+  else
+    NM_internalData(A->destructible)->isLDLTfactorized = false;
 }
 
 bool NM_LU_factorized(const NumericsMatrix* const A) {
-  return NM_internalData(A->destructible)->isLUfactorized;
+  return NM_internalData(A->destructible)->isLUfactorized && NM_factors_current(A);
 }
 bool NM_Cholesky_factorized(const NumericsMatrix* const A) {
-  return NM_internalData(A->destructible)->isCholeskyfactorized;
+  return NM_internalData(A->destructible)->isCholeskyfactorized && NM_factors_current(A);
 }
 bool NM_LDLT_factorized(const NumericsMatrix* const A) {
-  return NM_internalData(A->destructible)->isLDLTfactorized;
+  return NM_internalData(A->destructible)->isLDLTfactorized && NM_factors_current(A);
 }
 
 int NM_write_in_file(const NumericsMatrix* const m, FILE* file) {
@@ -4220,6 +4296,7 @@ int NM_LU_factorize(NumericsMatrix* Ao) {
   DEBUG_BEGIN(" NM_LU_factorize(NumericsMatrix* Ao)\n");
   lapack_int info = 0;
   assert(Ao->destructible); /* by default Ao->destructible == Ao */
+  NM_drop_stale_factors(Ao);
   NM_dense_restore_preserved_copy(Ao, 0);
   NumericsMatrix* A = Ao->destructible;
 
@@ -4414,7 +4491,7 @@ int NM_LU_factorize(NumericsMatrix* Ao) {
     }
 
     if (!info) {
-      NM_internalData(A)->isLUfactorized = true;
+      NM_set_factorized(Ao, 0);
     } else {
       assert(NM_internalData(A)->isLUfactorized == false);
       /* Clean up partial/failed LU state so that another solver can be tried.
@@ -4434,10 +4511,16 @@ int NM_LU_factorize(NumericsMatrix* Ao) {
 
   assert(NM_LU_factorized(Ao) == NM_LU_factorized(A));
   DEBUG_END(" NM_LU_factorize(NumericsMatrix* Ao)\n");
+  assert(info || NM_LU_factorized(Ao)); /* the factorization kept the version */
   return info;
 }
 
 static int nm_lu_refactorize(NumericsMatrix* Ao, int check_growth) {
+  if (Ao->destructible != Ao && NM_max_version(Ao->destructible) != NM_max_version(Ao)) {
+    /* preserved copy of former values: copied again and factorized */
+    NM_drop_stale_factors(Ao);
+    return NM_LU_factorize(Ao);
+  }
   NumericsMatrix* A = Ao->destructible;
   if (A->storageType != NM_SPARSE) {
     NM_set_LU_factorized(Ao, false);
@@ -4473,7 +4556,7 @@ static int nm_lu_refactorize(NumericsMatrix* Ao, int check_growth) {
     }
   }
   if (done) {
-    NM_internalData(A)->isLUfactorized = true;
+    NM_set_factorized(Ao, 0);
     return 0;
   }
   /* no kept data (or a solver without refactorization, or a failure): full factorization */
@@ -5040,7 +5123,7 @@ int NM_gesv_expert(NumericsMatrix* A, double* b, unsigned keep) {
         DEBUG_PRINTF("iwork and dwork are initialized with size %i and %i\n",
                      A->size0 * A->size1, A->size0);
 
-        if (!NM_internalData(A)->isLUfactorized) {
+        if (!NM_own_factors_current(A, NM_internalData(A)->isLUfactorized)) {
           numerics_printf_verbose(2, "NM_gesv_expert, we compute factors and keep them");
           DEBUG_PRINT("Start to call DGETRF for NM_DENSE storage\n");
           // cblas_dcopy_msan(A->size0*A->size1, A->dense, 1, wkspace, 1);
@@ -5068,6 +5151,7 @@ int NM_gesv_expert(NumericsMatrix* A, double* b, unsigned keep) {
           }
 
           NM_internalData(A)->isLUfactorized = true;
+          NM_stamp_own_factors(A);
         }
         DEBUG_PRINT("Start to call DGETRS for NM_DENSE storage\n");
         numerics_printf_verbose(2, "NM_gesv_expert, we solve with given factors");
@@ -5358,7 +5442,7 @@ int NM_posv_expert(NumericsMatrix* A, double* b, unsigned keep) {
                      A->size0 * A->size1, A->size0);
 
         /* Cholesky factors: the Cholesky flag (the LU flag before 2026-12-24) */
-        if (!NM_internalData(A)->isCholeskyfactorized) {
+        if (!NM_own_factors_current(A, NM_internalData(A)->isCholeskyfactorized)) {
           numerics_printf_verbose(2, "NM_posv_expert, we compute factors and keep them");
           DEBUG_PRINT("Start to call DPOTRF for NM_DENSE storage\n");
           // cblas_dcopy_msan(A->size0*A->size1, A->dense, 1, wkspace, 1);
@@ -5384,6 +5468,7 @@ int NM_posv_expert(NumericsMatrix* A, double* b, unsigned keep) {
           }
 
           NM_internalData(A)->isCholeskyfactorized = true;
+          NM_stamp_own_factors(A);
         }
         DEBUG_PRINT("Start to call DPOTRS for NM_DENSE storage\n");
         numerics_printf_verbose(2, "NM_posv_expert, we solve with given factors");
@@ -5620,6 +5705,7 @@ int NM_Cholesky_factorize(NumericsMatrix* Ao) {
   DEBUG_BEGIN("int NM_Cholesky_factorize(NumericsMatrix* Ao) \n");
   lapack_int info = 0;
   assert(Ao->destructible); /* by default Ao->destructible == Ao */
+  NM_drop_stale_factors(Ao);
   NM_dense_restore_preserved_copy(Ao, 1);
   NumericsMatrix* A = Ao->destructible;
 
@@ -5770,7 +5856,7 @@ int NM_Cholesky_factorize(NumericsMatrix* Ao) {
     }
 
     if (!info) {
-      NM_internalData(A)->isCholeskyfactorized = true;
+      NM_set_factorized(Ao, 1);
     } else {
       assert(NM_internalData(A)->isCholeskyfactorized == false);
       /* Clean up partial/failed Cholesky state so that another solver (e.g. LU)
@@ -5792,6 +5878,7 @@ int NM_Cholesky_factorize(NumericsMatrix* Ao) {
   assert(NM_Cholesky_factorized(Ao) == NM_Cholesky_factorized(A));
   DEBUG_END("int NM_Cholesky_factorize(NumericsMatrix* Ao) \n");
   NM_version_sync(Ao);
+  assert(info || NM_Cholesky_factorized(Ao)); /* the factorization kept the version */
   return info;
 }
 
@@ -6035,6 +6122,11 @@ static void NM_LDLT_drop_factors(NSM_linear_solver_params* p) {
 }
 
 int NM_LDLT_refactorize(NumericsMatrix* Ao) {
+  if (Ao->destructible != Ao && NM_max_version(Ao->destructible) != NM_max_version(Ao)) {
+    /* preserved copy of former values: copied again and factorized */
+    NM_drop_stale_factors(Ao);
+    return NM_LDLT_factorize(Ao);
+  }
   NumericsMatrix* A = Ao->destructible;
   if (A->storageType == NM_SPARSE) {
     NSM_linear_solver_params* p = NSM_linearSolverParams(A);
@@ -6042,7 +6134,10 @@ int NM_LDLT_refactorize(NumericsMatrix* Ao) {
         p->solver_free_hook == &NSM_clear_p && NM_internalData(A)->isLDLTfactorized) {
       const CS_INT info = CSparseMatrix_ldlt_refactorization(
           NM_csc(A), (CSparseMatrix_factors*)p->linear_solver_data);
-      if (info == 0) return 0;
+      if (info == 0) {
+        NM_set_factorized(Ao, 2); /* factors of the current values */
+        return 0;
+      }
       if (info > 0) {
         /* zero pivot: a new factorization of the same pattern would use the same ordering */
         NM_LDLT_drop_factors(p);
@@ -6061,6 +6156,7 @@ int NM_LDLT_factorize(NumericsMatrix* Ao) {
   DEBUG_BEGIN("int NM_LDLT_factorize(NumericsMatrix* Ao) \n");
   lapack_int info = 0;
   assert(Ao->destructible); /* by default Ao->destructible == Ao */
+  NM_drop_stale_factors(Ao);
   NM_dense_restore_preserved_copy(Ao, 2);
   NumericsMatrix* A = Ao->destructible;
 
@@ -6256,7 +6352,7 @@ int NM_LDLT_factorize(NumericsMatrix* Ao) {
     }
 
     if (!info) {
-      NM_internalData(A)->isLDLTfactorized = true;
+      NM_set_factorized(Ao, 2);
     } else {
       assert(NM_internalData(A)->isLDLTfactorized == false);
     }
@@ -6265,6 +6361,7 @@ int NM_LDLT_factorize(NumericsMatrix* Ao) {
   assert(NM_LDLT_factorized(Ao) == NM_LDLT_factorized(A));
   DEBUG_END("int NM_LDLT_factorize(NumericsMatrix* Ao) \n");
   NM_version_sync(Ao);
+  assert(info || NM_LDLT_factorized(Ao)); /* the factorization kept the version */
   return info;
 }
 
