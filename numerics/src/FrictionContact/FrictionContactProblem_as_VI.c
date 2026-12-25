@@ -80,7 +80,6 @@ void Projection_VI_FC3D_Cylinder(void* viIn, double* x, double* PX) {
   VariationalInequality* vi = (VariationalInequality*)viIn;
   FrictionContactProblem_as_VI* pb = (FrictionContactProblem_as_VI*)vi->env;
   FrictionContactProblem* fc3d = pb->fc3d;
-  SolverOptions* options = pb->options;
   // frictionContactProblem_display(fc3d);
 
   int contact = 0;
@@ -88,7 +87,7 @@ void Projection_VI_FC3D_Cylinder(void* viIn, double* x, double* PX) {
   int n = fc3d->numberOfContacts * nLocal;
   NV_copy(n, x, PX);
   for (contact = 0; contact < fc3d->numberOfContacts; ++contact) {
-    positive_cylinder_projection(&PX[contact * nLocal], 3, options->dWork[contact]);
+    positive_cylinder_projection(&PX[contact * nLocal], 3, fc3d->mu[contact]);
   }
 }
 
@@ -113,7 +112,6 @@ void Projection_VI_FC3D_Disk(void* viIn, double* x, double* PX) {
   VariationalInequality* vi = (VariationalInequality*)viIn;
   FrictionContactProblem_as_VI* pb = (FrictionContactProblem_as_VI*)vi->env;
   FrictionContactProblem* fc3d = pb->fc3d;
-  SolverOptions* options = pb->options;
   // frictionContactProblem_display(fc3d);
 
   int nLocal = 2;
@@ -122,6 +120,6 @@ void Projection_VI_FC3D_Disk(void* viIn, double* x, double* PX) {
   NV_copy(n, x, PX);
 
   for (int contact = 0; contact < fc3d->numberOfContacts; ++contact) {
-    ball_projection(&PX[contact * nLocal], 2, options->dWork[contact]);
+    ball_projection(&PX[contact * nLocal], 2, fc3d->mu[contact]);
   }
 }

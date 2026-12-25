@@ -184,7 +184,9 @@ void fc3d_Tresca_unitary_compute_and_add_error(double z[3], double w[3], double 
 /**
     Error computation for friction-contact 3D problem with Tresca Friction
 
-    \param problem the structure which defines the friction-contact problem
+    \param problem the Tresca problem: a friction-contact problem whose mu holds the slip
+    thresholds R_i (cylinders R+ x B(0, R_i)), as the internal solvers of
+    SICONOS_FRICTION_3D_TFP receive it
     \param z vector
     \param w vector
     \param tolerance value for error computation

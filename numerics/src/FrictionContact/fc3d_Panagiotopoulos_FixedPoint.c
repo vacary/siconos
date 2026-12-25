@@ -62,11 +62,11 @@ int fc3d_Panagiotopoulos_FixedPoint(FrictionContactProblem* problem, double* rea
 
   normalInternalSolverPtr internalsolver_normal = 0;
   tangentInternalSolverPtr internalsolver_tangent = 0;
-  options->dWork = NV_calloc(nc);
-  options->dWorkSize = nc;
-  double* mu = options->dWork;
-  // Warning : same dwork for current and internal solver !!
-  internalsolver_options[0]->dWork = options->dWork;
+  /* the tangent problem is solved on the disks of radius R_i = mu_i r_N,i: the problem with
+     these slip thresholds in place of the friction coefficients (Tresca problem) */
+  double* mu = NV_calloc(nc);
+  FrictionContactProblem tresca_problem = *problem;
+  tresca_problem.mu = mu;
 
   double* r_n = NV_alloc(nc);
 
@@ -132,7 +132,7 @@ int fc3d_Panagiotopoulos_FixedPoint(FrictionContactProblem* problem, double* rea
     tangent_cqp->istheNormConvexQPset = 1;
 
     fc3d_as_cqp->cqp = tangent_cqp;
-    fc3d_as_cqp->fc3d = problem;
+    fc3d_as_cqp->fc3d = &tresca_problem; /* the disks: tresca_problem.mu */
     fc3d_as_cqp->options = options;
   } else {
     return numerics_error("fc3d_Panagiotopoulos_FixedPoint",
@@ -259,8 +259,7 @@ int fc3d_Panagiotopoulos_FixedPoint(FrictionContactProblem* problem, double* rea
   splittedFrictionContactProblem_free(splitted_problem);
   free(r_n);
   free(r_t);
-  internalsolver_options[0]->dWork = NULL;
-  mu = NULL;
+  free(mu);
   dparam[SICONOS_DPARAM_RESIDU] = error;
   iparam[SICONOS_IPARAM_ITER_DONE] = iter;
   return 0;

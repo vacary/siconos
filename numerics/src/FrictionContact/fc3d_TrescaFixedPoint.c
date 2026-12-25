@@ -54,12 +54,6 @@ int fc3d_TrescaFixedPoint(FrictionContactProblem* problem, double* reaction, dou
   int hasNotConverged = 1;
 
   internalSolverPtr internalsolver = 0;
-  // dwork will be used to save friction threshold
-  options->dWork = NV_alloc(nc);
-  options->dWorkSize = nc;
-  double* mu = options->dWork;
-  // Warning : same dwork for current and internal solver !!
-  internalsolver_options->dWork = mu;
 
   if (internalsolver_options->solverId == SICONOS_FRICTION_3D_NSGS) {
     if (verbose > 0)
@@ -83,6 +77,14 @@ int fc3d_TrescaFixedPoint(FrictionContactProblem* problem, double* reaction, dou
     return numerics_error("fc3d_TrescaFixedpoint", "Unknown internal solver.");
   }
 
+  /* The Tresca problem solved by the internal solver: the problem with the slip thresholds
+     R_i = mu_i r_N,i of the current reaction in place of the friction coefficients (a Tresca
+     problem is a FrictionContactProblem whose mu holds the thresholds, see
+     fc3d_Tresca_compute_error) */
+  double* mu = NV_alloc(nc);
+  FrictionContactProblem tresca_problem = *problem;
+  tresca_problem.mu = mu;
+
   int cumul_internal = 0;
 
   while ((iter < itermax) && (hasNotConverged > 0)) {
@@ -95,7 +97,7 @@ int fc3d_TrescaFixedPoint(FrictionContactProblem* problem, double* reaction, dou
 
     fc3d_set_internalsolver_tolerance((int)nc, options, internalsolver_options, error);
 
-    (*internalsolver)(problem, reaction, velocity, info, internalsolver_options);
+    (*internalsolver)(&tresca_problem, reaction, velocity, info, internalsolver_options);
 
     cumul_internal += internalsolver_options->iparam[SICONOS_IPARAM_ITER_DONE];
 
@@ -118,8 +120,7 @@ int fc3d_TrescaFixedPoint(FrictionContactProblem* problem, double* reaction, dou
       }
     }
   }
-  mu = NULL;
-  internalsolver_options->dWork = NULL;
+  free(mu);
   dparam[SICONOS_DPARAM_RESIDU] = error;
   iparam[SICONOS_IPARAM_ITER_DONE] = iter;
   return 0;

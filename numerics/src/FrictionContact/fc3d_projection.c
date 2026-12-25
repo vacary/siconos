@@ -526,7 +526,7 @@ void fc3d_projectionOnCylinder_initialize(FrictionContactProblem* main_problem,
                                           SolverOptions* options) {
   assert(localproblem);
   assert(!localproblem->mu);
-  localproblem->mu = options->dWork;
+  localproblem->mu = main_problem->mu; /* the slip thresholds of the Tresca problem */
 }
 
 void fc3d_projectionOnCylinder_update(int contact, FrictionContactProblem* main_problem,
@@ -709,7 +709,7 @@ void fc3d_projectionOnCylinderWithLocalIteration_initialize(
     free(localproblem->mu);
   }
 
-  localproblem->mu = options->dWork;
+  localproblem->mu = main_problem->mu; /* the slip thresholds of the Tresca problem */
 
   if (!localsolver_options->dWork) {
     localsolver_options->dWork = NV_alloc(nc);

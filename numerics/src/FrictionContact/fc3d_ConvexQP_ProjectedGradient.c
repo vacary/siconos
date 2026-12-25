@@ -61,19 +61,16 @@ void fc3d_ConvexQP_ProjectedGradient_Cylinder(FrictionContactProblem* problem,
   /* frictionContactProblem_display(fc3d_as_cqp->fc3d); */
   // options->solverId = SICONOS_CONVEXQP_PG;
 
-  // Warning : a new solver options is required here, because dWork
-  // is used in convexQP_compute_error_reduced, ProjectionOnC ...
-  //
+  /* separate options: the ConvexQP solver has its own work arrays */
   SolverOptions* cqpsolver_options = solver_options_create(SICONOS_CONVEXQP_PG);
   cqpsolver_options->dparam[SICONOS_DPARAM_TOL] = options->dparam[SICONOS_DPARAM_TOL];
   cqpsolver_options->iparam[SICONOS_IPARAM_MAX_ITER] =
       options->iparam[SICONOS_IPARAM_MAX_ITER];
-  // cqpsolver_options->dWork =  options->dWork;
   convexQP_ProjectedGradient(cqp, reaction, velocity, info, cqpsolver_options);
   // options->solverId = SICONOS_FRICTION_3D_CONVEXQP_PG_CYLINDER;
 
   /* **** Criterium convergence **** */
-  // Warning: the function below uses options->dWork
+  /* Tresca problem: problem->mu holds the slip thresholds */
   fc3d_Tresca_compute_error(problem, reaction, velocity, options->dparam[SICONOS_DPARAM_TOL],
                             options, &error);
 

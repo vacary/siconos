@@ -304,7 +304,8 @@ int fc3d_Tresca_compute_error(FrictionContactProblem* problem, double* z, double
   natural_map_error_affine_terms(n, w_ref, problem->q, w);
 
   /* Scaled natural-map error z - P_C(z - w) on the Tresca cylinders C = R+ x B(0, R_i),
-     R_i = options->dWork[i] (natural_map_error.h, scaling of fc3d_compute_error) */
+     R_i = problem->mu[i] the slip thresholds (natural_map_error.h, scaling of
+     fc3d_compute_error) */
   const NaturalMapErrorScaling defaults = {SICONOS_FRICTION_3D_SCALING_EUCLIDEAN,
                                            SICONOS_FRICTION_3D_SCALING_SCOPE_PER_CONE,
                                            SICONOS_FRICTION_3D_SCALING_REDUCTION_MIXED,
@@ -312,7 +313,7 @@ int fc3d_Tresca_compute_error(FrictionContactProblem* problem, double* z, double
                                            NATURAL_MAP_ERROR_RHO_BLOCK,
                                            0.0};
   NaturalMapErrorScaling sc = natural_map_error_scaling(options, defaults);
-  ConvexSet K = convex_set(CONVEX_SET_POSITIVE_CYLINDER, 3, nc, options->dWork, NULL);
+  ConvexSet K = convex_set(CONVEX_SET_POSITIVE_CYLINDER, 3, nc, problem->mu, NULL);
   const double* rho =
       natural_map_error_rho_cached(options, problem->M, nc, 3, NULL, sc.rho_mode, w_ref + n);
   *error = natural_map_error(&sc, &K, z, w, w_ref, rho);

@@ -23,7 +23,6 @@ void Projection_ConvexQP_FC3D_Cylinder(void* cqpIn, double* x, double* PX) {
   ConvexQP* cqp = (ConvexQP*)cqpIn;
   FrictionContactProblem_as_ConvexQP* pb = (FrictionContactProblem_as_ConvexQP*)cqp->env;
   FrictionContactProblem* fc3d = pb->fc3d;
-  SolverOptions* options = pb->options;
   // frictionContactProblem_display(fc3d);
 
   int contact = 0;
@@ -31,7 +30,7 @@ void Projection_ConvexQP_FC3D_Cylinder(void* cqpIn, double* x, double* PX) {
   int n = fc3d->numberOfContacts * nLocal;
   NV_copy(n, x, PX);
   for (contact = 0; contact < fc3d->numberOfContacts; ++contact) {
-    positive_cylinder_projection(&PX[contact * nLocal], 3, options->dWork[contact]);
+    positive_cylinder_projection(&PX[contact * nLocal], 3, fc3d->mu[contact]);
   }
 }
 
@@ -41,7 +40,6 @@ void Projection_ConvexQP_FC3D_Disk(void* cqpIn, double* x, double* PX) {
   ConvexQP* cqp = (ConvexQP*)cqpIn;
   FrictionContactProblem_as_ConvexQP* pb = (FrictionContactProblem_as_ConvexQP*)cqp->env;
   FrictionContactProblem* fc3d = pb->fc3d;
-  SolverOptions* options = pb->options;
   // frictionContactProblem_display(fc3d);
 
   int nLocal = 2;
@@ -50,6 +48,6 @@ void Projection_ConvexQP_FC3D_Disk(void* cqpIn, double* x, double* PX) {
   NV_copy(n, x, PX);
 
   for (int contact = 0; contact < fc3d->numberOfContacts; ++contact) {
-    ball_projection(&PX[contact * nLocal], 2, options->dWork[contact]);
+    ball_projection(&PX[contact * nLocal], 2, fc3d->mu[contact]);
   }
 }
