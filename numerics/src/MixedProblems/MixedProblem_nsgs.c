@@ -60,10 +60,14 @@ typedef struct MixedProblemLocalSolverData {
   NumericsMatrix* local_M;
 } MixedProblemLocalSolverData;
 
-/* Solver data for the NSGS */
+/* State of the NSGS in options->solverState (from mixedProblem_NSGS_init to
+   mixedProblem_NSGS_free) */
 typedef struct MixedProblemNSGSData {
+  SolverState header; /* first member */
   MixedProblemLocalSolverData* block_solvers;
   double* z_prev;
+  int num_blocks;
+  MixedModelType* model_types; /* of the blocks, for the release of their local solvers */
 } MixedProblemNSGSData;
 
 static int mixedProblem_local_solver_init(MixedProblem* problem, int block_index,
@@ -540,7 +544,8 @@ void mixedProblem_NSGS(MixedProblem* problem, double* z, double* w, int* info,
   int num_blocks = problem->num_blocks;
   int total_dim = problem->total_dimension;
 
-  MixedProblemNSGSData* nsgs_data = (MixedProblemNSGSData*)options->solverData;
+  MixedProblemNSGSData* nsgs_data = (MixedProblemNSGSData*)solver_state_get(
+      options, SICONOS_MIXED_NSGS, num_blocks, total_dim, 0);
   if (!nsgs_data) {
     *info = numerics_error("mixedProblem_NSGS", "Solver data not initialized");
     return;
@@ -644,6 +649,19 @@ void mixedProblem_NSGS(MixedProblem* problem, double* z, double* w, int* info,
   options->iparam[SICONOS_MIXED_IPARAM_ITER_DONE] = iter;
 }
 
+static void mixedProblem_nsgs_state_free(SolverState* state) {
+  MixedProblemNSGSData* nsgs_data = (MixedProblemNSGSData*)state;
+  if (!nsgs_data) return;
+  /* Free local solvers for each block */
+  for (int b = 0; b < nsgs_data->num_blocks; b++) {
+    mixedProblem_local_solver_free(&nsgs_data->block_solvers[b], nsgs_data->model_types[b]);
+  }
+  free(nsgs_data->block_solvers);
+  free(nsgs_data->z_prev);
+  free(nsgs_data->model_types);
+  free(nsgs_data);
+}
+
 void mixedProblem_NSGS_init(MixedProblem* problem, SolverOptions* options) {
   assert(problem && options);
 
@@ -652,7 +670,7 @@ void mixedProblem_NSGS_init(MixedProblem* problem, SolverOptions* options) {
 
   /* Allocate NSGS data structure */
   MixedProblemNSGSData* nsgs_data =
-      (MixedProblemNSGSData*)malloc(sizeof(MixedProblemNSGSData));
+      (MixedProblemNSGSData*)calloc(1, sizeof(MixedProblemNSGSData));
   if (!nsgs_data) {
     {
       int err = numerics_error("mixedProblem_NSGS_init", "Memory allocation failed");
@@ -708,26 +726,18 @@ void mixedProblem_NSGS_init(MixedProblem* problem, SolverOptions* options) {
     }
   }
 
-  options->solverData = nsgs_data;
+  nsgs_data->num_blocks = num_blocks;
+  nsgs_data->model_types =
+      (MixedModelType*)malloc((size_t)num_blocks * sizeof(MixedModelType));
+  for (int b = 0; b < num_blocks; b++)
+    nsgs_data->model_types[b] = problem->blocks[b].model_type;
+  solver_state_set(options, &nsgs_data->header, SICONOS_MIXED_NSGS, num_blocks, total_dim, 0,
+                   mixedProblem_nsgs_state_free);
 }
 
 void mixedProblem_NSGS_free(MixedProblem* problem, SolverOptions* options) {
   if (!problem || !options) return;
-
-  MixedProblemNSGSData* nsgs_data = (MixedProblemNSGSData*)options->solverData;
-  if (!nsgs_data) return;
-
-  /* Free local solvers for each block */
-  for (int b = 0; b < problem->num_blocks; b++) {
-    mixedProblem_local_solver_free(&nsgs_data->block_solvers[b],
-                                   problem->blocks[b].model_type);
-  }
-
-  free(nsgs_data->block_solvers);
-  free(nsgs_data->z_prev);
-  free(nsgs_data);
-
-  options->solverData = NULL;
+  solver_state_free(options);
 }
 
 /* parameters of the mixed solvers (iparam, dparam allocated): the set_default of the

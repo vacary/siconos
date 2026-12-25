@@ -55,7 +55,7 @@ static int mixedProblem_driver_body(MixedProblem* problem, double* z, double* w,
   switch (options->solverId) {
     case SICONOS_MIXED_NSGS:
       mixedProblem_NSGS_init(problem, options);
-      if (options->solverData == NULL) {
+      if (options->solverState == NULL) {
         info = NUMERICS_ERR_MEMORY;
         break;
       }
