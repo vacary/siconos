@@ -12,6 +12,7 @@
 #include <FiniteElementLinearTIDS.hpp>
 #include <SiconosKernel.hpp>
 #include <functional>
+#include <map>
 #include <optional>
 #include <set>
 
@@ -232,6 +233,110 @@ class RigidEdgeContactDetection : public siconos::simulation::InteractionManager
 
   /** Called by Simulation after updating positions prior to starting
    * the Newton loop. */
+  void updateInteractions(
+      std::shared_ptr<siconos::simulation::Simulation> simulation) override;
+};
+
+/** @brief Contact detection between the deformable bodies of a 2D finite element solid
+ *  (node to segment), plus the rigid obstacles of RigidEdgeContactDetection.
+ *
+ *  The bodies are the connected components of the mesh (e.g. the bricks of a wall in one
+ *  gmsh file, one surface per brick, no shared vertices). They are numbered by the
+ *  reference position of their centroid: by y, then by x (bottom to top, left to right).
+ *  The boundary of each body is made of the element edges that belong to one element only
+ *  (linear elements T3 and Q4), oriented counterclockwise, so that the outward normal is
+ *  on the right of each edge (see NodeEdge2DR). The bodies must be convex.
+ *
+ *  At each step (positions at the beginning of the step), for each pair of bodies
+ *  (slave i, master j) whose bounding boxes, enlarged by the activation distance, overlap:
+ *  - one pass (default): i < j only, the nodes of the lower body (or of the left one in a
+ *    course) against the edges of the upper (right) one; two passes: also i > j (each
+ *    contact is then seen from both sides and the constraints are redundant);
+ *  - for each boundary node P of i in the enlarged box of j, and each edge e of j:
+ *    g_e = n_e . (P - A_e), s_e = t_e . (P - A_e); only the edges with
+ *    -edge_tolerance <= s_e <= L_e + edge_tolerance and n_e . n_P < 0 are considered,
+ *    n_P the outward normal of i at P (mean of the normals of its two boundary edges), so
+ *    that a node is not paired with an edge that faces the same way;
+ *  - a node already in contact with j keeps its edge while it is considered;
+ *  - otherwise, among the considered edges with g_e >= max g - activation distance, the
+ *    edge with the smallest n_e . n_P (normals the most opposed): at a corner where two
+ *    edges have nearly the same gap, the edge facing the node wins, e.g. the bottom edge of
+ *    an upper brick, not its vertical side, for the top corner node of a brick below;
+ *  - the node is a contact if g_e < activation_distance.
+ *  A contact gets an Interaction (NodeEdge2DR, nonsmooth law nslaw) on the solid; its edge
+ *  is updated when it changes, and it is unlinked when the node is no longer a contact. A
+ *  node may be in contact with several bodies (one Interaction per master body).
+ *
+ *  The activation distance must be larger than the largest gap that can close within a
+ *  step (|relative normal velocity| h). The edge tolerance matters at a corner facing a
+ *  corner (e.g. the ends of a wall, where the bricks of all the courses are aligned): the
+ *  projection of the slave corner is at an end of the master edge, and leaves it as soon
+ *  as the corners bulge out under the load; a few percent of the edge length keeps the
+ *  contact.
+ */
+class FEContactDetection : public RigidEdgeContactDetection {
+ public:
+  using NodePtr = std::shared_ptr<siconos::mechanics::fem::FENode>;
+
+  /** a body: connected component of the mesh */
+  struct Body {
+    /** boundary nodes */
+    std::vector<NodePtr> nodes = {};
+    /** boundary edges (a, b), counterclockwise */
+    std::vector<std::pair<NodePtr, NodePtr>> edges = {};
+    /** for each boundary node, its incoming and outgoing boundary edges */
+    std::vector<std::pair<std::size_t, std::size_t>> node_edges = {};
+  };
+
+  /** a detected node to edge contact */
+  struct NodeEdgeContact {
+    NodePtr node{nullptr};
+    std::shared_ptr<siconos::modeling::Interaction> interaction{nullptr};
+    std::size_t slave{0}, master{0}, edge{0};
+  };
+
+ protected:
+  std::vector<Body> bodies_ = {};
+  std::shared_ptr<siconos::modeling::NonSmoothLaw> nslaw_{nullptr};
+  double activation_distance_{0.};
+  double edge_tolerance_{0.};
+  bool two_pass_{false};
+  /** contacts, by (first dof index of the node, master body) */
+  std::map<std::pair<std::size_t, std::size_t>, NodeEdgeContact> fe_contacts_ = {};
+  /** body of each node */
+  std::map<const siconos::mechanics::fem::FENode*, std::size_t> body_of_ = {};
+
+ public:
+  /** @brief constructor
+   *  @param fesolid finite element solid (one connected component per body)
+   *  @param nslaw nonsmooth law of the contacts between bodies (NewtonImpactNSL: size 1,
+   *   NewtonImpactFrictionNSL of size 2)
+   *  @param activation_distance a contact is created when the gap is below this distance
+   *  @param edge_tolerance extension of the edges at both ends for the projection test
+   *  @param two_pass true: each pair of bodies in both directions
+   */
+  FEContactDetection(std::shared_ptr<siconos::mechanics::fem::FiniteElementLinearTIDS> fesolid,
+                     std::shared_ptr<siconos::modeling::NonSmoothLaw> nslaw,
+                     double activation_distance, double edge_tolerance = 0.,
+                     bool two_pass = false);
+
+  virtual ~FEContactDetection() noexcept = default;
+
+  /** the bodies, numbered bottom to top, left to right */
+  inline const std::vector<Body>& bodies() const { return bodies_; }
+
+  /** index of the body of a node (std::size_t(-1) if the node is in no linear 2D
+   *  element) */
+  std::size_t bodyOf(const NodePtr& node) const;
+
+  /** current contacts between bodies, by (first dof index of the node, master body) */
+  inline const std::map<std::pair<std::size_t, std::size_t>, NodeEdgeContact>& feContacts()
+      const {
+    return fe_contacts_;
+  }
+
+  /** Called by Simulation after updating positions prior to starting
+   * the Newton loop: rigid obstacles, then contacts between bodies. */
   void updateInteractions(
       std::shared_ptr<siconos::simulation::Simulation> simulation) override;
 };

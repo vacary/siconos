@@ -68,6 +68,21 @@ class FiniteElementLinearTIDS : public modeling::LagrangianSparseLinearTIDS {
   void applyNodalForces(int physical_entity_tag,
                         const siconos::algebra::SiconosVector& nodal_forces);
 
+  /** @brief Add the weight of the solid to the external forces: fext += M a, with a = g
+   *  at every node (uniform acceleration field, consistent with the mass matrix)
+   *
+   * @param[in] g acceleration of gravity, one component per dof of a node (e.g. (0, -9.81))
+   **/
+  void applyGravity(const siconos::algebra::SiconosVector& g);
+
+  /** @brief Nodal forces of a uniform acceleration field: M a, with a = g at every node
+   *  (e.g. for a time-dependent body force with setComputeFextFunction)
+   *
+   * @param[in] g acceleration, one component per dof of a node
+   * @return M a
+   **/
+  siconos::algebra::SiconosVector bodyForce(const siconos::algebra::SiconosVector& g) const;
+
   double elasticPotentialEnergy() const;
 
   void display(bool brief = true) const override;

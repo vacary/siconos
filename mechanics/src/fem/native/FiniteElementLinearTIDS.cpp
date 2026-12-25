@@ -12,6 +12,7 @@
 #include "FiniteElementModel.hpp"
 #include "Material.hpp"
 #include "Mesh.hpp"  // MeshElement::tags()
+#include "SiconosException.hpp"
 #include "SiconosMatrix.hpp"
 #include "SiconosVector.hpp"
 // #define DEBUG_STDOUT
@@ -97,6 +98,33 @@ void siconos::mechanics::fem::FiniteElementLinearTIDS::applyNodalForces(
     FEModel_->applyNodalForces(physical_entity_tag, nodal_forces, fext);
   });
 };
+
+siconos::algebra::SiconosVector siconos::mechanics::fem::FiniteElementLinearTIDS::bodyForce(
+    const siconos::algebra::SiconosVector& g) const {
+  siconos::algebra::SiconosVector a = siconos::algebra::SiconosVector::Zero(ndof_);
+  for (const auto& node : FEModel_->nodes()) {
+    auto dofs = node->global_dof_index();
+    if (static_cast<siconos::algebra::Index>(dofs.size()) < g.size())
+      THROW_EXCEPTION(
+          "FiniteElementLinearTIDS::bodyForce: g has more components than the "
+          "dofs of a node");
+    for (siconos::algebra::Index d = 0; d < g.size(); d++) a(dofs[d]) = g(d);
+  }
+  return mass() * a;
+}
+
+void siconos::mechanics::fem::FiniteElementLinearTIDS::applyGravity(
+    const siconos::algebra::SiconosVector& g) {
+  if (!std::holds_alternative<siconos::algebra::OwnedDenseVector>(fext_storage_)) {
+    fext_storage_ = std::make_unique<siconos::algebra::SiconosVector>(ndof_);
+    use_fext([](auto& fext) { fext.setZero(); });
+  }
+  hasFext_ = true;
+  hasConstantFext_ = true;
+  computefext_ = nullptr;
+  siconos::algebra::SiconosVector Ma = bodyForce(g);
+  use_fext([&](auto& fext) { fext += Ma; });
+}
 
 double siconos::mechanics::fem::FiniteElementLinearTIDS::elasticPotentialEnergy() const {
   siconos::algebra::SiconosVector tmp{ndof_};

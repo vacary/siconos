@@ -21,7 +21,9 @@
 #include "LagrangianLinearTIDS.hpp"
 #include "Material.hpp"
 #include "MeshUtils.hpp"
+#include "MoreauJeanGOSI.hpp"
 #include "NewtonImpactFrictionNSL.hpp"
+#include "NodeEdge2DR.hpp"
 #include "NodeRigidEdge2DR.hpp"
 #include "NonSmoothDynamicalSystem.hpp"
 #include "SolidLinearTIDS.hpp"
@@ -404,4 +406,228 @@ void SolidLinearTIDSTest::testRigidEdgeContactDetection() {
   CPPUNIT_ASSERT_MESSAGE("no contact", contact_nodes().empty());
   CPPUNIT_ASSERT_EQUAL(static_cast<size_t>(0), nsds->getNumberOfInteractions());
   std::cout << "✅ RigidEdgeContactDetection test ended with success." << std::endl;
+}
+
+namespace {
+// node of a solid at the reference position (x, y)
+std::shared_ptr<siconos::mechanics::fem::FENode> nodeAt(
+    siconos::mechanics::fem::FiniteElementLinearTIDS& solid, double x, double y) {
+  for (const auto& nd : solid.FEModel()->nodes())
+    if (std::abs(nd->x() - x) < 1e-12 && std::abs(nd->y() - y) < 1e-12) return nd;
+  return nullptr;
+}
+}  // namespace
+
+// NodeEdge2DR in two_squares.msh (squares [0, 1]^2 and [0, 1] x [1.01, 2.01], one solid,
+// displaced): node (1, 1) of the lower square against the bottom edge (0, 1.01) -> (1, 1.01)
+// of the upper one. y = (g, s) against a direct computation, the normal row of H against
+// finite differences of g, the tangent row against the relative velocity of the node and of
+// the point of the edge at the projection; the columns of the previous edge are cleared
+// when the edge changes.
+void SolidLinearTIDSTest::testNodeEdgeRelation() {
+  std::cout << "--> Test: NodeEdge2DR." << std::endl;
+  using namespace siconos::mechanics::fem;
+  using Vector2 = siconos::algebra::SiconosVector2;
+  std::map<int, const Material> materials = {{1, mat}};
+  auto solid =
+      std::make_shared<SolidLinearTIDS>(createMeshFromGMSH2("two_squares.msh"), materials);
+  auto n = solid->dimension();
+  for (siconos::algebra::Index i = 0; i < n; i++) (*solid->q())(i) = 1e-2 * std::sin(i + 1.);
+  auto P = nodeAt(*solid, 1., 1.), A = nodeAt(*solid, 0., 1.01), B = nodeAt(*solid, 1., 1.01);
+  CPPUNIT_ASSERT(P && A && B);
+  auto relation = std::make_shared<NodeEdge2DR>(P, A, B);
+  auto nslaw = std::make_shared<siconos::modeling::NewtonImpactFrictionNSL>(0., 0., 0.3, 2);
+  auto inter = std::make_shared<siconos::modeling::Interaction>(nslaw, relation);
+  inter->setDSSizes(n);
+  inter->initialize_read_access_to_ds_variables(*solid, *solid);
+
+  siconos::algebra::BlockVector q(1);
+  q.setVectorPtr(0, solid->q());
+  siconos::algebra::SiconosVector y(2);
+  relation->computeh(q, y);
+  relation->computeContactMatrix(q);
+  siconos::algebra::SiconosMatrix H = relation->contactMatrix();
+
+  const auto& u = *solid->q();
+  auto pos = [&](const FENode& nd) {
+    auto d = nd.global_dof_index();
+    return Vector2(nd.x() + u(d[0]), nd.y() + u(d[1]));
+  };
+  Vector2 t = (pos(*B) - pos(*A)).normalized(), nn(t.y(), -t.x());
+  double err_y = std::max(std::abs(y(0) - nn.dot(pos(*P) - pos(*A))),
+                          std::abs(y(1) - t.dot(pos(*P) - pos(*A))));
+
+  double err_hn = 0., eps = 1e-6;
+  auto gap = [&](siconos::algebra::Index j, double d) {
+    (*solid->q())(j) += d;
+    siconos::algebra::SiconosVector yy(2);
+    relation->computeh(q, yy);
+    (*solid->q())(j) -= d;
+    return yy(0);
+  };
+  for (siconos::algebra::Index j = 0; j < n; j++)
+    err_hn = std::max(err_hn, std::abs((gap(j, eps) - gap(j, -eps)) / (2 * eps) - H(0, j)));
+
+  siconos::algebra::SiconosVector v(n);
+  for (siconos::algebra::Index i = 0; i < n; i++) v(i) = std::cos(3. * i);
+  relation->computeh(q, y);
+  auto vel = [&](const FENode& nd) {
+    auto d = nd.global_dof_index();
+    return Vector2(v(d[0]), v(d[1]));
+  };
+  double xi = relation->abscissa() / relation->length();
+  Vector2 dv = vel(*P) - (1. - xi) * vel(*A) - xi * vel(*B);
+  double err_ht = std::abs(H.row(1).dot(v) - relation->tangent().dot(dv));
+  double err_hn_v = std::abs(H.row(0).dot(v) - relation->nc().dot(dv));
+
+  // other edge (upper square, left side (0, 2.01) -> (0, 1.01)): no entry left at B
+  auto C = nodeAt(*solid, 0., 2.01);
+  relation->setEdge(C, A);
+  relation->computeContactMatrix(q);
+  siconos::algebra::SiconosMatrix H2 = relation->contactMatrix();
+  auto dB = B->global_dof_index();
+  double stale = std::max(std::abs(H2(0, dB[0])), std::abs(H2(1, dB[1])));
+  std::cout << "errors: y " << err_y << ", H_N (finite differences) " << err_hn << ", H_N v "
+            << err_hn_v << ", H_T v " << err_ht << ", stale entries " << stale << std::endl;
+  CPPUNIT_ASSERT_MESSAGE("NodeEdge2DR: y", err_y < 1e-14);
+  CPPUNIT_ASSERT_MESSAGE("NodeEdge2DR: H_N", err_hn < 1e-8);
+  CPPUNIT_ASSERT_MESSAGE("NodeEdge2DR: H_N v", err_hn_v < 1e-14);
+  CPPUNIT_ASSERT_MESSAGE("NodeEdge2DR: H_T v", err_ht < 1e-14);
+  CPPUNIT_ASSERT_MESSAGE("NodeEdge2DR: stale entries", stale == 0.);
+  std::cout << "✅ NodeEdge2DR test ended with success." << std::endl;
+}
+
+// FEContactDetection on two_squares.msh: two bodies (lower: 0, upper: 1). One pass: the top
+// corners of the lower square against the bottom edge of the upper one (not its vertical
+// sides); two passes: also the bottom corners of the upper square; the upper square moved
+// right by 0.6: only the corner (1, 1) in one pass; lifted: no contact.
+void SolidLinearTIDSTest::testFEContactDetection() {
+  std::cout << "--> Test: FEContactDetection." << std::endl;
+  using namespace siconos::mechanics::fem;
+  std::map<int, const Material> materials = {{1, mat}};
+  auto solid =
+      std::make_shared<SolidLinearTIDS>(createMeshFromGMSH2("two_squares.msh"), materials);
+  auto nsds = std::make_shared<siconos::modeling::NonSmoothDynamicalSystem>(0., 1.);
+  nsds->insertDynamicalSystem(solid);
+  auto osi = std::make_shared<integrators::MoreauJeanGOSI>(1.0);
+  auto td = std::make_shared<siconos::simulation::TimeDiscretisation>(0., 1e-3);
+  auto osnspb = std::make_shared<siconos::nonsmooth_formulations::GlobalFrictionContact>(2);
+  auto s = std::make_shared<siconos::simulation::TimeStepping>(nsds, td, osi, osnspb);
+  auto nslaw = std::make_shared<siconos::modeling::NewtonImpactFrictionNSL>(0., 0., 0.3, 2);
+
+  using XY = std::set<std::pair<double, double>>;
+  auto contacts = [](const FEContactDetection& d) {
+    XY xy;
+    for (const auto& [k, c] : d.feContacts()) xy.insert({c.node->x(), c.node->y()});
+    return xy;
+  };
+  auto one = std::make_shared<FEContactDetection>(solid, nslaw, 0.05, 1e-12);
+  CPPUNIT_ASSERT_EQUAL(static_cast<size_t>(2), one->bodies().size());
+  CPPUNIT_ASSERT_EQUAL(static_cast<size_t>(4), one->bodies()[0].edges.size());
+  CPPUNIT_ASSERT_EQUAL(static_cast<size_t>(4), one->bodies()[1].nodes.size());
+  CPPUNIT_ASSERT_EQUAL(static_cast<size_t>(1), one->bodyOf(nodeAt(*solid, 1., 2.01)));
+  CPPUNIT_ASSERT_EQUAL(static_cast<size_t>(0), one->bodyOf(nodeAt(*solid, 0.5, 0.5)));
+  one->updateInteractions(s);
+  CPPUNIT_ASSERT_MESSAGE("one pass", (contacts(*one) == XY{{0., 1.}, {1., 1.}}));
+  for (const auto& [k, c] : one->feContacts()) {
+    auto r = std::static_pointer_cast<NodeEdge2DR>(c.interaction->relation());
+    siconos::algebra::BlockVector q(1);
+    q.setVectorPtr(0, solid->q());
+    siconos::algebra::SiconosVector y(2);
+    r->computeh(q, y);
+    CPPUNIT_ASSERT_MESSAGE(
+        "bottom edge of the upper square",
+        std::abs(r->nc().y() + 1.) < 1e-14 && std::abs(y(0) - 0.01) < 1e-14);
+  }
+  CPPUNIT_ASSERT_EQUAL(static_cast<size_t>(2), nsds->getNumberOfInteractions());
+
+  // upper square moved right by 0.6
+  for (const auto& nd : one->bodies()[1].nodes) (*solid->q())(nd->global_dof_index()[0]) = 0.6;
+  (*solid->q())(nodeAt(*solid, 0.5, 1.51)->global_dof_index()[0]) = 0.6;
+  one->updateInteractions(s);
+  CPPUNIT_ASSERT_MESSAGE("moved right", (contacts(*one) == XY{{1., 1.}}));
+  CPPUNIT_ASSERT_EQUAL(static_cast<size_t>(1), nsds->getNumberOfInteractions());
+  // lifted by 0.1: gap 0.11 > 0.05
+  for (const auto& nd : solid->FEModel()->nodes())
+    if (one->bodyOf(nd) == 1 || nd->y() > 1.2) (*solid->q())(nd->global_dof_index()[1]) = 0.1;
+  one->updateInteractions(s);
+  CPPUNIT_ASSERT_MESSAGE("lifted", contacts(*one).empty());
+  CPPUNIT_ASSERT_EQUAL(static_cast<size_t>(0), nsds->getNumberOfInteractions());
+
+  // two passes, back to the reference configuration
+  solid->q()->setZero();
+  auto two = std::make_shared<FEContactDetection>(solid, nslaw, 0.05, 1e-12, true);
+  two->updateInteractions(s);
+  CPPUNIT_ASSERT_MESSAGE("two passes",
+                         (contacts(*two) == XY{{0., 1.}, {1., 1.}, {0., 1.01}, {1., 1.01}}));
+  std::cout << "✅ FEContactDetection test ended with success." << std::endl;
+}
+
+// two_squares.msh under gravity on a fixed floor at y = -0.01 (FEContactDetection with a
+// rigid obstacle), MoreauJeanGOSI: the squares fall, land and come to rest. At the end the
+// velocities are small, the contact gaps are closed (no penetration beyond a small
+// tolerance), and the normal forces between the squares carry the weight of the upper one.
+// The two contacts are at the corners (corner on corner): the edge tolerance (5% of the
+// edge) keeps them while the corners bulge out under the impact.
+void SolidLinearTIDSTest::testTwoBodiesAtRest() {
+  std::cout << "--> Test: two bodies at rest (FEContactDetection, MoreauJeanGOSI)."
+            << std::endl;
+  using namespace siconos::mechanics::fem;
+  using Vector2 = siconos::algebra::SiconosVector2;
+  Material soft{1000., 1e8, 0.3};
+  std::map<int, const Material> materials = {{1, soft}};
+  auto solid = std::make_shared<FiniteElementLinearTIDS>(
+      createMeshFromGMSH2("two_squares.msh"), materials);
+  siconos::algebra::SiconosVector g(2);
+  g << 0., -9.81;
+  solid->applyGravity(g);
+  double h = 1e-3, T = 0.5, T_mean = 0.1;
+  auto nsds = std::make_shared<siconos::modeling::NonSmoothDynamicalSystem>(0., T);
+  nsds->insertDynamicalSystem(solid);
+  auto osi = std::make_shared<siconos::integrators::MoreauJeanGOSI>(1.0);
+  auto td = std::make_shared<siconos::simulation::TimeDiscretisation>(0., h);
+  // a 2D solver: the default solver of GlobalFrictionContact is a 3D one
+  auto osnspb = std::make_shared<siconos::nonsmooth_formulations::GlobalFrictionContact>(
+      2, SICONOS_GLOBAL_FRICTION_2D_NSN_AC);
+  osnspb->numericsSolverOptions()->dparam[SICONOS_DPARAM_TOL] = 1e-10;
+  auto s = std::make_shared<siconos::simulation::TimeStepping>(nsds, td, osi, osnspb);
+  auto nslaw = std::make_shared<siconos::modeling::NewtonImpactFrictionNSL>(0., 0., 0.5, 2);
+  auto detection = std::make_shared<FEContactDetection>(solid, nslaw, 0.02, 0.05);
+  std::vector<std::shared_ptr<FENode>> lower(detection->bodies()[0].nodes);
+  std::vector<Vector2> floor = {Vector2(2., -0.01), Vector2(-1., -0.01)};
+  detection->addObstacle(lower, floor, false, nullptr, nslaw, 0.02, 1e-9);
+  s->insertInteractionManager(detection);
+  // normal force between the squares, mean over the last T_mean
+  double fn = 0.;
+  int n_mean = 0;
+  while (s->hasNextEvent()) {
+    s->computeOneStep();
+    if (s->nextTime() > T - T_mean + 1e-12) {
+      for (const auto& [k, c] : detection->feContacts())
+        fn += (*c.interaction->lambda(1))(0) / h;
+      n_mean++;
+    }
+    s->nextStep();
+  }
+  fn /= n_mean;
+  double vmax = solid->velocity()->cwiseAbs().maxCoeff();
+  double gmin = std::numeric_limits<double>::infinity();
+  siconos::algebra::BlockVector q(1);
+  q.setVectorPtr(0, solid->q());
+  for (const auto& [k, c] : detection->feContacts()) {
+    auto r = std::static_pointer_cast<NodeEdge2DR>(c.interaction->relation());
+    siconos::algebra::SiconosVector y(2);
+    r->computeh(q, y);
+    gmin = std::min(gmin, y(0));
+  }
+  double weight = 1000. * 1. * 9.81;  // upper square, unit thickness
+  std::cout << "contacts between the squares: " << detection->feContacts().size()
+            << ", with the floor: " << detection->contacts().size() << ", max |v| " << vmax
+            << ", min gap " << gmin << ", mean normal force " << fn << " (weight " << weight
+            << ")" << std::endl;
+  CPPUNIT_ASSERT_MESSAGE("contacts between the squares", detection->feContacts().size() >= 2);
+  CPPUNIT_ASSERT_MESSAGE("at rest", vmax < 1e-2);
+  CPPUNIT_ASSERT_MESSAGE("no penetration", gmin > -1e-4);
+  CPPUNIT_ASSERT_MESSAGE("weight of the upper square", std::abs(fn - weight) < 1e-2 * weight);
+  std::cout << "✅ Two bodies at rest test ended with success." << std::endl;
 }

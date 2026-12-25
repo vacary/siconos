@@ -29,6 +29,9 @@ class SolidLinearTIDSTest : public CppUnit::TestFixture {
   CPPUNIT_TEST(testDruckerPragerLaw);
   CPPUNIT_TEST(testNodeRigidEdgeRelation);
   CPPUNIT_TEST(testRigidEdgeContactDetection);
+  CPPUNIT_TEST(testNodeEdgeRelation);
+  CPPUNIT_TEST(testFEContactDetection);
+  CPPUNIT_TEST(testTwoBodiesAtRest);
   CPPUNIT_TEST_SUITE_END();
 
   // \todo exception test
@@ -42,6 +45,9 @@ class SolidLinearTIDSTest : public CppUnit::TestFixture {
   void testDruckerPragerLaw();
   void testNodeRigidEdgeRelation();
   void testRigidEdgeContactDetection();
+  void testNodeEdgeRelation();
+  void testFEContactDetection();
+  void testTwoBodiesAtRest();
 
   // Members
 

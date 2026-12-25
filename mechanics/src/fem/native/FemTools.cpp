@@ -10,6 +10,7 @@
 #include <FiniteElementModel.hpp>
 #include <Material.hpp>
 #include <MeshUtils.hpp>
+#include <NodeEdge2DR.hpp>
 #include <NodeFem1d2DR.hpp>
 #include <NodeFem2d2DR.hpp>
 #include <NodeRigidEdge2DR.hpp>
@@ -24,6 +25,7 @@
 #include <filesystem>
 #include <limits>
 #include <memory>
+#include <numeric>
 #include <optional>
 
 std::shared_ptr<siconos::mechanics::fem::FiniteElementLinearTIDS>
@@ -283,6 +285,220 @@ void siconos::mechanics::fem::RigidEdgeContactDetection::updateInteractions(
         simulation->unlink(it->second.interaction);
         o.contacts.erase(it);
       }
+    }
+  }
+}
+
+siconos::mechanics::fem::FEContactDetection::FEContactDetection(
+    std::shared_ptr<siconos::mechanics::fem::FiniteElementLinearTIDS> fesolid,
+    std::shared_ptr<siconos::modeling::NonSmoothLaw> nslaw, double activation_distance,
+    double edge_tolerance, bool two_pass)
+    : RigidEdgeContactDetection(fesolid),
+      nslaw_(nslaw),
+      activation_distance_(activation_distance),
+      edge_tolerance_(edge_tolerance),
+      two_pass_(two_pass) {
+  if (!nslaw_) THROW_EXCEPTION("FEContactDetection: null nonsmooth law");
+  auto femodel = fesolid_->FEModel();
+  auto nodes = femodel->nodes();
+  std::map<const FENode*, std::size_t> index;
+  for (std::size_t k = 0; k < nodes.size(); k++) index[nodes[k].get()] = k;
+
+  // connected components of the linear 2D elements (union-find on the nodes)
+  std::vector<std::size_t> parent(nodes.size());
+  std::iota(parent.begin(), parent.end(), 0);
+  std::function<std::size_t(std::size_t)> root = [&](std::size_t k) {
+    while (parent[k] != k) k = parent[k] = parent[parent[k]];
+    return k;
+  };
+  // oriented element edges, counted without orientation
+  std::map<std::pair<std::size_t, std::size_t>, int> count;
+  std::vector<std::pair<std::size_t, std::size_t>> oriented;
+  for (const auto& e : femodel->elements()) {
+    if (e->type() != FiniteElementType::T3 && e->type() != FiniteElementType::Q4) continue;
+    std::vector<std::size_t> v;
+    for (const auto& nd : e->nodes()) v.push_back(index.at(nd.get()));
+    // signed area: counterclockwise order
+    double area = 0.;
+    for (std::size_t i = 0; i < v.size(); i++) {
+      const auto& p = *nodes[v[i]];
+      const auto& q = *nodes[v[(i + 1) % v.size()]];
+      area += p.x() * q.y() - q.x() * p.y();
+    }
+    if (area < 0.) std::reverse(v.begin(), v.end());
+    for (std::size_t i = 0; i < v.size(); i++) {
+      std::size_t a = v[i], b = v[(i + 1) % v.size()];
+      parent[root(a)] = root(b);
+      oriented.emplace_back(a, b);
+      count[{std::min(a, b), std::max(a, b)}]++;
+    }
+  }
+  if (oriented.empty())
+    THROW_EXCEPTION("FEContactDetection: no linear 2D element (T3, Q4) in the mesh");
+
+  // bodies: components, sorted by the y, then x, of their centroid (reference)
+  std::map<std::size_t, std::vector<std::size_t>> components;
+  for (const auto& [a, b] : oriented) components[root(a)];
+  for (std::size_t k = 0; k < nodes.size(); k++)
+    if (components.count(root(k))) components[root(k)].push_back(k);
+  std::vector<std::pair<std::pair<double, double>, std::size_t>> order;
+  for (const auto& [r, members] : components) {
+    double x = 0., y = 0.;
+    for (auto k : members) {
+      x += nodes[k]->x();
+      y += nodes[k]->y();
+    }
+    order.push_back({{y / members.size(), x / members.size()}, r});
+  }
+  std::sort(order.begin(), order.end());
+  std::map<std::size_t, std::size_t> body_of_root;
+  for (std::size_t i = 0; i < order.size(); i++) body_of_root[order[i].second] = i;
+  bodies_.resize(order.size());
+  for (const auto& [r, members] : components)
+    for (auto k : members) body_of_[nodes[k].get()] = body_of_root.at(r);
+
+  // boundary edges and nodes
+  for (const auto& [a, b] : oriented) {
+    if (count.at({std::min(a, b), std::max(a, b)}) != 1) continue;
+    auto& body = bodies_[body_of_root.at(root(a))];
+    body.edges.emplace_back(nodes[a], nodes[b]);
+  }
+  for (std::size_t i = 0; i < bodies_.size(); i++) {
+    auto& body = bodies_[i];
+    std::map<const FENode*, std::pair<std::size_t, std::size_t>> in_out;
+    const auto none = std::numeric_limits<std::size_t>::max();
+    for (std::size_t e = 0; e < body.edges.size(); e++) {
+      in_out.try_emplace(body.edges[e].first.get(), none, none).first->second.second = e;
+      in_out.try_emplace(body.edges[e].second.get(), none, none).first->second.first = e;
+    }
+    for (const auto& [nd, io] : in_out) {
+      if (io.first == none || io.second == none)
+        THROW_EXCEPTION("FEContactDetection: the boundary of a body is not closed");
+      body.nodes.push_back(nodes[index.at(nd)]);
+      body.node_edges.push_back(io);
+    }
+  }
+  std::cout << "FEContactDetection: " << bodies_.size() << " bodies" << std::endl;
+}
+
+std::size_t siconos::mechanics::fem::FEContactDetection::bodyOf(const NodePtr& node) const {
+  auto it = body_of_.find(node.get());
+  return it == body_of_.end() ? std::numeric_limits<std::size_t>::max() : it->second;
+}
+
+void siconos::mechanics::fem::FEContactDetection::updateInteractions(
+    std::shared_ptr<siconos::simulation::Simulation> simulation) {
+  RigidEdgeContactDetection::updateInteractions(simulation);
+
+  auto u = fesolid_->q_read();
+  auto position = [&u](const FENode& nd) {
+    auto dofs = nd.global_dof_index();
+    return Vector2(nd.x() + u(dofs[0]), nd.y() + u(dofs[1]));
+  };
+  auto frame = [&](const std::pair<NodePtr, NodePtr>& e) {
+    Vector2 A = position(*e.first), ab = position(*e.second) - A;
+    double length = ab.norm();
+    Vector2 t = ab / length, n(t.y(), -t.x());
+    return std::make_tuple(A, t, n, length);
+  };
+  auto nb = bodies_.size();
+
+  // current bounding boxes
+  std::vector<std::pair<Vector2, Vector2>> box(nb);
+  for (std::size_t i = 0; i < nb; i++) {
+    Vector2 lo = Vector2::Constant(std::numeric_limits<double>::infinity()), hi = -lo;
+    for (const auto& nd : bodies_[i].nodes) {
+      Vector2 P = position(*nd);
+      lo = lo.cwiseMin(P);
+      hi = hi.cwiseMax(P);
+    }
+    box[i] = {lo, hi};
+  }
+  auto overlap = [&](std::size_t i, std::size_t j, double margin) {
+    return (box[i].first.array() <= box[j].second.array() + margin).all() &&
+           (box[j].first.array() <= box[i].second.array() + margin).all();
+  };
+
+  std::set<std::pair<std::size_t, std::size_t>> seen;
+  for (std::size_t i = 0; i < nb; i++) {
+    const auto& slave = bodies_[i];
+    for (std::size_t j = 0; j < nb; j++) {
+      if (j == i || (!two_pass_ && j < i)) continue;
+      if (!overlap(i, j, activation_distance_)) continue;
+      const auto& master = bodies_[j];
+      std::vector<std::tuple<Vector2, Vector2, Vector2, double>> frames;
+      for (const auto& e : master.edges) frames.push_back(frame(e));
+      for (std::size_t k = 0; k < slave.nodes.size(); k++) {
+        const auto& node = slave.nodes[k];
+        Vector2 P = position(*node);
+        if (((P.array() < box[j].first.array() - activation_distance_) ||
+             (P.array() > box[j].second.array() + activation_distance_))
+                .any())
+          continue;
+        // outward normal of the slave body at the node
+        auto [ein, eout] = slave.node_edges[k];
+        Vector2 nP =
+            std::get<2>(frame(slave.edges[ein])) + std::get<2>(frame(slave.edges[eout]));
+        nP.normalize();
+
+        auto key = std::make_pair(static_cast<std::size_t>(node->global_dof_index()[0]), j);
+        auto it = fe_contacts_.find(key);
+        // considered edges
+        std::vector<std::tuple<std::size_t, double, double>> considered;  // edge, g, n_e . n_P
+        double g_max = -std::numeric_limits<double>::infinity();
+        bool kept = false;
+        std::size_t best = 0;
+        double g_best = 0.;
+        for (std::size_t e = 0; e < frames.size(); e++) {
+          const auto& [A, t, n, length] = frames[e];
+          Vector2 d = P - A;
+          double g = n.dot(d), s = t.dot(d), c = n.dot(nP);
+          if (s < -edge_tolerance_ || s > length + edge_tolerance_ || !(c < 0.)) continue;
+          if (it != fe_contacts_.end() && it->second.edge == e) {
+            kept = true;
+            best = e;
+            g_best = g;
+            break;
+          }
+          considered.emplace_back(e, g, c);
+          g_max = std::max(g_max, g);
+        }
+        if (!kept && !considered.empty()) {
+          double c_best = std::numeric_limits<double>::infinity();
+          for (const auto& [e, g, c] : considered)
+            if (g >= g_max - activation_distance_ && c < c_best) {
+              c_best = c;
+              best = e;
+              g_best = g;
+            }
+        }
+        bool contact = (kept || !considered.empty()) && g_best < activation_distance_;
+
+        if (contact) {
+          seen.insert(key);
+          if (it == fe_contacts_.end()) {
+            auto relation = std::make_shared<siconos::mechanics::fem::NodeEdge2DR>(
+                node, master.edges[best].first, master.edges[best].second);
+            auto inter = std::make_shared<siconos::modeling::Interaction>(nslaw_, relation);
+            simulation->link(inter, fesolid_);
+            fe_contacts_[key] = {node, inter, i, j, best};
+          } else if (it->second.edge != best) {
+            auto relation = std::static_pointer_cast<siconos::mechanics::fem::NodeEdge2DR>(
+                it->second.interaction->relation());
+            relation->setEdge(master.edges[best].first, master.edges[best].second);
+            it->second.edge = best;
+          }
+        }
+      }
+    }
+  }
+  // contacts not seen any more (no longer a contact, or bodies apart)
+  for (auto it = fe_contacts_.begin(); it != fe_contacts_.end();) {
+    if (seen.count(it->first)) {
+      ++it;
+    } else {
+      simulation->unlink(it->second.interaction);
+      it = fe_contacts_.erase(it);
     }
   }
 }
