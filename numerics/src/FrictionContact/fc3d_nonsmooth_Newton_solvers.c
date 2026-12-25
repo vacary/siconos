@@ -452,18 +452,9 @@ void fc3d_nonsmooth_Newton_solvers_solve(fc3d_nonsmooth_Newton_solvers* equation
 
   int _3problemSize = 3 * problemSize;
 
-  void* buffer;
-
-  if (!options->dWork) {
-    buffer = NV_calloc(11 * problemSize);  // F(1),
-    // tmp1(1),
-    // tmp2(1),
-    // tmp3(1),
-    // A(3),
-    // B(3), rho
-  } else {
-    buffer = options->dWork;
-  }
+  /* work arrays of the call (never options->dWork, which may belong to another solver):
+     F, direction, reaction_ls_tmp, tmp3 (1 each), A (3), B (3), rho (1) */
+  void* buffer = NV_calloc(11 * problemSize);
   double* F = (double*)buffer;
   double* direction = (double*)F + problemSize;
   double* reaction_ls_tmp = (double*)direction + problemSize;
@@ -473,24 +464,8 @@ void fc3d_nonsmooth_Newton_solvers_solve(fc3d_nonsmooth_Newton_solvers* equation
   double* Bx = Ax + _3problemSize;
   double* rho = Bx + _3problemSize;
 
-  NumericsMatrix* AWpB;
-  if (!options->dWork) {
-    AWpB = NM_create(problem->M->storageType, problem->M->size0, problem->M->size1);
-  } else {
-    AWpB = (NumericsMatrix*)(rho + problemSize);
-  }
-
   /* just for allocations, mumps_id and mpi communicator may be passed also */
-  NumericsMatrix* M_copy = NM_copy(problem->M);
-  if (!options->dWork) {
-    NM_free(AWpB);
-    AWpB = M_copy;
-  } else {
-    NM_clear(AWpB);
-    *AWpB = *M_copy;
-    AWpB->destructible = AWpB;
-    free(M_copy);
-  }
+  NumericsMatrix* AWpB = NM_copy(problem->M);
 
   if (problem->M->storageType != NM_DENSE) {
     switch (options->iparam[SICONOS_FRICTION_3D_NSN_LINEAR_SOLVER]) {
@@ -787,19 +762,9 @@ void fc3d_nonsmooth_Newton_solvers_solve(fc3d_nonsmooth_Newton_solvers* equation
 
   SET_SOLVER_ITER_DONE(options, iter);
 
-  if (!options->dWork) {
-    assert(buffer);
-    free(buffer);
-    options->dWork = NULL;
-  } else {
-    assert(buffer == options->dWork);
-  }
-
-  if (!options->dWork) {
-    NM_clear(AWpB);
-
-    free(AWpB);
-  }
+  free(buffer);
+  NM_clear(AWpB);
+  free(AWpB);
 }
 
 /* Wrappers and registration for SICONOS_FRICTION_3D_NSN_AC */
