@@ -1971,6 +1971,8 @@ void wrap_friction_contact(py::module_& m, py::module_& params, py::module_& sol
              SICONOS_FRICTION_3D_IPM_GAMMA_PARAMETER_1)
       .value("SICONOS_FRICTION_3D_IPM_GAMMA_PARAMETER_2",
              SICONOS_FRICTION_3D_IPM_GAMMA_PARAMETER_2)
+      .value("SICONOS_FRICTION_3D_IPM_DPARAM_PROJECTION_ERROR",
+             SICONOS_FRICTION_3D_IPM_DPARAM_PROJECTION_ERROR)
       .export_values();
 
   // Exposer l'énumération SICONOS_FRICTION_3D_IPM_GET_PROBLEM_INFO

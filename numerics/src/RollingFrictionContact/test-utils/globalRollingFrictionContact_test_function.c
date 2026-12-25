@@ -111,10 +111,9 @@ int globalRollingFrictionContact_test_function(TestCase* current) {
     printf("test: failure\n");
 
   if (current->options->solverId == SICONOS_GLOBAL_ROLLING_FRICTION_3D_IPM) {
-    // Take projerr value from test
-    double* projerr_ptr = current->options->solverData;
     printf("\nsumry: %d  %.2e  %.2e   %5i %5i    %.6f   %s\n", info,
-           current->options->dparam[SICONOS_DPARAM_RESIDU], *projerr_ptr,
+           current->options->dparam[SICONOS_DPARAM_RESIDU],
+           current->options->dparam[SICONOS_FRICTION_3D_IPM_DPARAM_PROJECTION_ERROR],
            current->options->iparam[SICONOS_IPARAM_ITER_DONE], NC,
            (double)(t2 - t1) / (double)clk_tck, problem_name);
   } else {

@@ -55,7 +55,10 @@ typedef struct {
   double* t_prime;
 } global_rolling_friction_3d_ipm_point;
 
+/* State of GRFC3D_IPM in options->solverState (rebuilt at each call) */
 typedef struct {
+  SolverState header; /* first member */
+
   /* initial interior points */
   IPM_point* starting_point;  // initial point
   IPM_point* original_point;  // original point which is not changed by the matrix P_mu
@@ -72,6 +75,10 @@ typedef struct {
   double** tmp_vault_n_dminus2;
   double** tmp_vault_n;
   double** tmp_vault_n_dplus1;
+
+  /* work array of the solver (right-hand sides, size depends on the linear system form) */
+  double* work;
+  size_t work_size;
 } Grfc3d_IPM_data;
 
 // Note FP: these functions (getStepLength ...) are also defined in gfc3d_ipm with the same
@@ -2308,14 +2315,10 @@ void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restric
   printf("nnz H = %8zu density = %9.4f, \t mu = %.2e\n", NM_nnz(problem->H),
          (double)NM_nnz(problem->H) / 1.0 / nd / m, problem->mu[0]);
 
-  // initialize solver if it is not set
-  int internal_allocation = 0;
-  if (!options->dWork) {
-    global_rolling_friction_3d_IPM_init(problem, options);
-    internal_allocation = 1;
-  }
-
-  Grfc3d_IPM_data* data = (Grfc3d_IPM_data*)options->solverData;
+  /* the state of the solver: options->solverState, rebuilt at each call (initial point,
+     P_mu of the current mu, work arrays) */
+  global_rolling_friction_3d_IPM_init(problem, options);
+  Grfc3d_IPM_data* data = (Grfc3d_IPM_data*)options->solverState;
   NumericsMatrix* P_mu = data->P_mu->mat;
 
   double* w_origin = problem->b;
@@ -2363,7 +2366,7 @@ void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restric
   double* d_t = data->tmp_vault_n[no_n++];
   double* d_t_prime = data->tmp_vault_n[no_n++];
 
-  double* rhs = options->dWork;
+  double* rhs = data->work;
 
   double tol = options->dparam[SICONOS_DPARAM_TOL];
   int max_iter = options->iparam[SICONOS_IPARAM_MAX_ITER];
@@ -5717,13 +5720,7 @@ void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restric
     identity = NM_free(identity);
   }
 
-  if (internal_allocation) {
-    global_rolling_friction_3d_IPM_free(problem, options);
-  }
-
-  options->solverData = (double*)malloc(sizeof(double));
-  double* projerr_ptr = (double*)options->solverData;
-  *projerr_ptr = proj_error;
+  options->dparam[SICONOS_FRICTION_3D_IPM_DPARAM_PROJECTION_ERROR] = proj_error;
 
   if (options->iparam[SICONOS_FRICTION_3D_IPM_IPARAM_ITERATES_MATLAB_FILE]) fclose(iterates);
 
@@ -5734,6 +5731,8 @@ void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restric
   *info = hasNotConverged;
 
 }  // end of global_rolling_friction_3d_IPM
+
+static void grfc3d_ipm_state_free(SolverState* state);
 
 /* initialize solver (allocate memory) */
 void global_rolling_friction_3d_IPM_init(GlobalRollingFrictionContactProblem* problem,
@@ -5746,35 +5745,34 @@ void global_rolling_friction_3d_IPM_init(GlobalRollingFrictionContactProblem* pr
   int n_dminus2 = n * (d - 2);
   int n_dplus1 = n * (d + 1);
 
-  if (!options->dWork) {
-    switch (options->iparam[SICONOS_FRICTION_3D_IPM_IPARAM_LS_FORM]) {
-      case SICONOS_FRICTION_3D_IPM_IPARAM_LS_3X3_NOSCAL:
-      case SICONOS_FRICTION_3D_IPM_IPARAM_LS_3X3_QP2:
-      case SICONOS_FRICTION_3D_IPM_IPARAM_LS_3X3_JQinv:
-        options->dWork = NV_calloc(m + nd + n_dplus1);
-        options->dWorkSize = (size_t)(m + nd + n_dplus1);
-        break;
+  size_t work_size = 0;
+  switch (options->iparam[SICONOS_FRICTION_3D_IPM_IPARAM_LS_FORM]) {
+    case SICONOS_FRICTION_3D_IPM_IPARAM_LS_3X3_NOSCAL:
+    case SICONOS_FRICTION_3D_IPM_IPARAM_LS_3X3_QP2:
+    case SICONOS_FRICTION_3D_IPM_IPARAM_LS_3X3_JQinv:
+      work_size = (size_t)(m + nd + n_dplus1);
+      break;
 
-      case SICONOS_FRICTION_3D_IPM_IPARAM_LS_2X2_JQJ:
-      case SICONOS_FRICTION_3D_IPM_IPARAM_LS_2X2_invPH:
-        options->dWork = NV_calloc(m + nd);
-        options->dWorkSize = (size_t)(m + nd);
-        break;
+    case SICONOS_FRICTION_3D_IPM_IPARAM_LS_2X2_JQJ:
+    case SICONOS_FRICTION_3D_IPM_IPARAM_LS_2X2_invPH:
+      work_size = (size_t)(m + nd);
+      break;
 
-      case SICONOS_FRICTION_3D_IPM_IPARAM_LS_1X1_JQJ:
-      case SICONOS_FRICTION_3D_IPM_IPARAM_LS_1X1_QPH:
-        options->dWork = NV_calloc(nd);
-        options->dWorkSize = (size_t)nd;
-        break;
+    case SICONOS_FRICTION_3D_IPM_IPARAM_LS_1X1_JQJ:
+    case SICONOS_FRICTION_3D_IPM_IPARAM_LS_1X1_QPH:
+      work_size = (size_t)nd;
+      break;
 
-      default:
-        printf("ERROR of options->dWork allocation in global_rolling_friction_3d_IPM_init\n");
-    }
+    default:
+      printf("ERROR of the work array allocation in global_rolling_friction_3d_IPM_init\n");
   }
 
-  /* ------------- initialize starting point ------------- */
-  options->solverData = (Grfc3d_IPM_data*)malloc(sizeof(Grfc3d_IPM_data));
-  Grfc3d_IPM_data* data = (Grfc3d_IPM_data*)options->solverData;
+  /* ------------- a new state (the previous one, if any, is released) ------------- */
+  Grfc3d_IPM_data* data = (Grfc3d_IPM_data*)calloc(1, sizeof(Grfc3d_IPM_data));
+  data->work = NV_calloc(work_size > 0 ? work_size : 1);
+  data->work_size = work_size;
+  solver_state_set(options, &data->header, SICONOS_GLOBAL_ROLLING_FRICTION_3D_IPM, m, nd, d,
+                   grfc3d_ipm_state_free);
 
   /* --------- allocate memory for IPM point ----------- */
   data->starting_point = (IPM_point*)malloc(sizeof(IPM_point));
@@ -5857,12 +5855,11 @@ void global_rolling_friction_3d_IPM_init(GlobalRollingFrictionContactProblem* pr
 
 }  // end of global_rolling_friction_3d_IPM_init
 
-/* deallocate memory */
-void global_rolling_friction_3d_IPM_free(GlobalRollingFrictionContactProblem* problem,
-                                         SolverOptions* options) {
-  if (options->solverData) {
-    Grfc3d_IPM_data* data = (Grfc3d_IPM_data*)options->solverData;
-
+/* release the state */
+static void grfc3d_ipm_state_free(SolverState* state) {
+  Grfc3d_IPM_data* data = (Grfc3d_IPM_data*)state;
+  if (!data) return;
+  {
     free(data->starting_point->globalVelocity);
     data->starting_point->globalVelocity = NULL;
 
@@ -5922,8 +5919,15 @@ void global_rolling_friction_3d_IPM_free(GlobalRollingFrictionContactProblem* pr
     data->tmp_vault_n_dplus1 = NULL;
   }
 
-  free(options->solverData);
-  options->solverData = NULL;
+  free(data->work);
+  free(data);
+}
+
+/* deallocate memory */
+void global_rolling_friction_3d_IPM_free(GlobalRollingFrictionContactProblem* problem,
+                                         SolverOptions* options) {
+  (void)problem;
+  solver_state_free(options);
 }  // end of global_rolling_friction_3d_IPM_free
 
 /* setup default solver parameters */
@@ -5997,12 +6001,7 @@ static int global_rolling_friction_3d_ipm_solve_wrap(void* problem, double* reac
 }
 
 static void global_rolling_friction_3d_ipm_free_wrap(void* problem, SolverOptions* options) {
-  /* Cleanup if needed */
-  (void)problem;
-  if (options->solverData) {
-    global_rolling_friction_3d_IPM_free((GlobalRollingFrictionContactProblem*)problem,
-                                        options);
-  }
+  global_rolling_friction_3d_IPM_free((GlobalRollingFrictionContactProblem*)problem, options);
 }
 
 REGISTER_SOLVER(SICONOS_GLOBAL_ROLLING_FRICTION_3D_IPM, "GRFC3D_IPM",
