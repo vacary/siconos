@@ -1800,6 +1800,11 @@ Scotch is never the best ordering here: `NM_MUMPS_default_ordering` keeps METIS 
 
 `NEWTON_FACTORIZATION_MUMPS` forces MUMPS on any problem (when built with it).
 
+Since 2026-12-25 an explicit default sparse solver (`NSM_set_default_linear_solver`,
+`SICONOS_SPARSE_LINEAR_SOLVER`) replaces the AUTO pick: MUMPS if it is MUMPS, the default
+solver otherwise (SNM) or the CHOLMOD Schur complement (FP)
+([SPARSE_LINEAR_SOLVERS.md#choice](SPARSE_LINEAR_SOLVERS.md#choice)).
+
 **FP with MUMPS: stale values of JR (fixed 2026-12-23).** Since the fixed-pattern KKT
 matrix (`gfc3d_ipm_kkt`, 2026-12-16), `gfc3d_ipm_kkt_update` writes the values of JR in its
 compressed columns, in place. The LDLᵀ of MUMPS (sym = 2) is given the half triplet of the

@@ -30,6 +30,63 @@ KLU, UMFPACK and SuperLU are LU only: the Cholesky / posv functions and LDLT use
 them, and `NM_LU_solve_matrix_rhs` solves on a dense copy of the right-hand sides (returned
 dense, as with MUMPS).
 
+<a id="choice"></a>
+## Solver of each factorization (2026-12-25)
+
+Each kind of factorization uses a solver that provides it, chosen from the solver of the
+matrix (`nm_lu_solver`, `nm_gesv_solver`, `nm_cholesky_solver`, `nm_ldlt_solver` in
+`NumericsMatrix.c`); a solver that does not provide it falls back to CSparse (message at
+verbose 2) instead of the former "unknown solver" error:
+
+| operation | solvers used | otherwise |
+|---|---|---|
+| LU (`NM_LU_*`, `NM_LU_refine`) | `p->solver` if CSparse, KLU, MUMPS, SuperLU or UMFPACK | CSparse |
+| `NM_gesv_expert` | `p->solver` if SuperLU_MT or MKL PARDISO, else as LU | CSparse |
+| Cholesky / `NM_posv_expert` | MUMPS if `p->solver` is MUMPS | CSparse |
+| LDLᵀ (`NM_LDLT_*`) | MUMPS (built with it), else HSL MA57 (`WITH_MA57`) | CSparse |
+
+`p->LDLT_solver` is now MUMPS when the matrix solver is MUMPS, CSparse otherwise (HSL with
+`WITH_MA57`); `NM_LU_refine` used it by mistake for its LU. The solvers no longer set
+`p->solver = NSM_HSL` before an LDLᵀ solve (IPM of `gfc3d_ipm_fp*.c`,
+`global_rolling_friction_3d_ipm.c`): the LDLᵀ choice does not depend on `p->solver`. The
+environment variable `SICONOS_SPARSE_SOLVER` of `Newton_methods.c` was removed (use
+`SICONOS_SPARSE_LINEAR_SOLVER`).
+
+**Explicit choice wins.** Some solvers pick a solver by themselves when the user has not
+chosen one (`NSM_default_linear_solver_is_explicit`: 1 after `NSM_set_default_linear_solver`
+or with `SICONOS_SPARSE_LINEAR_SOLVER`; Python `sn.default_linear_solver_is_explicit()`).
+An explicit default replaces these picks, and their own solver options still override
+everything:
+
+| solver | pick without an explicit default | with an explicit default |
+|---|---|---|
+| `GFC3D_NSN_AC` (`nonsmooth_newton_factorization.c`) | KLU refactorization | the default |
+| fc3d NSN (iparam `SICONOS_FRICTION_3D_NSN_LINEAR_SOLVER`, default `USE_AUTO` = 2) | CSparse | the default |
+| `GFC3D_IPM_SNM`, NEWTON_FACTORIZATION_AUTO | MUMPS on mesh-like problems, KLU refactorization otherwise | the default (MUMPS if it is MUMPS) |
+| `GFC3D_IPM_FP`, AUTO | MUMPS LDLᵀ on mesh-like problems, CHOLMOD Schur otherwise | MUMPS if the default is MUMPS, CHOLMOD Schur otherwise |
+| `GFC3D_IPM_ANM` | CSparse when the default is MUMPS by compilation | the default |
+
+Kept whatever the default (correctness): CSparse for the private copy of M in the
+reference of the global errors (`GlobalFrictionContactProblem.c`, `gfc3d_compute_error`): a
+MUMPS-factorized copy is rejected.
+
+**Plasticity and mixed problems.** iparam 13 (`PLASTICITY_NSN_LINEAR_SOLVER` of
+`PLASTICITY_2D_NSN`, `SICONOS_MIXED_NSN_IPARAM_LINEAR_SOLVER` of `MIXED_NSN`; unused before):
+0 (`PLASTICITY_NSN_USE_DEFAULT_SOLVER`) keeps the default solver, s + 1 selects the
+`NSM_linear_solver` s (`PLASTICITY_NSN_USE_CSPARSE` 1, `_MUMPS` 2, `_UMFPACK` 3,
+`_SUPERLU` 5, `_KLU` 8) for the Newton matrices: the fixed-pattern velocity matrix
+(`plasticity_nsn_velocity_matrix.c`), the matrix rebuilt at each iteration, the bordered
+system and the reduced Jacobian. `nonsmooth_newton_set_linear_solver` applies it (frees the
+factors of the former solver; a solver not built keeps the default, message at verbose 1).
+The former values `USE_CSLUSOL` 0 / `USE_MUMPS` 1 were never read. Checked by
+`plasticity_2d_nsn_test` and `global_mixed_test` (same solutions with KLU, or CSparse when
+KLU is the default; KLU calls counted with an interposer: 0 before, 90 and 35 with the
+option).
+
+Checks: the backend factorization counts of the gfc3d NSN, IPM and LMA tests are identical
+to those before this change without an explicit default; with
+`SICONOS_SPARSE_LINEAR_SOLVER=csparse` they no longer call KLU.
+
 ## Default solver
 
 The solver of a new matrix is the default solver (`NSM_default_linear_solver`), chosen in
@@ -42,7 +99,10 @@ this order:
 2. the environment variable `SICONOS_SPARSE_LINEAR_SOLVER` (`csparse`, `klu`, `umfpack`,
    `superlu`, `superlu_mt`, `mumps`, `mkl_pardiso`, case ignored), read at the first call:
    no change to the programs;
-3. at compile time: MUMPS, SuperLU, SuperLU_MT or MKL PARDISO if built, CSparse otherwise.
+3. at compile time: MUMPS or SuperLU if built, CSparse otherwise (SuperLU_MT and MKL PARDISO,
+   which only provide `NM_gesv_expert`, are no longer compile-time defaults: 2026-12-25).
+
+The first two make the choice explicit ([Solver of each factorization](#choice)).
 
 It applies to the matrices created afterwards. The solver of one matrix can still be set
 directly: `NSM_linearSolverParams(A)->solver = NSM_KLU`.
