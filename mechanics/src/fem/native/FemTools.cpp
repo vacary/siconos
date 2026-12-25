@@ -348,7 +348,8 @@ siconos::mechanics::fem::FEContactDetection::FEContactDetection(
       x += nodes[k]->x();
       y += nodes[k]->y();
     }
-    order.push_back({{y / members.size(), x / members.size()}, r});
+    const double count = static_cast<double>(members.size());
+    order.push_back({{y / count, x / count}, r});
   }
   std::sort(order.begin(), order.end());
   std::map<std::size_t, std::size_t> body_of_root;

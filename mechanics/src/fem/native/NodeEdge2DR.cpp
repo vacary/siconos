@@ -74,11 +74,12 @@ void siconos::mechanics::fem::NodeEdge2DR::computeContactMatrix(
     auto dofs = nd.global_dof_index();
     columns_[j] = dofs[0];
     columns_[j + 1] = dofs[1];
-    columnsValues_(0, j) = w * nc_.x();
-    columnsValues_(0, j + 1) = w * nc_.y();
+    const auto k = static_cast<siconos::algebra::Index>(j);
+    columnsValues_(0, k) = w * nc_.x();
+    columnsValues_(0, k + 1) = w * nc_.y();
     if (friction) {
-      columnsValues_(1, j) = w * tangent_.x();
-      columnsValues_(1, j + 1) = w * tangent_.y();
+      columnsValues_(1, k) = w * tangent_.x();
+      columnsValues_(1, k + 1) = w * tangent_.y();
     }
   };
   set(*node_, 1., 0);

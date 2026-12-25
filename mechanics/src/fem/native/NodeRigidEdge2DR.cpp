@@ -83,7 +83,8 @@ void siconos::mechanics::fem::NodeRigidEdge2DR::computeh(
 void siconos::mechanics::fem::NodeRigidEdge2DR::initialize(modeling::Interaction& inter) {
   // the node, then the body (3 dofs) if the interaction links two systems
   std::size_t ncols = inter.has2Bodies() ? 5 : 2;
-  columnsValues_ = siconos::algebra::SiconosMatrix::Zero(inter.dimension(), ncols);
+  columnsValues_ = siconos::algebra::SiconosMatrix::Zero(
+      inter.dimension(), static_cast<siconos::algebra::Index>(ncols));
   columns_.assign(ncols, 0);
 }
 
