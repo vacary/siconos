@@ -239,7 +239,7 @@ void gfc3d_IPM_fixed(GlobalFrictionContactProblem* problem, double* reaction, do
 
 /* @brief allocate memory for internal parameters of the ipm solver
  * @param[in] problem the gfc3d problem
- * @param[in,out] options options (options->solverData and dWork might be modified)
+ * @param[in,out] options options (the state of the solver is kept in options->solverState)
  * @param[in] work_size required (minimal) size for dwork vector
  */
 void gfc3d_IPM_init(GlobalFrictionContactProblem* problem, SolverOptions* options,
