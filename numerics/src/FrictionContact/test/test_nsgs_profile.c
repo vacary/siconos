@@ -81,8 +81,6 @@ static void fc3d_nsgs_generic_instrumented(FrictionContactProblem* problem, doub
       return;
   }
 
-  localsolver_options->solverData = (void*)local_solver;
-
   /* Setup problem data */
   NSGSProblemData problem_data = {.nb_blocks = problem->numberOfContacts,
                                   .q = problem->q,
@@ -109,6 +107,7 @@ static void fc3d_nsgs_generic_instrumented(FrictionContactProblem* problem, doub
       .alloc_freezing = NULL,
       .alloc_shuffled = NULL,
       .localproblem = localproblem,
+      .local_solver_data = &local_solver,
       .verbose = 0, /* Disable verbose output during profiling */
       .user_tolerance = options->dparam[SICONOS_DPARAM_TOL],
       .error_eval_freq = 0,
@@ -129,7 +128,6 @@ static void fc3d_nsgs_generic_instrumented(FrictionContactProblem* problem, doub
 
   /* Cleanup */
   fc3d_nsgs_local_problem_free(localproblem, problem);
-  localsolver_options->solverData = NULL;
   nsgs_generic_free_diagonal_blocks(problem->M, original_matrix1);
 }
 
@@ -264,10 +262,8 @@ static void fc3d_nsgs_update_wrapper(unsigned int block, void* problem, void* lo
 
 static void fc3d_nsgs_solve_local_wrapper(void* local_problem,
                                           SolverOptions* localsolver_options,
-                                          double* var_z_local,
-                                          double* localsolver_options_data) {
-  (void)localsolver_options_data;
-  SolverPtr local_solver = (SolverPtr)localsolver_options->solverData;
+                                          double* var_z_local, void* local_solver_data) {
+  SolverPtr local_solver = local_solver_data ? *(SolverPtr*)local_solver_data : NULL;
   if (local_solver && local_problem) {
     local_solver((FrictionContactProblem*)local_problem, var_z_local, localsolver_options);
   }

@@ -236,7 +236,8 @@ static inline void nsgs_solve_instrumented(void* problem, double* var_z, double*
       /* Solve local problem */
       if (toolkit->solve_local) {
         double t_start = nsgs_get_time();
-        toolkit->solve_local(local_problem, localsolver_options, var_z_local, NULL);
+        toolkit->solve_local(local_problem, localsolver_options, var_z_local,
+                             toolkit->local_solver_data);
         nsgs_timers.solve_local_time += nsgs_get_time() - t_start;
         nsgs_timers.solve_local_calls++;
       }

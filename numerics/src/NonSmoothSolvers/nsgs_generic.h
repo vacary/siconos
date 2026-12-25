@@ -40,9 +40,10 @@
 typedef int (*NSGSUpdateLocalProblem)(int block, void* problem, void* local_problem,
                                       double* var_z_global, SolverOptions* options);
 
-/** Callbavk type for solving the local problem */
+/** Callback type for solving the local problem; local_solver_data is the
+ *  local_solver_data of the toolkit (e.g. the local solver chosen by the adapter) */
 typedef int (*NSGSSolveLocal)(void* local_problem, SolverOptions* options, double* var_z_local,
-                              double* localsolver_options_data);
+                              void* local_solver_data);
 
 /** Callback type for computing global error */
 typedef double (*NSGSComputeError)(void* problem, double* var_z, double* var_x,
@@ -132,6 +133,8 @@ typedef struct {
   double user_tolerance;    /* User-requested tolerance (for reference, adaptive logic uses
                                working tolerance) */
   void* localproblem;       /* Pointer to local problem (passed to callbacks) */
+  void* local_solver_data;  /* passed to solve_local (owned by the adapter, not by the
+                               local solver options) */
 } NSGSLocalToolkit;
 
 /** Generic problem data structure
@@ -615,7 +618,8 @@ static inline void nsgs_solve(void* problem, double* var_z, double* var_x, int* 
 
       /* Solve local problem */
       if (toolkit->solve_local) {
-        toolkit->solve_local(local_problem, localsolver_options, var_z_local, NULL);
+        toolkit->solve_local(local_problem, localsolver_options, var_z_local,
+                             toolkit->local_solver_data);
       }
 
       /* Perform relaxation if enabled */
@@ -925,7 +929,8 @@ static inline void nsgs_solve_4stage(void* problem, double* var_z, double* var_x
 
       /* Solve local problem */
       if (toolkit->solve_local) {
-        toolkit->solve_local(local_problem, localsolver_options, var_z_local, NULL);
+        toolkit->solve_local(local_problem, localsolver_options, var_z_local,
+                             toolkit->local_solver_data);
       }
 
       /* Perform relaxation if enabled */

@@ -216,15 +216,10 @@ static int fc3d_nsgs_update_wrapper(int block, void* problem, void* local_proble
 
 static int fc3d_nsgs_solve_local_wrapper(void* local_problem,
                                          SolverOptions* localsolver_options,
-                                         double* var_z_local,
-                                         double* localsolver_options_data) {
-  (void)localsolver_options_data;
-
-  /* the local solver (a function pointer) is stored in the void* solverData: ISO C has no
-     conversion between function and object pointers, the bytes are copied */
-  SolverPtr local_solver;
-  _Static_assert(sizeof(SolverPtr) == sizeof(void*), "function pointer stored in a void*");
-  memcpy(&local_solver, &localsolver_options->solverData, sizeof local_solver);
+                                         double* var_z_local, void* local_solver_data) {
+  /* the local solver chosen by the adapter: local_solver_data points to it (the toolkit
+     local_solver_data) */
+  SolverPtr local_solver = local_solver_data ? *(SolverPtr*)local_solver_data : NULL;
   if (local_solver && local_problem) {
     PROFILE_START();
     int info =
@@ -305,9 +300,7 @@ void fc3d_nsgs_generic(FrictionContactProblem* problem, double* reaction, double
     return;
   }
 
-  /* Store local_solver in internal solver options for the wrapper to access */
   SolverOptions* localsolver_options = options->internalSolvers[0];
-  memcpy(&localsolver_options->solverData, &local_solver, sizeof local_solver);
   /* the local solvers compute their residual only if the filter reads it */
   natural_map_error_request_local_residual(
       localsolver_options, options->iparam[SICONOS_FRICTION_3D_NSGS_FILTER_LOCAL_SOLUTION] ==
@@ -343,6 +336,7 @@ void fc3d_nsgs_generic(FrictionContactProblem* problem, double* reaction, double
       .alloc_freezing = NULL, /* Use default allocation in nsgs_solve */
       .alloc_shuffled = NULL, /* Use default allocation in nsgs_solve */
       .localproblem = localproblem,
+      .local_solver_data = &local_solver, /* passed to the solve_local wrapper */
       .verbose = verbose, /* numerics verbosity level (2: print every iteration) */
       .user_tolerance = options->dparam[SICONOS_DPARAM_TOL], /* Store user tolerance */
       .error_eval_freq = 0, /* Full error every iteration (0=always) */
@@ -369,7 +363,6 @@ void fc3d_nsgs_generic(FrictionContactProblem* problem, double* reaction, double
 
   /* Cleanup */
   fc3d_nsgs_local_problem_free(localproblem, problem);
-  localsolver_options->solverData = NULL;
 
   /* Free extracted diagonal blocks and restore original matrix1 */
   nsgs_generic_free_diagonal_blocks(problem->M, original_matrix1);
