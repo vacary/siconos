@@ -193,6 +193,17 @@ positions `diag_indx`). Each storage has a version (`linalg/NumericsMatrix.c`,
 - caches: `trans_csc` records the CSC version it was computed from (`NM_csc_trans` recomputes
   it after an in-place write of the CSC); `diag_indx` (positions in the CSC values) is freed
   with the CSC or the CSR;
+- duplicates: a triplet may hold several entries at the same position (`NM_entry` appends).
+  `NM_csc` and `NM_csr` keep the last one written, with a warning
+  (`CSparseMatrix_remove_duplicates_keep_last`), and `NM_get_value` reads it: an entry is
+  set, never added. Before 2026-12-25 the compressed forms kept all of them (CSparse LU and
+  Cholesky used one, LDL their sum, `NM_get_value` the first: silently wrong solves). Over
+  the ctest suite no solver compresses a triplet with duplicates;
+- writing entries into a compressed matrix: `NM_entry`/`NM_entries`/`NM_zentry` convert a
+  CSC matrix to a triplet and compress it again (O(nnz) per call), with a warning; a CSR
+  matrix is refused. Build the matrix as a triplet, or write its values in place
+  (`NM_csc(M)->x`, then `NSM_inc_version(M->sparse, NSM_CSC)`). In the ctest suite only the
+  unit tests do it;
 - factorizations are stamped with the version of the matrix whose values they factorize
   (`NumericsMatrixInternalData::factors_version`, since 2026-12-25), see below.
 

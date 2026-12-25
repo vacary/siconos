@@ -614,7 +614,7 @@ int NM_zentry(NumericsMatrix* M, int i, int j, double val, double threshold);
 
 /** insert an entry into a NumericsMatrix (NM_entries with one entry).
  *  For a matrix whose reference storage is a CSC, each call converts the matrix to a triplet
- *  and back (O(nnz)): insert many entries with NM_entries.
+ *  and back (O(nnz), with a warning): build the matrix as a triplet. A CSR matrix is refused.
  *
  *  \param M the NumericsMatrix
  *  \param i row index
@@ -625,11 +625,15 @@ int NM_zentry(NumericsMatrix* M, int i, int j, double val, double threshold);
 int NM_entry(NumericsMatrix* M, int i, int j, double val);
 
 /** insert entries into a NumericsMatrix: (rows[k], cols[k]) receives values[k], k < nnz.
- *  One conversion and one version increment for all of them: a CSC matrix is converted once
- *  to a triplet, completed and compressed again. As NM_entry: on a dense or sparse block
- *  matrix the entry is set; on a triplet it is appended (entries at the same position are
- *  summed by the compression); a sparse matrix grows to contain the entries, a dense one
- *  rejects an entry out of it.
+ *  One conversion and one version increment for all of them. The entry is set: on a dense or
+ *  sparse block matrix in place; on a triplet it is appended, and when the triplet holds
+ *  several entries at the same position the compressed forms (NM_csc, NM_csr) and
+ *  NM_get_value keep the last one written (it overwrites the former ones, with a warning at
+ *  the compression; since 2026-12-25, before they were all kept). A CSC matrix is converted
+ *  once to a triplet, completed and compressed again: this costs O(nnz) and gives a warning
+ *  (build the matrix as a triplet, or write its values in place in NM_csc(M)->x with
+ *  NSM_inc_version). A CSR matrix is refused (error). A sparse matrix grows to contain the
+ *  entries, a dense one rejects an entry out of it.
  *
  *  \param M the NumericsMatrix
  *  \param nnz number of entries

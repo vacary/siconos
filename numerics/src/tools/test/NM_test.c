@@ -3815,8 +3815,8 @@ static int test_NM_factors_versions(void) {
             kept && M->destructible == copy &&
             (dense || M->destructible->sparse->linearSolverParams->linear_solver_data == data);
         /* new values through the API, no reset of the flags: (0,2) and (2,0), zero, set to
-           0.5 (an entry written over a nonzero of a CSC matrix is duplicated, not summed). The
-           dense matrix is filled again (its values hold the factors when not preserved) */
+           0.5. The dense matrix is filled again (its values hold the factors when not
+           preserved) */
         vals[0 + n * 2] = vals[2 + n * 0] = 0.5;
         if (dense)
           NM_entries(M, 16, (int[]){0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3},
@@ -3878,6 +3878,71 @@ static int test_NM_factors_versions(void) {
   }
   printf(
       "========= end Numerics tests for NumericsMatrix (test_NM_factors_versions) =======\n");
+  return info;
+}
+
+/* Duplicate entries of a triplet: the compressed forms keep the last one written (2026-12-25;
+   before, the CSC kept all of them: CSparse LU used one, LDL their sum, NM_get_value the
+   first). Entries cannot be written into a CSR matrix (error). */
+static int test_NM_duplicate_entries(void) {
+  printf(
+      "========= start Numerics tests for NumericsMatrix (test_NM_duplicate_entries) ====\n");
+  int info = 0;
+  const int n = 4;
+  double vals[16];
+  memcpy(vals, version_test_values, sizeof(vals));
+  vals[0] = 9.0; /* (0,0): 4 written first, then 9 */
+  NumericsMatrix* M = NM_create(NM_SPARSE, n, n);
+  NM_triplet_alloc(M, 0);
+  for (int j = 0; j < n; j++)
+    for (int i = 0; i < n; i++)
+      if (version_test_values[i + n * j] != 0.0)
+        NM_entry(M, i, j, version_test_values[i + n * j]);
+  NM_entry(M, 0, 0, 9.0);
+  double d = version_test_diff(M, vals);
+  CSparseMatrix* csc = NM_csc(M);
+  CSparseMatrix* csr = NM_csr(M);
+  const CS_INT nnz = 12; /* nonzeros of version_test_values */
+  int sizes_ok = csc->p[n] == nnz && csr->p[n] == nnz;
+  for (CS_INT j = 0; j < n; j++)
+    for (CS_INT k = csc->p[j]; k < csc->p[j + 1]; k++)
+      d = fmax(d, fabs(csc->x[k] - vals[csc->i[k] + n * j]));
+  for (CS_INT i = 0; i < n; i++)
+    for (CS_INT k = csr->p[i]; k < csr->p[i + 1]; k++)
+      d = fmax(d, fabs(csr->x[k] - vals[i + n * csr->i[k]]));
+  /* the three factorizations solve with the last value */
+  double b[4] = {1, 1, 1, 1}, x[4], r = 0.0;
+  for (int kind = 0; kind < 3; kind++) {
+    NumericsMatrix* C = NM_copy(M);
+    info += factors_test_solve(C, kind, x);
+    r = fmax(r, factors_test_residual(vals, x, b, n));
+    NM_free(C);
+  }
+  printf("duplicate (0,0) in a triplet: values %e, CSC/CSR nnz %d, solve residual %.1e\n", d,
+         sizes_ok, r);
+  if (d > 0.0 || !sizes_ok || r > 1e-12) info = 1;
+
+  /* NM_entry over an entry of a CSC matrix: overwritten (warning: it converts the matrix) */
+  M->sparse->origin = NSM_CSC;
+  NM_clearTriplet(M);
+  NM_entry(M, 1, 1, 8.0);
+  vals[1 + n * 1] = 8.0;
+  d = version_test_diff(M, vals);
+  int csc_ok = NM_csc(M)->p[n] == nnz;
+  printf("NM_entry over an entry of a CSC matrix: values %e, nnz kept %d\n", d, csc_ok);
+  if (d > 0.0 || !csc_ok) info = 1;
+
+  /* CSR matrix: error */
+  NM_csr(M);
+  M->sparse->origin = NSM_CSR;
+  NM_clearCSC(M);
+  NM_clearTriplet(M);
+  int err = NM_entry(M, 0, 1, 1.0);
+  printf("NM_entry into a CSR matrix: %d (error expected)\n", err);
+  if (!err) info = 1;
+  NM_free(M);
+  printf(
+      "========= end Numerics tests for NumericsMatrix (test_NM_duplicate_entries) ======\n");
   return info;
 }
 
@@ -4879,6 +4944,7 @@ int main(int argc, char* argv[]) {
   info += test_NM_version_sync_latent();
   info += test_NM_entries();
   info += test_NM_factors_versions();
+  info += test_NM_duplicate_entries();
   info += test_NM_LDLT_solve();
 
 #ifdef WITH_MA57

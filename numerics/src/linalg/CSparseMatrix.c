@@ -435,6 +435,39 @@ CS_INT CSparseMatrix_ldlt_refactorization(const cs* A, CSparseMatrix_factors* cs
   return 0;
 }
 
+CS_INT CSparseMatrix_remove_duplicates_keep_last(CSparseMatrix* A) {
+  if (!A || A->nz >= 0) return -1;
+  /* CSC: columns of row indices; CSR (nz == -2): rows of column indices */
+  const int csr = A->nz == -2;
+  const CS_INT outer = csr ? A->m : A->n, inner = csr ? A->n : A->m;
+  CS_INT* Ap = A->p;
+  CS_INT* Ai = A->i;
+  double* Ax = A->x;
+  CS_INT* w = cs_malloc(inner > 0 ? inner : 1, sizeof(CS_INT));
+  if (!w) return -1;
+  for (CS_INT i = 0; i < inner; i++) w[i] = -1;
+  CS_INT nz = 0;
+  for (CS_INT j = 0; j < outer; j++) {
+    const CS_INT q = nz; /* start of the compacted column (row) j */
+    for (CS_INT p = Ap[j]; p < Ap[j + 1]; p++) {
+      const CS_INT i = Ai[p];
+      if (w[i] >= q) {
+        if (Ax) Ax[w[i]] = Ax[p]; /* duplicate: the later entry overwrites */
+      } else {
+        w[i] = nz;
+        Ai[nz] = i;
+        if (Ax) Ax[nz] = Ax[p];
+        nz++;
+      }
+    }
+    Ap[j] = q;
+  }
+  const CS_INT removed = Ap[outer] - nz;
+  Ap[outer] = nz;
+  cs_free(w);
+  return removed;
+}
+
 CS_INT* CSparseMatrix_compress_map(const CSparseMatrix* T, const CSparseMatrix* C) {
   if (!T || !C || T->nz < 0 || C->nz != -1 || T->n != C->n || T->m != C->m ||
       C->p[C->n] != T->nz)

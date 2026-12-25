@@ -1354,7 +1354,8 @@ double NM_get_value(const NumericsMatrix* const M, int i, int j) {
           CS_INT* Mp = M->sparse->triplet->p;
           double* Mx = M->sparse->triplet->x;
 
-          for (int idx = 0; idx < M->sparse->triplet->nz; idx++) {
+          /* the last entry written at (i, j), as the compressed forms (duplicates) */
+          for (CS_INT idx = M->sparse->triplet->nz - 1; idx >= 0; idx--) {
             if (Mi[idx] == i && Mp[idx] == j) {
               return Mx[idx];
             }
@@ -1470,6 +1471,11 @@ int NM_entries(NumericsMatrix* M, int nnz, const int* rows, const int* cols,
         }
         case NSM_CSC: {
           assert(M->sparse->csc);
+          numerics_warning("NM_entries",
+                           "entries written into a CSC matrix: it is converted to a triplet "
+                           "and compressed again (O(nnz) per call); build the matrix as a "
+                           "triplet, or write its values in place (NM_csc(M)->x and "
+                           "NSM_inc_version(M->sparse, NSM_CSC))\n");
           CSparseMatrix* T = NM_triplet(M);
           for (int k = 0; k < nnz; k++)
             CHECK_RETURN(CSparseMatrix_entry(T, (CS_INT)rows[k], (CS_INT)cols[k], values[k]));
@@ -1484,6 +1490,10 @@ int NM_entries(NumericsMatrix* M, int nnz, const int* rows, const int* cols,
           NM_clearHalfTriplet(M);
           break;
         }
+        case NSM_CSR:
+          return numerics_error("NM_entries",
+                                "entries cannot be written into a CSR matrix: build it as a "
+                                "triplet, or write its values in place\n");
         default: {
           return numerics_error("NM_entries", "unknown origin %d for sparse matrix\n",
                                 M->sparse->origin);
@@ -1544,6 +1554,10 @@ int NM_zentry(NumericsMatrix* M, int i, int j, double val, double threshold) {
           break;
         }
         case NSM_CSC: {
+          numerics_warning("NM_zentry",
+                           "entry written into a CSC matrix: it is converted to a triplet and "
+                           "compressed again (O(nnz) per call); build the matrix as a "
+                           "triplet\n");
           assert(M->sparse->csc);
           insertion = (int)(1 - CSparseMatrix_zentry(NM_triplet(M), i, j, val, threshold));
           NSM_inc_version(M->sparse, NSM_TRIPLET);
@@ -2115,6 +2129,19 @@ CSparseMatrix* NM_half_triplet(NumericsMatrix* A) {
   return A->sparse->half_triplet;
 }
 
+/* A triplet may hold several entries at the same position (CSparseMatrix_entry appends):
+   the compressed forms keep the last one written, with a warning (before 2026-12-25 they kept
+   all of them: CSparse LU and Cholesky then used one, LDL their sum, NM_get_value the first)
+ */
+static void NM_compressed_keep_last(CSparseMatrix* C, const char* fn) {
+  const CS_INT removed = CSparseMatrix_remove_duplicates_keep_last(C);
+  if (removed > 0)
+    numerics_warning(fn,
+                     "%ld duplicate entries in the triplet matrix: the last one written at "
+                     "each position is kept (overwrite)\n",
+                     (long)removed);
+}
+
 CSparseMatrix* NM_csc(NumericsMatrix* A) {
   DEBUG_BEGIN("NM_csc(NumericsMatrix *A)\n");
   if (!A) return NULL;
@@ -2158,6 +2185,7 @@ CSparseMatrix* NM_csc(NumericsMatrix* A) {
 #else
         /*  triplet -> csc with allocation */
         A->sparse->csc = cs_compress(NM_triplet(A));
+        NM_compressed_keep_last(A->sparse->csc, "NM_csc");
 #endif
         NSM_set_version(A->sparse, NSM_CSC, NSM_version(A->sparse, NSM_TRIPLET));
         break;
@@ -2226,6 +2254,7 @@ CSparseMatrix* NM_csr(NumericsMatrix* A) {
       case NSM_UNKNOWN: {
         /*  triplet -> csr with allocation */
         A->sparse->csr = NM_triplet_to_csr(NM_triplet(A));
+        NM_compressed_keep_last(A->sparse->csr, "NM_csr");
         NSM_set_version(A->sparse, NSM_CSR, NSM_version(A->sparse, NSM_TRIPLET));
         break;
       }

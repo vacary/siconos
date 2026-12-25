@@ -118,6 +118,16 @@ bool CSparseMatrix_ldlt_factorization(CS_INT order, const CSparseMatrix* A,
 CS_INT CSparseMatrix_ldlt_refactorization(const CSparseMatrix* A,
                                           CSparseMatrix_factors* cs_ldlt_A);
 
+/** remove the duplicate entries of a compressed matrix (CSC or CSR) built from a triplet in
+ *  its order (cs_compress, NM_triplet_to_csr): at each position the last entry written in
+ *  the triplet is kept (it overwrites the former ones; they are not summed). The array sizes
+ *  are not reduced.
+ *
+ *  \param A the compressed matrix, modified
+ *  \return the number of entries removed, -1 if A is not compressed or on allocation failure
+ */
+CS_INT CSparseMatrix_remove_duplicates_keep_last(CSparseMatrix* A);
+
 /** map from the entries of a triplet matrix to the entries of its compressed-column form
  *  C = cs_compress(T): C->x[map[k]] = T->x[k] and C->i[map[k]] = T->i[k] (cs_compress keeps
  *  the order of the triplet inside each column and does not sum duplicates). With it, new
