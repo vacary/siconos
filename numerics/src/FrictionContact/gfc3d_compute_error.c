@@ -122,21 +122,19 @@ int gfc3d_compute_error(GlobalFrictionContactProblem* problem, double* reaction,
   NumericsMatrix* H = problem->H;
   NumericsMatrix* M = problem->M;
 
-  if (!options->dWork || options->dWorkSize < 2 * n) {
-    double* p = (double*)realloc(options->dWork, 2 * n * sizeof(double));
-    if (!p) {
-      numerics_error_log("gfc3d_compute_error", "bad alloc");
-      return 0;
-    }
-    options->dWork = p;
-    options->dWorkSize = 2 * n;
+  /* local scratch: options->dWork belongs to the solver (e.g. the local solver of a
+   *_WR solver, which shares its options) */
+  double* tmp = (double*)malloc((2 * n + 1) * sizeof(double));
+  if (!tmp) {
+    numerics_error_log("gfc3d_compute_error", "bad alloc");
+    return 0;
   }
-  double* tmp = options->dWork;
-  double* tmp_1 = &options->dWork[n];
+  double* tmp_1 = tmp + n;
 
   double norm_Hr = 0.0, norm_Mv = 0.0;
   *error = friction_error_toolkit_global_primal_residual(
       M, H, q, reaction, globalVelocity, n, nc > 0, tmp, tmp_1, &norm_Hr, &norm_Mv);
+  free(tmp);
   DEBUG_PRINTF("norm of H r %e\n", norm_Hr);
   DEBUG_PRINTF("norm of M v %e\n", norm_Mv);
 
@@ -197,16 +195,12 @@ int gfc3d_compute_error_r(GlobalFrictionContactProblem* problem, double* reactio
   NumericsMatrix* H = problem->H;
   NumericsMatrix* M = problem->M;
 
-  if (!options->dWork || options->dWorkSize < 2 * n) {
-    double* p = (double*)realloc(options->dWork, 2 * n * sizeof(double));
-    if (!p) {
-      return numerics_error("gfc3d_compute_error_r", "bad alloc");
-    }
-    options->dWork = p;
-    options->dWorkSize = 2 * n;
+  /* local scratch: options->dWork belongs to the solver */
+  double* tmp = (double*)malloc((2 * n + 1) * sizeof(double));
+  if (!tmp) {
+    return numerics_error("gfc3d_compute_error_r", "bad alloc");
   }
-  double* tmp = options->dWork;
-  double* tmp_1 = &options->dWork[n];
+  double* tmp_1 = tmp + n;
 
   cblas_dcopy_msan((int)n, q, 1, tmp, 1);
   // if(nc >0)
@@ -238,8 +232,10 @@ int gfc3d_compute_error_r(GlobalFrictionContactProblem* problem, double* reactio
   double error_complementarity = 0.0;
 
   /* Checks inputs */
-  if (reaction == NULL || velocity == NULL)
+  if (reaction == NULL || velocity == NULL) {
+    free(tmp);
     return numerics_error("gfc3d_compute_error", "null input");
+  }
 
   /* we re-compute local velocity */
   /* the error in the equation u = H^T v +b is then accurate at the machine precision */
@@ -273,6 +269,7 @@ int gfc3d_compute_error_r(GlobalFrictionContactProblem* problem, double* reactio
 
   friction_error_toolkit_recompute_local_velocity(H, problem->b, tmp, m, tmp_1);
   double norm_q_local = NV_nrm2(m, tmp_1);
+  free(tmp);
 
   // relative_scaling = fmax(norm_u, norm_r);
   relative_scaling = fmax(fmax(norm_u, norm_r), norm_q_local);
@@ -381,17 +378,12 @@ int gfc3d_compute_error_convex(GlobalFrictionContactProblem* problem, double* re
   NumericsMatrix* M = problem->M;
 
   size_t d_work_size = 2 * n > m ? (size_t)(2 * n) : (size_t)m;
-  if (!options->dWork || options->dWorkSize < d_work_size) {
-    double* p = (double*)realloc(options->dWork, d_work_size * sizeof(double));
-    if (!p) {
-      return numerics_error("gfc3d_compute_error_convex", "bad alloc");
-    }
-    options->dWork = p;
-    options->dWorkSize = d_work_size;
+  /* local scratch: options->dWork belongs to the solver */
+  double* tmp = (double*)malloc((d_work_size + 1) * sizeof(double));
+  if (!tmp) {
+    return numerics_error("gfc3d_compute_error_convex", "bad alloc");
   }
-
-  double* tmp = options->dWork;
-  double* tmp_1 = &options->dWork[n];
+  double* tmp_1 = tmp + n;
 
   double norm_Hr = 0.0, norm_Mv = 0.0;
   *error = friction_error_toolkit_global_primal_residual(
@@ -410,8 +402,10 @@ int gfc3d_compute_error_convex(GlobalFrictionContactProblem* problem, double* re
   double error_complementarity = 0.0;
 
   /* Checks inputs */
-  if (reaction == NULL || velocity == NULL)
+  if (reaction == NULL || velocity == NULL) {
+    free(tmp);
     return numerics_error("gfc3d_compute_error", "null input");
+  }
 
   /* we re-compute local velocity */
   /* the error in the equation u = H^T v +b is then accurate at the machine precision */
@@ -436,6 +430,7 @@ int gfc3d_compute_error_convex(GlobalFrictionContactProblem* problem, double* re
 
   relative_scaling = fmax(norm_Hv, fmax(norm_w, norm_u));
   double norm_primal_residual = NV_nrm2(m, primal_residual);
+  free(tmp);
 
   DEBUG_PRINTF(" norm primal_residual  = %e\n", norm_primal_residual);
   DEBUG_PRINTF(" relative scaling   = %e\n", relative_scaling);
