@@ -4,8 +4,9 @@ A `SolverOptions` is reused from one call to the next: a time stepping calls the
 with the same options at every step, with problems whose sizes change, and a solver often hands
 its options, or its internal solver options, to other code (a `*_WR` wrapper, an error function,
 a local solver). This page gives the rules of ownership of the memory that a `SolverOptions`
-carries (`solverState`, `dWork`/`iWork`, `solverData`, `errorData`), the patterns to follow in a
-solver, how to test them, and what is left of the former uses.
+carries (`solverState`, `dWork`/`iWork`, `solverData`, `errorData`, `solverParameters`,
+`callback`), the patterns to follow in a solver, how to test them, what is left of the former
+uses, and the target design.
 
 Contents:
 
@@ -16,6 +17,7 @@ Contents:
 - [Copy and delete](#copy-delete)
 - [Testing](#testing)
 - [Status: converted solvers and legacy uses](#status)
+- [Target design](#target)
 
 <a id="why"></a>
 
@@ -64,7 +66,8 @@ read by another that takes it for its own. The rules below define the owner of e
 | `dWork`, `iWork` | legacy work arrays | the solver of these options only | that solver's init/free, or `solver_options_delete` | copied (contents) |
 | `solverData` | input of a call given by the caller (the user rho of `SICONOS_FRICTION_3D_NSN_AC`), or the private data of a legacy solver | the caller (input), the legacy solver | the call; freed by `solver_options_delete` if still set | not copied |
 | `errorData` | cache of the error computation (natural_map_error.h) | the error functions | a driver call | not copied |
-| `solverParameters` | extra parameters (GAMS, Newton methods) | the caller | `solver_options_delete` | shared (pointer) |
+| `solverParameters` | extra parameters (GAMS, Newton methods), set with `solver_options_set_parameters` | the options (released by `solverParametersFree`, `free()` if NULL) | until replaced, or `solver_options_delete` | deep copy with `solverParametersCopy`; NULL in the copy without it |
+| `callback` | user callback (env and function) | the options (the env stays the user's) | `solver_options_delete` | new `Callback`, same env and function |
 
 `SolverState` (`numerics/src/core/SolverOptions.h`):
 
@@ -118,6 +121,12 @@ one.
    left in `solverData`.
 9. **The registry free function releases the state**: `solver_state_free(options)` (the former
    `*_free(problem, options)` functions do that now).
+10. **Nothing is shared between two options.** `solverParameters` is set with
+    `solver_options_set_parameters(options, params, copy_fn, free_fn)`: the options own them,
+    `free_fn` releases them (when replaced or deleted) and `copy_fn` copies them for
+    `solver_options_copy`. Without `copy_fn` the copy has no parameters, and the solver builds
+    its defaults (Newton methods: `newton_LSA_param_copy`, plain values; GAMS:
+    `SN_GAMS_set_default_params`, no copy). Never assign `options->solverParameters` directly.
 
 <a id="patterns"></a>
 
@@ -204,10 +213,11 @@ free(threshold);
 - `solver_options_delete` releases, in this order: `solverParameters`, `solverData`, the error
   cache, the state, the callback, the internal solver options (recursively), `iWork`, `dWork`,
   `iparam`, `dparam`.
-- `solver_options_copy` copies `iparam`, `dparam`, the contents of `dWork`/`iWork`, the internal
-  solver options (deep copies); it does not copy `solverState`, `solverData` and `errorData`
-  (NULL in the copy); it still shares `solverParameters` and `callback` (pointer links: the
-  copy and the source must not both be deleted while they hold them).
+- `solver_options_copy` shares nothing: it copies `iparam`, `dparam`, the contents of
+  `dWork`/`iWork`, the internal solver options (deep copies), `solverParameters` (with
+  `solverParametersCopy`, NULL without it) and the callback (a new `Callback` with the same env
+  and function); it does not copy `solverState`, `solverData` and `errorData` (NULL in the
+  copy). The copy and the source can be deleted in any order.
 
 <a id="testing"></a>
 
@@ -219,7 +229,8 @@ free(threshold);
   10 max(tol, error of the reference)). Each solver runs in a child process, so a crash fails
   the solver without stopping the others. Add a solver to its list when it gets a state.
 - `numerics/src/tools/test/test_solver_state.c`: the API (owner and size checks, replacement,
-  copy, delete).
+  copy, delete), and the ownership of `solverParameters` and `callback` (deep copy, no
+  parameters without a copy function, each options frees its own).
 - For a conversion: compare the results of the test collections before and after (residuals
   and iteration counts must be identical, the state being reset at each call), and run the
   FCLIB subset (`siconos_fclib_bench`, `docs/devel/FCLIB_BENCHMARK.md`) for the timings.
@@ -260,3 +271,51 @@ Legacy uses left (they follow rule 3, unless noted):
 
 The fields `dWork` and `iWork` stay in the API until these are converted; then they can be
 removed (Python exposes neither).
+
+<a id="target"></a>
+
+## Target design
+
+The fields have four roles; two fields only repeat what the others do.
+
+| Role | Content | Lifetime | Field |
+|---|---|---|---|
+| configuration | `iparam`/`dparam`, and structured parameters (Newton line search, GAMS directories and options) | set by the user, read by the solver | `iparam`, `dparam`, `solverParameters` |
+| persistent state | what a solver keeps between calls (factorizations, buffers sized for a problem, IPM data) | first call to another owner, other sizes or delete | `solverState` |
+| error cache | balance rho of the natural-map error and its reference norms | nested calls of the error functions | `errorData` |
+| scratch | buffers of one call | the call | local arrays (no field) |
+| user hook | callback of the iterations | the options | `callback` |
+
+`errorData` stays apart from `solverState`: it belongs to the error functions, which run on the
+options of several solvers (a `*_WR` wrapper and its local solver, an outer call and the nested
+ones). In `solverState`, a solver taking its state would release the cache, and the cache would
+release the state of the solver. It may take the `SolverState` header (size check, own free
+function) without moving.
+
+`dWork`/`iWork` mix persistent state and scratch with no owner, size or free function: that mix
+gave the bugs above, and `solverState` plus local arrays cover both uses. `solverData` mixes two
+things that have no place in the options:
+
+- input of a call lent by the caller: the user rho of `GFC3D_NSN_AC`
+  (`gfc3d_nonsmooth_Newton_AlartCurnier.c`), the split problem in
+  `FrictionContactProblem_as_VI.c`, the `NSGSProblemData` of `nsgs_generic.h`. It belongs in the
+  problem or in an explicit argument or option (e.g. a user rho vector with its size);
+- private state of legacy solvers: `NCP_PathSearch.c`, `Newton_methods.c` (`newton_LSA_data`),
+  `VariationalInequality_box_AVI.c`, `ConvexQP_ADMM.c`. It belongs in `solverState`.
+
+Target `SolverOptions`: `solverId`, `iparam`, `dparam`, `filterOn`, `internalSolvers`,
+`callback`, `solverParameters` (with its copy and free functions), `solverState`, `errorData`;
+no `dWork`, `iWork` or `solverData`.
+
+Steps:
+
+1. Convert the legacy `dWork`/`iWork` users listed in the [status](#status) (MLCP, LCP,
+   `GFC2D_NSN_AC`; the local solvers move their per-contact arrays to a state), and settle the
+   two to check (`soclcp_nsgs.c`, `mcp_old_FischerBurmeister.c`).
+2. Move the private data in `solverData` to `solverState`, and the input lent there to the
+   problem or to explicit arguments (the Python binding of the user rho included).
+3. Remove `dWork`, `iWork` and `solverData` from `SolverOptions`, with a deprecation note in the
+   changelog: user code that sets them (the user rho through `solverData`) must move first.
+
+Done: `solverParameters` and `callback` are owned by each options (rule 10), so
+`solver_options_copy` no longer shares a pointer that both options free.
