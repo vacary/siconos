@@ -7,6 +7,8 @@
 
 #include "NodeFace3DR.hpp"
 
+#include <Eigen/Geometry>
+#include <array>
 #include <iostream>
 
 #include "BlockVector.hpp"
@@ -126,33 +128,86 @@ void siconos::mechanics::fem::NodeFace3DR::display() const {
 siconos::mechanics::fem::NodePlane3DR::NodePlane3DR(std::shared_ptr<FENode> node,
                                                     const Vector3& origin,
                                                     const Vector3& normal)
-    : LagrangianScleronomousR(), node_(node), origin_(origin) {
+    : LagrangianScleronomousR(), node_(node), a_(origin) {
   if (!node_) THROW_EXCEPTION("NodePlane3DR: null node");
   if (!(normal.norm() > 0.)) THROW_EXCEPTION("NodePlane3DR: null normal");
-  nc_ = normal.normalized();
+  n0_ = normal.normalized();
   // t1: the unit vector of the axis the most orthogonal to n, projected
   Eigen::Index axis;
-  nc_.cwiseAbs().minCoeff(&axis);
-  t1_ = Vector3::Unit(axis) - nc_(axis) * nc_;
-  t1_.normalize();
-  t2_ = nc_.cross(t1_);
+  n0_.cwiseAbs().minCoeff(&axis);
+  t10_ = Vector3::Unit(axis) - n0_(axis) * n0_;
+  t10_.normalize();
+  t20_ = n0_.cross(t10_);
+  origin_ = a_;
+  nc_ = n0_;
+  t1_ = t10_;
+  t2_ = t20_;
+}
+
+void siconos::mechanics::fem::NodePlane3DR::updateFrame(
+    const siconos::algebra::BlockVector& q) {
+  position_ = currentPosition(*q.vector(0), *node_);
+  Vector3 xb = Vector3::Zero();
+  if (q.numberOfBlocks() > 1) {
+    const auto& qb = *q.vector(1);
+    if (qb.size() != 6)
+      THROW_EXCEPTION("NodePlane3DR: the rigid body must have 6 dofs (x, theta)");
+    xb << qb(0), qb(1), qb(2);
+    Vector3 theta(qb(3), qb(4), qb(5));
+    double angle = theta.norm();
+    Eigen::Matrix3d R = Eigen::Matrix3d::Identity();
+    if (angle > 0.) R = Eigen::AngleAxisd(angle, theta / angle).toRotationMatrix();
+    origin_ = xb + R * a_;
+    nc_ = R * n0_;
+    t1_ = R * t10_;
+    t2_ = R * t20_;
+  }
+  Vector3 d = position_ - origin_;
+  gap_ = nc_.dot(d);
+  contactPoint_ = position_ - gap_ * nc_;
+  leverArm_ = contactPoint_ - xb;
 }
 
 void siconos::mechanics::fem::NodePlane3DR::computeh(
     const siconos::algebra::BlockVector& q, Eigen::Ref<siconos::algebra::SiconosVector> y) {
-  Vector3 d = currentPosition(*q.vector(0), *node_) - origin_;
-  y(0) = nc_.dot(d);
+  updateFrame(q);
+  y(0) = gap_;
   if (y.size() > 1) {
+    Vector3 d = position_ - origin_;
     y(1) = t1_.dot(d);
     y(2) = t2_.dot(d);
   }
 }
 
 void siconos::mechanics::fem::NodePlane3DR::initialize(modeling::Interaction& inter) {
-  sizeColumns(inter, 3, columns_, columnsValues_, "NodePlane3DR");
+  sizeColumns(inter, inter.has2Bodies() ? 9 : 3, columns_, columnsValues_, "NodePlane3DR");
 }
 
 void siconos::mechanics::fem::NodePlane3DR::computeContactMatrix(
-    const siconos::algebra::BlockVector&) {
-  setColumns(*node_, 1., 0, nc_, t1_, t2_, columns_, columnsValues_);
+    const siconos::algebra::BlockVector& q) {
+  updateFrame(q);
+  auto& C = columnsValues_;
+  setColumns(*node_, 1., 0, nc_, t1_, t2_, columns_, C);
+  if (q.numberOfBlocks() > 1) {
+    if (C.cols() != 9)
+      THROW_EXCEPTION("NodePlane3DR: a rigid body in q but not in the interaction");
+    auto nf = static_cast<siconos::algebra::Index>(q.vector(0)->size());
+    const std::array<Vector3, 3> frame = {nc_, t1_, t2_};
+    for (Eigen::Index row = 0; row < C.rows(); row++) {
+      const Vector3& w = frame[static_cast<std::size_t>(row)];
+      Vector3 rw = leverArm_.cross(w);
+      for (Eigen::Index k = 0; k < 3; k++) {
+        C(row, 3 + k) = -w(k);
+        C(row, 6 + k) = -rw(k);
+      }
+    }
+    for (siconos::algebra::Index k = 0; k < 6; k++) columns_[3 + k] = nf + k;
+  }
+}
+
+void siconos::mechanics::fem::NodePlane3DR::display() const {
+  LagrangianR::display();
+  std::cout << " node position: " << position_.transpose()
+            << "\n contact point: " << contactPoint_.transpose()
+            << "\n normal: " << nc_.transpose() << "\n gap: " << gap_ << "\n";
 }

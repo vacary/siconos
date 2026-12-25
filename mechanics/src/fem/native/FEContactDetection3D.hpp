@@ -20,6 +20,7 @@
 
 namespace siconos::modeling {
 class Interaction;
+class LagrangianDS;
 class NonSmoothLaw;
 }  // namespace siconos::modeling
 
@@ -29,7 +30,8 @@ class FENode;
 class FiniteElementLinearTIDS;
 
 /** @brief Contact detection between the deformable bodies of a 3D finite element solid
- *  (node to face, NodeFace3DR) and between the solid and fixed planes (NodePlane3DR).
+ *  (node to face, NodeFace3DR) and between the solid and planes, fixed or attached to
+ *  rigid bodies (NodePlane3DR).
  *
  *  The bodies are the connected components of the linear tetrahedra (TH4) of the mesh
  *  (e.g. the blocks of a wall in one gmsh file, one volume per block, no shared vertices).
@@ -40,10 +42,12 @@ class FiniteElementLinearTIDS;
  *
  *  At each step (positions at the beginning of the step), for each pair of bodies
  *  (slave i, master j) whose bounding boxes, enlarged by the activation distance, overlap
- *  (one pass, the default: i < j only, the nodes of the lower body against the faces of the
- *  upper one; two passes: also i > j):
+ *  (found by sorting the boxes along x; one pass, the default: i < j only, the nodes of the
+ *  lower body against the faces of the upper one; two passes: also i > j):
  *  - for each boundary node P of i in the enlarged box of j, and each face f of j whose
- *    bounding box, enlarged by the activation distance and the edge tolerance, contains P:
+ *    bounding box, enlarged by the activation distance and the edge tolerance, contains P
+ *    (the faces of j are first restricted to those whose enlarged box meets the box of i,
+ *    i.e. to the faces near the joint between the two bodies):
  *    g_f = n_f . (P - A_f), Q the projection of P on the plane of f; only the faces where
  *    the distance from Q to each edge of f, positive inside, is at least -edge_tolerance,
  *    and with n_f . n_P < 0, are considered (n_P the outward normal of i at P, mean of the
@@ -56,8 +60,9 @@ class FiniteElementLinearTIDS;
  *  solid; its face is updated when it changes, and it is unlinked when the node is no
  *  longer a contact. A node may be in contact with several bodies.
  *
- *  For each fixed plane, a candidate node is a contact (NodePlane3DR) if its distance to
- *  the plane is below the activation distance of the plane.
+ *  For each plane, a candidate node is a contact (NodePlane3DR) if its distance to the
+ *  plane is below the activation distance of the plane. The plane is unbounded: a plane of
+ *  a rigid body stands for a face larger than the region of the candidate nodes.
  *
  *  The activation distance must be larger than the largest gap that can close within a
  *  step (|relative normal velocity| h). The edge tolerance keeps the nodes on the edges and
@@ -86,10 +91,11 @@ class FEContactDetection3D : public siconos::simulation::InteractionManager {
     std::size_t slave{0}, master{0}, face{0};
   };
 
-  /** a fixed plane and its contacts */
+  /** a plane (fixed or attached to a rigid body) and its contacts */
   struct Plane {
     std::vector<NodePtr> candidates = {};
     Vector3 origin = Vector3::Zero(), normal = Vector3::UnitZ();
+    std::shared_ptr<siconos::modeling::LagrangianDS> body{nullptr};
     std::shared_ptr<siconos::modeling::NonSmoothLaw> nslaw{nullptr};
     double activation_distance{0.};
     /** contacts, by node (first dof index of the node) */
@@ -125,18 +131,22 @@ class FEContactDetection3D : public siconos::simulation::InteractionManager {
 
   virtual ~FEContactDetection3D() noexcept = default;
 
-  /** @brief add a fixed plane
+  /** @brief add a plane, fixed or attached to a rigid body
    *  @param candidates nodes of the solid that may come into contact with it
-   *  @param origin a point of the plane
-   *  @param normal normal of the plane, towards the solid
+   *  @param origin a point of the plane (body frame, world frame for a fixed plane)
+   *  @param normal normal of the plane, towards the solid (body frame, world frame for a
+   *  fixed plane)
    *  @param nslaw nonsmooth law of the contacts (size 1 or 3)
    *  @param activation_distance a contact is created when the gap is below this distance
+   *  @param body rigid body carrying the plane, q = (x, theta) of size 6 (see NodePlane3DR);
+   *  nullptr for a fixed plane
    *  @return index of the plane
    */
   std::size_t addPlane(const std::vector<NodePtr>& candidates, const Vector3& origin,
                        const Vector3& normal,
                        std::shared_ptr<siconos::modeling::NonSmoothLaw> nslaw,
-                       double activation_distance);
+                       double activation_distance,
+                       std::shared_ptr<siconos::modeling::LagrangianDS> body = nullptr);
 
   /** the bodies, numbered bottom to top */
   inline const std::vector<Body>& bodies() const { return bodies_; }

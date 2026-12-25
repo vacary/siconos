@@ -20,6 +20,7 @@
 #include "FiniteElementLinearTIDS.hpp"
 #include "FiniteElementModel.hpp"
 #include "Interaction.hpp"
+#include "LagrangianDS.hpp"
 #include "NodeFace3DR.hpp"
 #include "NonSmoothLaw.hpp"
 #include "SiconosException.hpp"
@@ -127,13 +128,15 @@ siconos::mechanics::fem::FEContactDetection3D::FEContactDetection3D(
 
 std::size_t siconos::mechanics::fem::FEContactDetection3D::addPlane(
     const std::vector<NodePtr>& candidates, const Vector3& origin, const Vector3& normal,
-    std::shared_ptr<siconos::modeling::NonSmoothLaw> nslaw, double activation_distance) {
+    std::shared_ptr<siconos::modeling::NonSmoothLaw> nslaw, double activation_distance,
+    std::shared_ptr<siconos::modeling::LagrangianDS> body) {
   if (!nslaw) THROW_EXCEPTION("FEContactDetection3D::addPlane: null nonsmooth law");
   if (!(normal.norm() > 0.)) THROW_EXCEPTION("FEContactDetection3D::addPlane: null normal");
   Plane p;
   p.candidates = candidates;
   p.origin = origin;
   p.normal = normal.normalized();
+  p.body = body;
   p.nslaw = nslaw;
   p.activation_distance = activation_distance;
   planes_.push_back(std::move(p));
@@ -153,16 +156,31 @@ void siconos::mechanics::fem::FEContactDetection3D::updateInteractions(
     return Vector3(nd.x() + u(dofs[0]), nd.y() + u(dofs[1]), nd.z() + u(dofs[2]));
   };
 
-  // fixed planes
+  // planes, fixed or attached to a rigid body
   for (auto& p : planes_) {
+    Vector3 origin = p.origin, normal = p.normal;
+    if (p.body) {
+      const auto& qb = *p.body->q();
+      if (qb.size() != 6)
+        THROW_EXCEPTION("FEContactDetection3D: the rigid body of a plane must have 6 dofs");
+      Vector3 theta(qb(3), qb(4), qb(5));
+      double angle = theta.norm();
+      Eigen::Matrix3d R = Eigen::Matrix3d::Identity();
+      if (angle > 0.) R = Eigen::AngleAxisd(angle, theta / angle).toRotationMatrix();
+      origin = Vector3(qb(0), qb(1), qb(2)) + R * p.origin;
+      normal = R * p.normal;
+    }
     for (const auto& node : p.candidates) {
       auto key = static_cast<std::size_t>(node->global_dof_index()[0]);
       auto it = p.contacts.find(key);
-      bool contact = p.normal.dot(position(*node) - p.origin) < p.activation_distance;
+      bool contact = normal.dot(position(*node) - origin) < p.activation_distance;
       if (contact && it == p.contacts.end()) {
         auto relation = std::make_shared<NodePlane3DR>(node, p.origin, p.normal);
         auto inter = std::make_shared<siconos::modeling::Interaction>(p.nslaw, relation);
-        simulation->link(inter, fesolid_);
+        if (p.body)
+          simulation->link(inter, fesolid_, p.body);
+        else
+          simulation->link(inter, fesolid_);
         p.contacts[key] = inter;
       } else if (!contact && it != p.contacts.end()) {
         simulation->unlink(it->second);
@@ -212,13 +230,38 @@ void siconos::mechanics::fem::FEContactDetection3D::updateInteractions(
            (box[j].first.array() <= box[i].second.array() + m).all();
   };
 
-  std::set<std::pair<std::size_t, std::size_t>> seen;
-  for (std::size_t i = 0; i < nb; i++) {
-    const auto& slave = bodies_[i];
-    for (std::size_t j = 0; j < nb; j++) {
-      if (j == i || (!two_pass_ && j < i)) continue;
+  // pairs of bodies whose enlarged boxes overlap: sort and sweep along x
+  std::vector<std::size_t> by_x(nb);
+  std::iota(by_x.begin(), by_x.end(), 0);
+  std::sort(by_x.begin(), by_x.end(), [&box](std::size_t a, std::size_t b) {
+    return box[a].first.x() < box[b].first.x();
+  });
+  std::vector<std::pair<std::size_t, std::size_t>> pairs;  // (slave, master)
+  for (std::size_t a = 0; a < nb; a++) {
+    const auto i = by_x[a];
+    for (std::size_t b = a + 1; b < nb; b++) {
+      const auto j = by_x[b];
+      if (box[j].first.x() > box[i].second.x() + activation_distance_) break;
       if (!overlap(i, j, activation_distance_)) continue;
+      pairs.emplace_back(std::min(i, j), std::max(i, j));
+      if (two_pass_) pairs.emplace_back(std::max(i, j), std::min(i, j));
+    }
+  }
+  std::sort(pairs.begin(), pairs.end());
+
+  std::set<std::pair<std::size_t, std::size_t>> seen;
+  std::vector<std::size_t> near_faces;
+  for (const auto& [i, j] : pairs) {
+    {
+      const auto& slave = bodies_[i];
       const auto& master = bodies_[j];
+      // faces of j near i: enlarged box meeting the box of i
+      near_faces.clear();
+      for (std::size_t f = 0; f < frames[j].size(); f++)
+        if ((frames[j][f].lo.array() <= box[i].second.array()).all() &&
+            (frames[j][f].hi.array() >= box[i].first.array()).all())
+          near_faces.push_back(f);
+      if (near_faces.empty()) continue;
       for (std::size_t k = 0; k < slave.nodes.size(); k++) {
         const auto& node = slave.nodes[k];
         Vector3 P = position(*node);
@@ -238,7 +281,7 @@ void siconos::mechanics::fem::FEContactDetection3D::updateInteractions(
         bool kept = false;
         std::size_t best = 0;
         double g_best = 0.;
-        for (std::size_t f = 0; f < frames[j].size(); f++) {
+        for (auto f : near_faces) {
           const auto& fr = frames[j][f];
           if (((P.array() < fr.lo.array()) || (P.array() > fr.hi.array())).any()) continue;
           double c = fr.n.dot(nP);

@@ -782,12 +782,104 @@ void SolidLinearTIDSTest::testNodeFace3DRelation() {
   std::cout << "✅ NodeFace3DR test ended with success." << std::endl;
 }
 
+// NodePlane3DR with a rigid body (q_b = (x_b, theta), 6 dofs): corner (1, 1, 1) of the
+// lower cube of two_cubes.msh (displaced) against an inclined plane of the body. y against
+// the position of the node in the body frame (rotated body); at theta = 0 the normal row
+// of H against finite differences of g (solid and body dofs; the angular velocity is the
+// derivative of theta there); for a rotated body, the rows of H v against the velocity of
+// the node relative to the material point of the body at the projection, omega = theta
+// dot.
+void SolidLinearTIDSTest::testNodeRigidPlane3DRelation() {
+  std::cout << "--> Test: NodePlane3DR with a rigid body." << std::endl;
+  using namespace siconos::mechanics::fem;
+  using Vector3 = siconos::algebra::SiconosVector3;
+  std::map<int, const Material> materials = {{1, mat}};
+  auto solid = std::make_shared<FiniteElementLinearTIDS>(createMeshFromGMSH2("two_cubes.msh"),
+                                                         materials);
+  auto n = solid->dimension();
+  for (siconos::algebra::Index i = 0; i < n; i++) (*solid->q())(i) = 1e-2 * std::sin(i + 1.);
+  siconos::algebra::SiconosVector qb(6), vb(6);
+  qb << 0.3, 1.2, 1.5, 0., 0., 0.;
+  vb << 0.7, -0.3, 0.2, 1.1, -0.4, 0.6;
+  auto body = std::make_shared<siconos::modeling::LagrangianLinearTIDS>(
+      qb, vb, siconos::algebra::SiconosDenseMatrix::Identity(6, 6), siconos::algebra::copy_t);
+  auto node = nodeAt3(*solid, 1., 1., 1.);
+  CPPUNIT_ASSERT(node);
+  const Vector3 a(0.2, -0.1, -0.4), n0 = Vector3(0.1, -0.2, -1.).normalized();
+  auto relation = std::make_shared<NodePlane3DR>(node, a, n0);
+  auto nslaw = std::make_shared<siconos::modeling::NewtonImpactFrictionNSL>(0., 0., 0.3, 3);
+  auto inter = std::make_shared<siconos::modeling::Interaction>(nslaw, relation);
+  inter->setHas2Bodies(true);
+  inter->setDSSizes(n + 6);
+  inter->initialize_read_access_to_ds_variables(*solid, *body);
+  siconos::algebra::BlockVector q(2);
+  q.setVectorPtr(0, solid->q());
+  q.setVectorPtr(1, body->q());
+  auto dofs = node->global_dof_index();
+  auto& u = *solid->q();
+  Vector3 P(node->x() + u(dofs[0]), node->y() + u(dofs[1]), node->z() + u(dofs[2]));
+
+  // H_N against finite differences of g at theta = 0
+  siconos::algebra::SiconosVector y(3);
+  relation->computeContactMatrix(q);
+  siconos::algebra::SiconosMatrix H = denseContactMatrix(*relation, 3, n + 6);
+  double err_hn = 0., eps = 1e-6;
+  auto gap = [&](siconos::algebra::Index j, double d) {
+    auto& v = j < n ? *solid->q() : *body->q();
+    auto k = j < n ? j : j - n;
+    v(k) += d;
+    siconos::algebra::SiconosVector yy(3);
+    relation->computeh(q, yy);
+    v(k) -= d;
+    return yy(0);
+  };
+  for (siconos::algebra::Index j = 0; j < n + 6; j++)
+    err_hn = std::max(err_hn, std::abs((gap(j, eps) - gap(j, -eps)) / (2 * eps) - H(0, j)));
+
+  // rotated body: y in the body frame, H v
+  (*body->q()).tail(3) << 0.3, -0.5, 0.2;
+  const auto& qr = *body->q();
+  Vector3 theta(qr(3), qr(4), qr(5)), xb(qr(0), qr(1), qr(2));
+  Eigen::Matrix3d R = Eigen::AngleAxisd(theta.norm(), theta.normalized()).toRotationMatrix();
+  relation->computeh(q, y);
+  relation->computeContactMatrix(q);
+  H = denseContactMatrix(*relation, 3, n + 6);
+  Vector3 p = R.transpose() * (P - xb);
+  double err_y = std::abs(y(0) - n0.dot(p - a));
+  Vector3 t1 = relation->tangent1(), t2 = relation->tangent2(), nc = relation->nc();
+  double err_frame =
+      std::max({(nc - R * n0).norm(), std::abs(t1.dot(nc)), std::abs(t2.dot(nc)),
+                std::abs(t1.dot(t2)), std::abs(t1.norm() - 1.), std::abs(t2.norm() - 1.)});
+  siconos::algebra::SiconosVector v(n + 6);
+  for (siconos::algebra::Index i = 0; i < n; i++) v(i) = std::cos(3. * i);
+  v.tail(6) = vb;
+  Vector3 vP(v(dofs[0]), v(dofs[1]), v(dofs[2]));
+  Vector3 r = relation->contactPoint() - xb;
+  Vector3 vC = Vector3(vb(0), vb(1), vb(2)) + Vector3(vb(3), vb(4), vb(5)).cross(r);
+  Vector3 hv = H * v;
+  double err_hv = (hv - Vector3(nc.dot(vP - vC), t1.dot(vP - vC), t2.dot(vP - vC))).norm();
+  // only the node and the body in H
+  double others = H.cwiseAbs().sum();
+  for (auto j : dofs) others -= H.col(j).cwiseAbs().sum();
+  for (siconos::algebra::Index j = n; j < n + 6; j++) others -= H.col(j).cwiseAbs().sum();
+  std::cout << "errors: H_N (finite differences, theta = 0) " << err_hn << ", y (rotated) "
+            << err_y << ", frame " << err_frame << ", H v " << err_hv << ", other columns "
+            << others << std::endl;
+  CPPUNIT_ASSERT_MESSAGE("NodePlane3DR (rigid body): H_N", err_hn < 1e-8);
+  CPPUNIT_ASSERT_MESSAGE("NodePlane3DR (rigid body): y", err_y < 1e-14);
+  CPPUNIT_ASSERT_MESSAGE("NodePlane3DR (rigid body): frame", err_frame < 1e-14);
+  CPPUNIT_ASSERT_MESSAGE("NodePlane3DR (rigid body): H v", err_hv < 1e-13);
+  CPPUNIT_ASSERT_MESSAGE("NodePlane3DR (rigid body): other columns", std::abs(others) < 1e-14);
+  std::cout << "✅ NodePlane3DR (rigid body) test ended with success." << std::endl;
+}
+
 // FEContactDetection3D on two_cubes.msh: two bodies (lower: 0, upper: 1) with closed,
 // outward boundaries (sum of the face area vectors zero, volume from the divergence theorem
 // equal to 1). One pass: the nodes of the top face of the lower cube against the bottom of
 // the upper one (gap 0.01, normal -z); the upper cube moved by 0.6 along x: only the nodes
 // with x >= 0.6; lifted: no contact; two passes: also the nodes of the bottom of the upper
-// cube. A fixed plane z = -0.01: the nodes of the bottom of the lower cube.
+// cube. A fixed plane z = -0.01: the nodes of the bottom of the lower cube. A plane of a
+// rigid body 0.02 above the upper cube: the nodes of its top, none when the body is lifted.
 void SolidLinearTIDSTest::testFEContactDetection3D() {
   std::cout << "--> Test: FEContactDetection3D." << std::endl;
   using namespace siconos::mechanics::fem;
@@ -881,8 +973,44 @@ void SolidLinearTIDSTest::testFEContactDetection3D() {
   for (const auto& [k, inter] : two->planeContacts())
     floor.insert(std::static_pointer_cast<NodePlane3DR>(inter->relation())->node().get());
   CPPUNIT_ASSERT_MESSAGE("floor", floor == expected_floor);
+
+  // a plane of a rigid body (q = (x, theta)) 0.02 above the top of the upper cube: its
+  // nodes; the body lifted by 0.1: none
+  siconos::algebra::SiconosVector qs(6);
+  qs << 0.5, 0.5, 2.03, 0., 0., 0.;
+  auto slab = std::make_shared<siconos::modeling::LagrangianLinearTIDS>(
+      qs, siconos::algebra::SiconosVector::Zero(6),
+      siconos::algebra::SiconosDenseMatrix::Identity(6, 6), siconos::algebra::copy_t);
+  nsds->insertDynamicalSystem(slab);
+  Nodes upper_top =
+      boundary(1, [](const FENode& nd) { return std::abs(nd.z() - 2.01) < 1e-12; });
+  std::vector<std::shared_ptr<FENode>> candidates;
+  for (const auto& nd : two->bodies()[1].nodes)
+    if (upper_top.count(nd.get())) candidates.push_back(nd);
+  auto k_slab =
+      two->addPlane(candidates, Vector3::Zero(), -Vector3::UnitZ(), nslaw, 0.05, slab);
+  two->updateInteractions(s);
+  Nodes under_slab;
+  double gap_error = 0.;
+  siconos::algebra::BlockVector qq(2);
+  qq.setVectorPtr(0, solid->q());
+  qq.setVectorPtr(1, slab->q());
+  for (const auto& [k, inter] : two->planeContacts(k_slab)) {
+    auto r = std::static_pointer_cast<NodePlane3DR>(inter->relation());
+    CPPUNIT_ASSERT_MESSAGE("contact with the rigid body", inter->has2Bodies());
+    siconos::algebra::SiconosVector y(3);
+    r->computeh(qq, y);
+    gap_error = std::max(gap_error, std::abs(y(0) - 0.02));
+    under_slab.insert(r->node().get());
+  }
+  CPPUNIT_ASSERT_MESSAGE("plane of a rigid body", under_slab == upper_top);
+  CPPUNIT_ASSERT_MESSAGE("gap to the plane of a rigid body", gap_error < 1e-14);
+  (*slab->q())(2) += 0.1;
+  two->updateInteractions(s);
+  CPPUNIT_ASSERT_MESSAGE("rigid body lifted", two->planeContacts(k_slab).empty());
   std::cout << "contacts: one pass " << top.size() << ", moved " << right.size()
-            << ", two passes " << both.size() << ", floor " << floor.size() << std::endl;
+            << ", two passes " << both.size() << ", floor " << floor.size() << ", rigid plane "
+            << under_slab.size() << std::endl;
   std::cout << "✅ FEContactDetection3D test ended with success." << std::endl;
 }
 

@@ -124,11 +124,26 @@ class NodeFace3DR : public modeling::LagrangianScleronomousR {
 };
 
 /** Unilateral contact (with or without friction) between a node of a 3D finite element
- *  solid and a fixed plane (point O, unit normal n towards the solid).
+ *  solid and a plane, fixed or attached to a rigid body.
  *
- *  Output (size 1 or 3): g = n . (P - O), then t_1 . (P - O), t_2 . (P - O) (informative),
- *  with (t_1, t_2, n) an orthonormal frame. H = n^T, t_1^T, t_2^T at the node, stored by its
- *  3 columns (contactMatrixColumns).
+ *  Dynamical systems: the finite element solid (the node at P = X + u_node) and,
+ *  optionally, a rigid body with q_b = (x_b, theta), x_b its reference point and theta a
+ *  rotation vector (a LagrangianDS of size 6, e.g. a LagrangianLinearTIDS). The plane is
+ *  given by a point a and a unit normal n_0 towards the solid, in the body frame (in the
+ *  world frame without a body); with R = exp([theta]x) the rotation of the body,
+ *  \f$ A = x_b + R a \f$, \f$ n = R n_0 \f$, and (t_1, t_2, n) = R (t_{1,0}, t_{2,0}, n_0)
+ *  an orthonormal frame.
+ *
+ *  Output (size 1 or 3): g = n . (P - A), then t_1 . (P - A), t_2 . (P - A) (informative).
+ *  H (rows n, t_1, t_2), stored by its nonzero columns (contactMatrixColumns): the 3 dofs
+ *  of the node, then the 6 dofs of the body if any,
+ *  \f[ H_N = [\, n^T \;|\; -n^T,\ -(r \times n)^T \,], \quad
+ *      H_{T_k} = [\, t_k^T \;|\; -t_k^T,\ -(r \times t_k)^T \,], \f]
+ *  with r = C - x_b the lever arm of the projection C = P - g n of the node on the plane.
+ *  H v is the velocity of the node relative to the material point of the body at C if the
+ *  angular velocity of the body is the time derivative of theta, which holds for small
+ *  rotations (e.g. a loading slab whose rotation is held by stiff springs); H_N is then the
+ *  exact gradient of g (P - C is along n).
  */
 class NodePlane3DR : public modeling::LagrangianScleronomousR {
  public:
@@ -136,15 +151,24 @@ class NodePlane3DR : public modeling::LagrangianScleronomousR {
 
  protected:
   std::shared_ptr<FENode> node_{nullptr};
-  Vector3 origin_ = Vector3::Zero();
+  /** plane in the body frame (world frame without a body) */
+  Vector3 a_ = Vector3::Zero();
+  Vector3 n0_ = Vector3::UnitZ(), t10_ = Vector3::UnitX(), t20_ = Vector3::UnitY();
+  /** world frame at the last evaluation */
+  Vector3 origin_ = Vector3::Zero(), position_ = Vector3::Zero(),
+          contactPoint_ = Vector3::Zero(), leverArm_ = Vector3::Zero();
   Vector3 nc_ = Vector3::UnitZ(), t1_ = Vector3::UnitX(), t2_ = Vector3::UnitY();
+  double gap_{0.};
   std::vector<siconos::algebra::Index> columns_ = {};
   siconos::algebra::SiconosMatrix columnsValues_{};
+
+  /** world frame of the plane and projection of the node for the positions q */
+  void updateFrame(const siconos::algebra::BlockVector& q);
 
  public:
   /** constructor
    *  @param node node of the solid
-   *  @param origin a point of the plane
+   *  @param origin a point of the plane (body frame, world frame for a fixed plane)
    *  @param normal normal of the plane, towards the solid (normalized here)
    */
   NodePlane3DR(std::shared_ptr<FENode> node, const Vector3& origin, const Vector3& normal);
@@ -154,6 +178,7 @@ class NodePlane3DR : public modeling::LagrangianScleronomousR {
   void computeh(const siconos::algebra::BlockVector& q,
                 Eigen::Ref<siconos::algebra::SiconosVector> y) override;
 
+  /** sizes the column form of H: 3 columns, 9 with a rigid body */
   void initialize(modeling::Interaction& inter) override;
 
   void computeContactMatrix(const siconos::algebra::BlockVector& q) override;
@@ -165,8 +190,21 @@ class NodePlane3DR : public modeling::LagrangianScleronomousR {
   }
 
   inline std::shared_ptr<FENode> node() const { return node_; }
+  /** normal of the plane (world frame) at the last evaluation */
   inline const Vector3& nc() const { return nc_; }
+  /** tangents of the plane (world frame) at the last evaluation */
+  inline const Vector3& tangent1() const { return t1_; }
+  inline const Vector3& tangent2() const { return t2_; }
+  /** the point A of the plane (world frame) at the last evaluation */
   inline const Vector3& origin() const { return origin_; }
+  /** node position P at the last evaluation */
+  inline const Vector3& position() const { return position_; }
+  /** projection C of the node on the plane at the last evaluation */
+  inline const Vector3& contactPoint() const { return contactPoint_; }
+  /** signed distance g at the last evaluation */
+  inline double gap() const { return gap_; }
+
+  void display() const override;
 };
 }  // namespace siconos::mechanics::fem
 #endif  // NodeFace3DR_H
