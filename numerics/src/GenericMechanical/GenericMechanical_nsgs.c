@@ -215,34 +215,24 @@ static void gmp_build_local_q(const GenericMechanicalProblem* problem, int block
  * ===========================================================================
  */
 
-/** Workspace used by the Non-Smooth Gauss-Seidel iteration.
- *
- *  If \a owns_memory is false, the buffers are views into options->dWork and
- *  must not be freed by the workspace destructor.
+/** Workspace used by the Non-Smooth Gauss-Seidel iteration (allocated for the call, never
+ *  in options->dWork, whose size is not checked).
  */
 typedef struct {
   double* previous_reaction;
   double* buff_velocity;
   double* diag_dense_buffer;
-  int owns_memory;
 } GMP_GS_Workspace;
 
 /** Create a workspace for gmp_gauss_seidel.
  *
- *  If \a options->dWork is non-NULL it is reused (previous_reaction/buff_velocity);
- *  otherwise memory is allocated and \a owns_memory is set to true.
+ *  previous_reaction and buff_velocity: 2 globalSize doubles.
  *  The dense diagonal buffer is allocated only when needed.
  */
 static GMP_GS_Workspace gmp_gs_workspace_create(GenericMechanicalProblem* problem,
                                                 SolverOptions* options, NM_types storageType) {
   GMP_GS_Workspace ws = {0};
-  if (options->dWork) {
-    ws.previous_reaction = options->dWork;
-    ws.owns_memory = 0;
-  } else {
-    ws.previous_reaction = NV_alloc((size_t)gmp_get_number_of_doubles(problem, options));
-    ws.owns_memory = 1;
-  }
+  ws.previous_reaction = NV_alloc((size_t)gmp_get_number_of_doubles(problem, options));
   ws.buff_velocity = ws.previous_reaction + problem->globalSize;
 
   if (storageType == NM_DENSE) {
@@ -261,7 +251,7 @@ static void gmp_gs_workspace_destroy(GMP_GS_Workspace* ws) {
     free(ws->diag_dense_buffer);
     ws->diag_dense_buffer = NULL;
   }
-  if (ws->owns_memory && ws->previous_reaction) {
+  if (ws->previous_reaction) {
     free(ws->previous_reaction);
     ws->previous_reaction = NULL;
   }
@@ -668,21 +658,14 @@ void gmp_gauss_seidel(GenericMechanicalProblem* problem, double* reaction, doubl
   DEBUG_END("gmp_gauss_seidel(...)\n");
 }
 
-/** Allocate working memory if not already present.
- *
- *  This function allocates options->dWork only if it is currently NULL.
- *  The layout expected by the GS workspace is:
- *    [0 .. globalSize-1]              previous_reaction
- *    [globalSize .. 2*globalSize-1]   buff_velocity
- */
+/** No longer needed: the Gauss-Seidel workspace is allocated for each call. */
 int gmp_working_memory_alloc(GenericMechanicalProblem* problem, SolverOptions* options) {
-  if (options->dWork) return 0;
-
-  options->dWork = NV_alloc((size_t)gmp_get_number_of_doubles(problem, options));
-  return 1;
+  (void)problem;
+  (void)options;
+  return 0;
 }
 
-/** Return the size (number of doubles) needed for options->dWork. */
+/** Return the size (number of doubles) of the Gauss-Seidel workspace. */
 int gmp_get_number_of_doubles(GenericMechanicalProblem* problem, SolverOptions* options) {
   (void)options;
   return (int)(2 * problem->globalSize);

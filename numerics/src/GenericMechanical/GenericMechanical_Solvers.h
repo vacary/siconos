@@ -75,13 +75,12 @@ void gmp_set_default(SolverOptions* options);
 
 /** @} */
 
-/** Allocate working memory if not already present.
- *
- *  This function allocates options->dWork only if it is currently NULL.
+/** No longer needed (kept for compatibility): the Gauss-Seidel workspace is allocated for
+ *  each call, options->dWork is not used.
  *
  *  \param[in]     problem the GenericMechanical problem
  *  \param[in,out] options the solver options
- *  \return 0 if memory was already allocated, 1 if it has been allocated
+ *  \return 0
  */
 int gmp_working_memory_alloc(GenericMechanicalProblem* problem, SolverOptions* options);
 
@@ -110,7 +109,7 @@ int gmp_compute_error(const GenericMechanicalProblem* problem, const double* rea
                       double* velocity, double tolerance, SolverOptions* options,
                       double* error);
 
-/** Return the size (number of doubles) needed for options->dWork.
+/** Return the size (number of doubles) of the Gauss-Seidel workspace.
  *
  *  \param[in] problem the GenericMechanical problem
  *  \param[in] options the solver options
