@@ -17,6 +17,10 @@ if(WITH_TESTING)
 
   new_test(SOURCES test_timers_interf.c)
 
+  # SolverState in SolverOptions: owner and sizes checked, released by its own free function,
+  # not shared by solver_options_copy
+  new_test(SOURCES test_solver_state.c)
+
   new_test(SOURCES test_blas_lapack.c DEPS externals)
 
   #if(HAS_LAPACK_dgesvd) # Some lapack versions miss dgesvd

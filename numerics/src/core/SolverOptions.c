@@ -85,6 +85,7 @@ static SolverOptions* solver_options_initialize(int solver_id, int iter_max, dou
   options->solverData = NULL;
   options->solverParameters = NULL;
   options->errorData = NULL;
+  options->solverState = NULL;
 
   options->isSet = true;
   return options;
@@ -183,6 +184,7 @@ void solver_options_delete(SolverOptions* op) {
     op->solverData = NULL;
 
     natural_map_error_cache_free(op);
+    solver_state_free(op);
 
     // Clear callback
     if (op->callback) free(op->callback);
@@ -216,6 +218,39 @@ void solver_options_delete(SolverOptions* op) {
     op->isSet = false;
     free(op);
   }
+}
+
+SolverState* solver_state_get(SolverOptions* options, int solver_id, int n0, int n1, int n2) {
+  if (!options || !options->solverState) return NULL;
+  SolverState* s = options->solverState;
+  if (s->solver_id == solver_id && s->sizes[0] == n0 && s->sizes[1] == n1 && s->sizes[2] == n2)
+    return s;
+  solver_state_free(options); /* another owner or other sizes: stale */
+  return NULL;
+}
+
+void solver_state_set(SolverOptions* options, SolverState* state, int solver_id, int n0,
+                      int n1, int n2, void (*free_fn)(SolverState* state)) {
+  if (!options) return;
+  if (options->solverState && options->solverState != state) solver_state_free(options);
+  if (state) {
+    state->solver_id = solver_id;
+    state->sizes[0] = n0;
+    state->sizes[1] = n1;
+    state->sizes[2] = n2;
+    state->free = free_fn;
+  }
+  options->solverState = state;
+}
+
+void solver_state_free(SolverOptions* options) {
+  if (!options || !options->solverState) return;
+  SolverState* s = options->solverState;
+  options->solverState = NULL;
+  if (s->free)
+    s->free(s);
+  else
+    free(s);
 }
 
 SolverOptions* solver_options_copy(SolverOptions* source) {

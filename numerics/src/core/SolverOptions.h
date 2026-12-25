@@ -52,6 +52,25 @@ typedef struct {
   Details in users'guide.
 
 */
+/** Header of the state that a solver keeps in SolverOptions::solverState between its calls
+ *  (factorizations, work arrays, warm start). A solver puts it as the first member of its
+ *  own state struct:
+ *  \code
+ *  typedef struct { SolverState header; double* work; ... } MySolverState;
+ *  \endcode
+ *  The owner (solver id) and the sizes of the problem it was built for are checked at each
+ *  call (solver_state_get), and the state is released by its own free function
+ *  (solver_state_free, solver_options_delete). Unlike solverData and dWork, the state is never
+ *  taken for its own by another solver sharing the options (e.g. the local solver of a
+ *  *_WR solver), nor reused for a problem of another size.
+ */
+typedef struct SolverState SolverState;
+struct SolverState {
+  int solver_id;                    /**< owner: id of the solver that built the state */
+  int sizes[3];                     /**< sizes of the problem it was built for */
+  void (*free)(SolverState* state); /**< releases the state and the struct itself */
+};
+
 struct SolverOptions {
   int solverId;     /**< id number of the solver. */
   bool isSet;       /**< true(1) if the structure is ready to be used by a numerics
@@ -80,6 +99,9 @@ struct SolverOptions {
   void* solverData;                       /**< additional data specific to the solver */
   void* errorData;                        /**< cache of the error computation (balance rho of
                                              natural_map_error.h), valid during a driver call; owned, freed by
+                                             solver_options_delete, not copied by solver_options_copy */
+  SolverState* solverState;               /**< state kept by the solver between its calls (see
+                                             SolverState, solver_state_get); owned, freed by
                                              solver_options_delete, not copied by solver_options_copy */
 };
 
@@ -132,10 +154,33 @@ void solver_options_print(SolverOptions* options);
 */
 void solver_options_delete(SolverOptions* options);
 
+/** The state kept in the options by a solver, if it is its own and was built for a problem
+ *  of these sizes; otherwise the state found (if any) is released and NULL is returned (the
+ *  solver then builds a new one and gives it with solver_state_set).
+ *  \param options the options
+ *  \param solver_id id of the calling solver
+ *  \param n0,n1,n2 sizes of the problem (e.g. number of dofs, of contacts, dimension)
+ *  \return the state (to be cast to the solver's state struct) or NULL
+ */
+SolverState* solver_state_get(SolverOptions* options, int solver_id, int n0, int n1, int n2);
+
+/** Give the options a new state (the previous one, if any, is released first).
+ *  \param options the options
+ *  \param state the state; its header is filled here
+ *  \param solver_id id of the solver that owns it
+ *  \param n0,n1,n2 sizes of the problem it is built for
+ *  \param free_fn releases the state and the struct itself
+ */
+void solver_state_set(SolverOptions* options, SolverState* state, int solver_id, int n0,
+                      int n1, int n2, void (*free_fn)(SolverState* state));
+
+/** Release the state kept in the options (if any). */
+void solver_state_free(SolverOptions* options);
+
 /**
    Copy an existing set of options, to create a new one. Warning : callback,
    solverData and solverParameters of the new structure are pointer links to
-   those of the original one!
+   those of the original one! The solver state (solverState) is not copied.
 
    \param source an existing solver options structure
    \return a pointer to options set, ready to use by a driver.
