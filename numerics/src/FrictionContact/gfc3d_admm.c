@@ -9,6 +9,7 @@
 #include <math.h>    // for fabs, sqrt, fmax, INFINITY
 #include <stdio.h>   // for NULL, printf
 #include <stdlib.h>  // for calloc, free, malloc
+#include <string.h>  // for memset
 #include <time.h>
 
 #include "FrictionContact_options.h"       // for SICONOS_FRICTION_3D_ADMM_I...
@@ -38,7 +39,9 @@
 #endif
 #include "siconos_debug.h"
 
+/* State of GFC3D_ADMM kept in options->solverState between its calls (zeroed at each call) */
 typedef struct {
+  SolverState header; /* first member */
   double* reaction_hat;
   double* reaction_k;
   double* u_hat;
@@ -48,74 +51,78 @@ typedef struct {
   double* u_old;
   double* sliding_direction;
   double* sliding_direction_old;
+  double* work; /* m + n: tmp_m, tmp_n */
 } Gfc3d_ADDM_data;
 
 /** pointer to function used to call local solver */
 typedef int (*LinearSolverPtr)(NumericsMatrix* M, double* b, size_t nrhs);
 
-void gfc3d_ADMM_init(GlobalFrictionContactProblem* problem, SolverOptions* options) {
-  if (options->solverData) gfc3d_ADMM_free(problem, options);
+static void gfc3d_admm_state_free(SolverState* state) {
+  Gfc3d_ADDM_data* data = (Gfc3d_ADDM_data*)state;
+  if (!data) return;
+  free(data->reaction_hat);
+  free(data->u_hat);
+  free(data->reaction_k);
+  free(data->u_k);
+  free(data->b_full);
+  free(data->u);
+  free(data->u_old);
+  free(data->sliding_direction);
+  free(data->sliding_direction_old);
+  free(data->work);
+  free(data);
+}
+
+static void gfc3d_admm_zero(int n, double* x) {
+  if (x && n > 0) memset(x, 0, (size_t)n * sizeof(double));
+}
+
+/* the state of this call: the one of the options if it is GFC3D_ADMM's and of the same sizes,
+ * else a new one kept in the options; zero arrays (each call starts as with a new state) */
+static Gfc3d_ADDM_data* gfc3d_admm_state(GlobalFrictionContactProblem* problem,
+                                         SolverOptions* options) {
   int nc = problem->numberOfContacts;
   int n = problem->M->size0;
   int m = 3 * nc;
-  if (!options->dWork || options->dWorkSize < (size_t)(m + n)) {
-    if (options->dWork) free(options->dWork);
-    options->dWork = NV_calloc(m + n);
-    options->dWorkSize = (size_t)(m + n);
-  }
-  if (options->iparam[SICONOS_FRICTION_3D_ADMM_IPARAM_ACCELERATION] ==
-          SICONOS_FRICTION_3D_ADMM_ACCELERATION ||
-      options->iparam[SICONOS_FRICTION_3D_ADMM_IPARAM_ACCELERATION] ==
-          SICONOS_FRICTION_3D_ADMM_ACCELERATION_AND_RESTART ||
-      options->iparam[SICONOS_FRICTION_3D_ADMM_IPARAM_ACCELERATION] ==
-          SICONOS_FRICTION_3D_ADMM_NO_ACCELERATION ||
-      options->iparam[SICONOS_FRICTION_3D_ADMM_IPARAM_ACCELERATION] ==
-          SICONOS_FRICTION_3D_ADMM_ANDERSON ||
-      options->iparam[SICONOS_FRICTION_3D_ADMM_IPARAM_ACCELERATION] ==
-          SICONOS_FRICTION_3D_ADMM_ACCELERATION_AUTO) /* Could be optimized */
-  {
-    options->solverData = (Gfc3d_ADDM_data*)malloc(sizeof(Gfc3d_ADDM_data));
-    Gfc3d_ADDM_data* data = (Gfc3d_ADDM_data*)options->solverData;
-    *data = (Gfc3d_ADDM_data){0};  // everybody to null
-
+  Gfc3d_ADDM_data* data = (Gfc3d_ADDM_data*)solver_state_get(
+      options, SICONOS_GLOBAL_FRICTION_3D_ADMM, n, m, problem->dimension);
+  if (!data) {
+    data = (Gfc3d_ADDM_data*)calloc(1, sizeof(Gfc3d_ADDM_data));
     data->reaction_hat = NV_calloc(m);
     data->reaction_k = NV_calloc(m);
     data->u_hat = NV_calloc(m);
     data->u_k = NV_calloc(m);
     data->u = NV_calloc(m);
     data->b_full = NV_calloc(m);
-    if (options->iparam[SICONOS_FRICTION_3D_ADMM_IPARAM_FULL_H] ==
-        SICONOS_FRICTION_3D_ADMM_FULL_H_YES) {
-      data->u_old = NV_calloc(m);
-      data->sliding_direction = NV_calloc(2 * nc);
-      data->sliding_direction_old = NV_calloc(2 * nc);
-    }
+    /* used with SICONOS_FRICTION_3D_ADMM_FULL_H_YES only */
+    data->u_old = NV_calloc(m);
+    data->sliding_direction = NV_calloc(2 * nc);
+    data->sliding_direction_old = NV_calloc(2 * nc);
+    data->work = NV_calloc(m + n);
+    solver_state_set(options, &data->header, SICONOS_GLOBAL_FRICTION_3D_ADMM, n, m,
+                     problem->dimension, gfc3d_admm_state_free);
+    return data;
   }
+  gfc3d_admm_zero(m, data->reaction_hat);
+  gfc3d_admm_zero(m, data->reaction_k);
+  gfc3d_admm_zero(m, data->u_hat);
+  gfc3d_admm_zero(m, data->u_k);
+  gfc3d_admm_zero(m, data->u);
+  gfc3d_admm_zero(m, data->b_full);
+  gfc3d_admm_zero(m, data->u_old);
+  gfc3d_admm_zero(2 * nc, data->sliding_direction);
+  gfc3d_admm_zero(2 * nc, data->sliding_direction_old);
+  gfc3d_admm_zero(m + n, data->work);
+  return data;
 }
+
+void gfc3d_ADMM_init(GlobalFrictionContactProblem* problem, SolverOptions* options) {
+  (void)gfc3d_admm_state(problem, options);
+}
+
 void gfc3d_ADMM_free(GlobalFrictionContactProblem* problem, SolverOptions* options) {
-  if (options->solverData) {
-    Gfc3d_ADDM_data* data = (Gfc3d_ADDM_data*)options->solverData;
-    free(data->reaction_hat);
-    data->reaction_hat = NULL;
-    free(data->u_hat);
-    data->u_hat = NULL;
-    free(data->reaction_k);
-    data->reaction_k = NULL;
-    free(data->u_k);
-    data->u_k = NULL;
-    free(data->b_full);
-    data->b_full = NULL;
-    free(data->u);
-    data->u = NULL;
-    if (data->u_old) free(data->u_old);
-    data->u_old = NULL;
-    if (data->sliding_direction) free(data->sliding_direction);
-    data->sliding_direction = NULL;
-    if (data->sliding_direction_old) free(data->sliding_direction_old);
-    data->sliding_direction_old = NULL;
-    free(options->solverData);
-  }
-  options->solverData = NULL;
+  (void)problem;
+  solver_state_free(options);
 }
 
 /* Scale of rho from the Delassus matrix W = H^T M^{-1} H: geometric mean over the contacts of
@@ -830,12 +837,8 @@ void gfc3d_ADMM(GlobalFrictionContactProblem* restrict problem, double* restrict
   double norm_b = NV_nrm2(m, b);
   problem->norm_b = norm_b;
 
-  int internal_allocation = 0;
-  if (!(Gfc3d_ADDM_data*)options->solverData || !options->dWork ||
-      options->dWorkSize < (size_t)(m + n)) {
-    gfc3d_ADMM_init(problem, options);
-    internal_allocation = 1;
-  }
+  /* the state of the solver (kept in options->solverState between the calls, zeroed) */
+  Gfc3d_ADDM_data* data = gfc3d_admm_state(problem, options);
 
   NumericsMatrix* H_full = NM_create(NM_SPARSE, n, m);
   NM_triplet_alloc(H_full, n);
@@ -852,9 +855,6 @@ void gfc3d_ADMM(GlobalFrictionContactProblem* restrict problem, double* restrict
   double br_tau = dparam[SICONOS_FRICTION_3D_ADMM_BALANCING_RESIDUAL_TAU];
   double br_phi = dparam[SICONOS_FRICTION_3D_ADMM_BALANCING_RESIDUAL_PHI];
 
-  Gfc3d_ADDM_data* data = (Gfc3d_ADDM_data*)options->solverData;
-  if (!data) *info = numerics_error("gfc3d_ADMM", "null options->solverData");
-
   double* normUT_work = NV_alloc(nc);
 
   double* v = globalVelocity;
@@ -867,8 +867,8 @@ void gfc3d_ADMM(GlobalFrictionContactProblem* restrict problem, double* restrict
   double* reaction_k = data->reaction_k;
   double* reaction_hat = data->reaction_hat;
 
-  double* tmp_m = options->dWork;
-  double* tmp_n = &options->dWork[m];
+  double* tmp_m = data->work;
+  double* tmp_n = &data->work[m];
 
   int acceleration = options->iparam[SICONOS_FRICTION_3D_ADMM_IPARAM_ACCELERATION];
 
@@ -1412,9 +1412,6 @@ void gfc3d_ADMM(GlobalFrictionContactProblem* restrict problem, double* restrict
       problem->M = M_loop;
       problem->H = H_loop;
 
-      tmp_m = options->dWork; /* options->dWork may be reallocated by computeError */
-      tmp_n = &options->dWork[m];
-
       numerics_printf_verbose(
           1, "---- GFC3D - ADMM  - Iteration %i rho = %14.7e \t full error = %14.7e", iter,
           rho, error);
@@ -1500,10 +1497,6 @@ void gfc3d_ADMM(GlobalFrictionContactProblem* restrict problem, double* restrict
                             spectral->estimates, spectral->changes);
   gfc3d_admm_spectral_free(spectral);
   free(normUT_work);
-
-  if (internal_allocation) {
-    gfc3d_ADMM_free(problem, options);
-  }
 }
 
 void gfc3d_alternating_direction_method_of_multipliers_set_default(SolverOptions* options) {
@@ -1595,9 +1588,6 @@ static int gfc3d_admm_solve_wrap(void* problem, double* reaction, double* veloci
 }
 
 static void gfc3d_admm_free_wrap(void* problem, SolverOptions* options) {
-  /* Cleanup if needed */
-  (void)problem;
-  (void)options;
   gfc3d_ADMM_free((GlobalFrictionContactProblem*)problem, options);
 }
 
