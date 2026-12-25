@@ -650,59 +650,47 @@ void printBlockVec(double* vec, int vecSize, int sizeBlock, int cl) {
 /* --------------------------- Interior-point method implementation
  * ------------------------------ */
 /*
- * Implementation contains the following functions:
- *  - gfc3d_IPM_init - initialize solver (allocate memory)
- *  - gfc3d_IPM_free - deallocate memory
- *  - gfc3d_IPM_setDefaultSolverOptions - setup default solver parameters
- *  - gfc3d_IPM - optimization method
+ * State of GFC3D_IPM_FP and GFC3D_IPM_SNM (Gfc3d_IPM_init_data, kept in
+ * options->solverState between the calls of the solver):
+ *  - gfc3d_ipm_state - the state of the call (allocated, or reset to its initial values)
+ *  - gfc3d_IPM_init, gfc3d_IPM_free - the same, for the callers of the former interface
  */
-void gfc3d_IPM_init(GlobalFrictionContactProblem* problem, SolverOptions* options,
-                    size_t work_size) {
+
+static void ipm_zero(int n, double* x) {
+  if (x && n > 0) memset(x, 0, (size_t)n * sizeof(double));
+}
+
+/* the initial values of the state: starting point, change of variable P_mu (it depends on
+ * mu), internal parameters, zero work arrays (each call starts as with a new state) */
+static void gfc3d_ipm_state_reset(GlobalFrictionContactProblem* problem,
+                                  Gfc3d_IPM_init_data* data) {
   int m = problem->M->size0;
   int nd = problem->H->size1;
   int d = problem->dimension;
 
-  if (!options->dWork || options->dWorkSize < work_size) {
-    double* p = (double*)realloc(options->dWork, work_size * sizeof(double));
-    if (!p) {
-      numerics_error_log("gfc3d init", "bad alloc");
-    }
-    options->dWork = p;
-    options->dWorkSize = work_size;
-  }
-
-  /* ------------- initialize starting point ------------- */
-  gfc3d_IPM_free(problem, options); /* the data of a previous initialization, if any */
-  options->solverData = (Gfc3d_IPM_init_data*)calloc(1, sizeof(Gfc3d_IPM_init_data));
-  Gfc3d_IPM_init_data* data = (Gfc3d_IPM_init_data*)options->solverData;
-
-  /* --------- allocate memory for tmp point ----------- */
-  data->tmp_point = (IPM_tmp_point*)malloc(sizeof(IPM_tmp_point));
-  data->tmp_point->t_globalVelocity = NV_calloc(m);
-  data->tmp_point->t_velocity = NV_calloc(nd);
-  data->tmp_point->t_reaction = NV_calloc(nd);
+  ipm_zero(m, data->tmp_point->t_globalVelocity);
+  ipm_zero(nd, data->tmp_point->t_velocity);
+  ipm_zero(nd, data->tmp_point->t_reaction);
 
   /* 1. v */
-  data->starting_point = (IPM_starting_point*)malloc(sizeof(IPM_starting_point));
-  data->starting_point->globalVelocity = NV_calloc(m);
   for (int i = 0; i < m; ++i) data->starting_point->globalVelocity[i] = 0.01;
-
   /* 2. u */
-  data->starting_point->velocity = NV_calloc(nd);
   for (int i = 0; i < nd; ++i) {
     data->starting_point->velocity[i] = 0.01;
     if (i % d == 0) data->starting_point->velocity[i] = 0.1;
   }
-
   /* 3. r */
-  data->starting_point->reaction = NV_calloc(nd);
   for (int i = 0; i < nd; ++i) {
     data->starting_point->reaction[i] = 0.01;                 // 0.0351;
     if (i % d == 0) data->starting_point->reaction[i] = 0.1;  // 0.2056;
   }
 
-  /* ------ initialize the change of variable matrix P_mu ------- */
-  data->P_mu = (IPM_change_of_variable*)malloc(sizeof(IPM_change_of_variable));
+  /* ------ the change of variable matrix P_mu and its inverse ------- */
+  if (data->P_mu) {
+    NM_free(data->P_mu->mat);
+    NM_free(data->P_mu->inv_mat);
+  } else
+    data->P_mu = (IPM_change_of_variable*)malloc(sizeof(IPM_change_of_variable));
   data->P_mu->mat = NM_create(NM_SPARSE, nd, nd);
   NM_triplet_alloc(data->P_mu->mat, (CS_INT)nd);
   data->P_mu->mat->sparse->origin = NSM_TRIPLET;
@@ -712,8 +700,6 @@ void gfc3d_IPM_init(GlobalFrictionContactProblem* problem, SolverOptions* option
     else
       /* NM_entry(data->P_mu->mat, i, i, 1.); */
       NM_entry(data->P_mu->mat, i, i, problem->mu[i / d]);
-
-  /* ------ initialize the inverse P_mu_inv of the change of variable matrix P_mu ------- */
   data->P_mu->inv_mat = NM_create(NM_SPARSE, nd, nd);
   NM_triplet_alloc(data->P_mu->inv_mat, (CS_INT)nd);
   data->P_mu->inv_mat->sparse->origin = NSM_TRIPLET;
@@ -723,19 +709,90 @@ void gfc3d_IPM_init(GlobalFrictionContactProblem* problem, SolverOptions* option
     else
       /* NM_entry(data->P_mu->inv_mat, i, i, 1.); */
       NM_entry(data->P_mu->inv_mat, i, i, 1.0 / problem->mu[i / d]);
-  /* ------ initial parameters initialization ---------- */
-  data->internal_params = (IPM_internal_params*)malloc(sizeof(IPM_internal_params));
+
+  /* ------ initial parameters ---------- */
   data->internal_params->alpha_primal = 1.0;
   data->internal_params->alpha_dual = 1.0;
   data->internal_params->sigma = 0.1;
   data->internal_params->barr_param = 1.0;
 
-  /* ----- temporary vaults initialization ------- */
-  data->tmp_vault_nd = (double**)malloc(17 * sizeof(double*));
-  for (int i = 0; i < 17; ++i) data->tmp_vault_nd[i] = NV_calloc(nd);
+  for (int i = 0; i < 17; ++i) ipm_zero(nd, data->tmp_vault_nd[i]);
+  for (int i = 0; i < 2; ++i) ipm_zero(m, data->tmp_vault_m[i]);
+  ipm_zero((int)data->work_size, data->work);
+  data->cholesky_failed = 0;
+}
 
-  data->tmp_vault_m = (double**)malloc(2 * sizeof(double*));
-  for (int i = 0; i < 2; ++i) data->tmp_vault_m[i] = NV_calloc(m);
+static void gfc3d_ipm_state_free(SolverState* state) {
+  Gfc3d_IPM_init_data* data = (Gfc3d_IPM_init_data*)state;
+  if (!data) return;
+  if (data->starting_point) {
+    free(data->starting_point->globalVelocity);
+    free(data->starting_point->velocity);
+    free(data->starting_point->reaction);
+    free(data->starting_point);
+  }
+  if (data->P_mu) {
+    NM_free(data->P_mu->mat);
+    NM_free(data->P_mu->inv_mat);
+    free(data->P_mu);
+  }
+  if (data->tmp_vault_nd) {
+    for (int i = 0; i < 17; ++i) free(data->tmp_vault_nd[i]);
+    free(data->tmp_vault_nd);
+  }
+  if (data->tmp_vault_m) {
+    for (int i = 0; i < 2; ++i) free(data->tmp_vault_m[i]);
+    free(data->tmp_vault_m);
+  }
+  if (data->tmp_point) {
+    free(data->tmp_point->t_globalVelocity);
+    free(data->tmp_point->t_velocity);
+    free(data->tmp_point->t_reaction);
+    free(data->tmp_point);
+  }
+  free(data->internal_params);
+  free(data->work);
+  free(data);
+}
+
+Gfc3d_IPM_init_data* gfc3d_ipm_state(GlobalFrictionContactProblem* problem,
+                                     SolverOptions* options, size_t work_size) {
+  int m = problem->M->size0;
+  int nd = problem->H->size1;
+  int d = problem->dimension;
+
+  Gfc3d_IPM_init_data* data =
+      (Gfc3d_IPM_init_data*)solver_state_get(options, options->solverId, m, nd, d);
+  if (!data) {
+    data = (Gfc3d_IPM_init_data*)calloc(1, sizeof(Gfc3d_IPM_init_data));
+    data->tmp_point = (IPM_tmp_point*)malloc(sizeof(IPM_tmp_point));
+    data->tmp_point->t_globalVelocity = NV_calloc(m);
+    data->tmp_point->t_velocity = NV_calloc(nd);
+    data->tmp_point->t_reaction = NV_calloc(nd);
+    data->starting_point = (IPM_starting_point*)malloc(sizeof(IPM_starting_point));
+    data->starting_point->globalVelocity = NV_calloc(m);
+    data->starting_point->velocity = NV_calloc(nd);
+    data->starting_point->reaction = NV_calloc(nd);
+    data->internal_params = (IPM_internal_params*)malloc(sizeof(IPM_internal_params));
+    data->tmp_vault_nd = (double**)malloc(17 * sizeof(double*));
+    for (int i = 0; i < 17; ++i) data->tmp_vault_nd[i] = NV_calloc(nd);
+    data->tmp_vault_m = (double**)malloc(2 * sizeof(double*));
+    for (int i = 0; i < 2; ++i) data->tmp_vault_m[i] = NV_calloc(m);
+    solver_state_set(options, &data->header, options->solverId, m, nd, d,
+                     gfc3d_ipm_state_free);
+  }
+  if (data->work_size < work_size) {
+    free(data->work);
+    data->work = NV_calloc(work_size);
+    data->work_size = work_size;
+  }
+  gfc3d_ipm_state_reset(problem, data);
+  return data;
+}
+
+void gfc3d_IPM_init(GlobalFrictionContactProblem* problem, SolverOptions* options,
+                    size_t work_size) {
+  (void)gfc3d_ipm_state(problem, options, work_size);
 }
 
 // /* check the solution of the linear system A*x = b  */
@@ -757,64 +814,8 @@ void gfc3d_IPM_init(GlobalFrictionContactProblem* problem, SolverOptions* option
 // }
 
 void gfc3d_IPM_free(GlobalFrictionContactProblem* problem, SolverOptions* options) {
-  if (options->solverData) {
-    Gfc3d_IPM_init_data* data = (Gfc3d_IPM_init_data*)options->solverData;
-
-    if (data->starting_point) {
-      free(data->starting_point->globalVelocity);
-      data->starting_point->globalVelocity = NULL;
-
-      free(data->starting_point->velocity);
-      data->starting_point->velocity = NULL;
-
-      free(data->starting_point->reaction);
-      data->starting_point->reaction = NULL;
-
-      free(data->starting_point);
-    }
-    data->starting_point = NULL;
-
-    if (data->P_mu) {
-      data->P_mu->mat = NM_free(data->P_mu->mat);
-
-      data->P_mu->inv_mat = NM_free(data->P_mu->inv_mat);
-
-      free(data->P_mu);
-    }
-    data->P_mu = NULL;
-
-    if (data->tmp_vault_nd) {
-      for (int i = 0; i < 17; ++i) free(data->tmp_vault_nd[i]);
-      free(data->tmp_vault_nd);
-    }
-    data->tmp_vault_nd = NULL;
-
-    if (data->tmp_vault_m) {
-      for (int i = 0; i < 2; ++i) free(data->tmp_vault_m[i]);
-      free(data->tmp_vault_m);
-    }
-    data->tmp_vault_m = NULL;
-
-    if (data->tmp_point) {
-      free(data->tmp_point->t_globalVelocity);
-      data->tmp_point->t_globalVelocity = NULL;
-
-      free(data->tmp_point->t_velocity);
-      data->tmp_point->t_velocity = NULL;
-
-      free(data->tmp_point->t_reaction);
-      data->tmp_point->t_reaction = NULL;
-
-      free(data->tmp_point);
-    }
-    data->tmp_point = NULL;
-
-    if (data->internal_params) free(data->internal_params);
-    data->internal_params = NULL;
-
-    free(options->solverData);
-  }
-  options->solverData = NULL;
+  (void)problem;
+  solver_state_free(options);
 }
 
 SolverOptions* gfc3d_ipm_error_options_new(const SolverOptions* options) {

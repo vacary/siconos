@@ -33,7 +33,6 @@ extern "C" {
 typedef struct {
   GlobalFrictionContactProblem* problem;
   SolverOptions* options;
-  int internal_allocation;
   int hasNotConverged;
   int restore_scaling;
   int write_matlab_footer;
@@ -128,7 +127,6 @@ typedef struct {
   double *r_Qp_u, *r_Qp_u_inv;
 
   /* iteration state */
-  int internal_allocation;
   int hasNotConverged;
   int iteration;
   int jacobian_is_nan;

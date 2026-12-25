@@ -421,7 +421,7 @@ static void gfc3d_ipm_compute_starting_point(int m, int nd, int d, NumericsMatri
 
 /* Single cleanup routine for gfc3d_IPM and gfc3d_IPM_fixed. */
 void gfc3d_ipm_fp_cleanup(gfc3d_IPM_cleanup_data* cd, int* info) {
-  Gfc3d_IPM_init_data* data = (Gfc3d_IPM_init_data*)cd->options->solverData;
+  Gfc3d_IPM_init_data* data = (Gfc3d_IPM_init_data*)cd->options->solverState;
 
   if (cd->restore_scaling) {
     NM_gemv(1.0, cd->P_mu_inv, cd->velocity, 0.0, data->tmp_point->t_velocity);
@@ -447,9 +447,6 @@ void gfc3d_ipm_fp_cleanup(gfc3d_IPM_cleanup_data* cd, int* info) {
   }
 
   if (cd->s) free(cd->s);
-  if (cd->internal_allocation) {
-    gfc3d_IPM_free(cd->problem, cd->options);
-  }
 
   /* Free any working copy of M that is not the problem's own matrix (e.g. a
    * sparse-storage copy), then restore the original user-provided M if
@@ -3161,17 +3158,10 @@ void gfc3d_IPM_FP(GlobalFrictionContactProblem* restrict problem, double* restri
   NumericsMatrix* Minv = NULL;
   gfc3d_ipm_prepare_problem(problem, options, m, nd, &M, &M_original, &H_tilde, &Minv);
 
-  // initialize solver if it is not set
-  int internal_allocation = 0;
+  /* the state of the solver (kept in options->solverState between the calls, reset to its
+     initial values) */
   size_t work_size = (size_t)(m + nd + nd);
-  /* initialize the solver data when absent (first call, or freed by the previous call that
-     allocated it): dWork alone does not tell, it is kept from one call to the next */
-  if (!options->solverData || !options->dWork || (options->dWorkSize < work_size)) {
-    gfc3d_IPM_init(problem, options, work_size);
-    internal_allocation = 1;
-  }
-
-  Gfc3d_IPM_init_data* data = (Gfc3d_IPM_init_data*)options->solverData;
+  Gfc3d_IPM_init_data* data = gfc3d_ipm_state(problem, options, work_size);
   data->cholesky_failed = 0;
   NumericsMatrix* P_mu = data->P_mu->mat;
   NumericsMatrix* P_mu_inv = data->P_mu->inv_mat;
@@ -3245,7 +3235,7 @@ void gfc3d_IPM_FP(GlobalFrictionContactProblem* restrict problem, double* restri
 
   /* double *tmpsol = NV_calloc(m+2*nd); // temporary solution */
 
-  double* rhs = options->dWork;
+  double* rhs = data->work;
   double* rhs_2 = NV_calloc(m + 2 * nd);
   // double* gv_plus_dgv = data->tmp_vault_m[1];
   // double* vr_jprod = data->tmp_vault_nd[3];
@@ -3521,7 +3511,6 @@ void gfc3d_IPM_FP(GlobalFrictionContactProblem* restrict problem, double* restri
   ws.r_adr = r_adr;
   ws.a_velo = a_velo;
   ws.a_reac = a_reac;
-  ws.internal_allocation = internal_allocation;
   ws.hasNotConverged = hasNotConverged;
   ws.iteration = iteration;
   ws.pinfeas = pinfeas;
@@ -4060,7 +4049,6 @@ void gfc3d_IPM_FP(GlobalFrictionContactProblem* restrict problem, double* restri
   gfc3d_IPM_cleanup_data cd = {0};
   cd.problem = problem;
   cd.options = options;
-  cd.internal_allocation = internal_allocation;
   cd.hasNotConverged = hasNotConverged;
   cd.restore_scaling = 1;
   cd.write_matlab_footer = 0;

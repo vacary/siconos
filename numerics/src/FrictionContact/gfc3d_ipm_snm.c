@@ -579,7 +579,6 @@ typedef struct {
   GlobalFrictionContactProblem* problem;
   SolverOptions* options;
   Gfc3d_IPM_init_data* data;
-  int internal_allocation;
   int hasNotConverged;
   int iteration; /* iterations done */
   double error;  /* error of the original problem (gfc3d_compute_error) */
@@ -589,7 +588,6 @@ typedef struct {
   double* velocity;
   double* reaction;
   double totalresidual;
-  double projerr;
 
   NumericsMatrix* M;
   NumericsMatrix* H_tilde;
@@ -645,10 +643,6 @@ static void gfc3d_ipm_snm_cleanup(gfc3d_IPM_SNM_cleanup_data* cd, int* info) {
 
   cd->options->dparam[SICONOS_DPARAM_RESIDU] = cd->error;
   cd->options->iparam[SICONOS_IPARAM_ITER_DONE] = cd->iteration;
-
-  if (cd->internal_allocation) {
-    gfc3d_IPM_free(cd->problem, cd->options);
-  }
 
   /* Free any working copy of M that is not the problem's own matrix (e.g. a
    * sparse-storage copy). */
@@ -743,7 +737,6 @@ typedef struct {
   int* setR;
 
   /* iteration state */
-  int internal_allocation;
   int hasNotConverged;
   int iteration;
   int jacobian_is_nan;
@@ -1853,17 +1846,10 @@ void gfc3d_IPM_SNM(GlobalFrictionContactProblem* restrict problem, double* restr
 
   gfc3d_ipm_snm_prepare_problem(problem, options, m, nd, &M, &H_tilde);
 
-  // initialize solver if it is not set
-  int internal_allocation = 0;
+  /* the state of the solver (kept in options->solverState between the calls, reset to its
+     initial values) */
   size_t work_size = (size_t)(m + nd + nd + nd / d);
-  /* initialize the solver data when absent (first call, or freed by the previous call that
-     allocated it): dWork alone does not tell, it is kept from one call to the next */
-  if (!options->solverData || !options->dWork || (options->dWorkSize < work_size)) {
-    gfc3d_IPM_init(problem, options, work_size);
-    internal_allocation = 1;
-  }
-
-  Gfc3d_IPM_init_data* data = (Gfc3d_IPM_init_data*)options->solverData;
+  Gfc3d_IPM_init_data* data = gfc3d_ipm_state(problem, options, work_size);
   /* the solves with M (starting point, projection error) use Cholesky, LU for a non-symmetric
      M (the Newton systems are always solved by LU) */
   data->cholesky_failed = !NM_is_symmetric(problem->M);
@@ -1956,7 +1942,7 @@ void gfc3d_IPM_SNM(GlobalFrictionContactProblem* restrict problem, double* restr
   // double* s_plus_ds = data->tmp_vault_nd[no_n++];    // for Mehrotra
   // double diff_fixp_plus = 1e300;
 
-  double* rhs = options->dWork;
+  double* rhs = data->work;
   double* rhs_2 = NV_calloc(m + 2 * nd + n);
   double* rhs_tmp = NV_calloc(m + 2 * nd + n);
   double* sol = NV_calloc(m + 2 * nd + n);
@@ -2202,7 +2188,6 @@ void gfc3d_IPM_SNM(GlobalFrictionContactProblem* restrict problem, double* restr
   ws.sol = sol;
   ws.arr_norm_theta = arr_norm_theta;
   ws.setR = setR;
-  ws.internal_allocation = internal_allocation;
   ws.hasNotConverged = hasNotConverged;
   ws.iteration = iteration;
   ws.pinfeas = pinfeas;
@@ -2423,11 +2408,6 @@ void gfc3d_IPM_SNM(GlobalFrictionContactProblem* restrict problem, double* restr
   ws.J_map = NULL;
   free(ws.rhs_row);
   ws.rhs_row = NULL;
-  /* projection error returned in options->solverData: with the log off it is not computed
-     in the iterations (one solve with M each), but once here for the last iterate */
-  if (verbose < 1 && !(NV_isnan(reaction, nd)))
-    projerr = projectionError_based_reaction_norm_infinity_conic(H, M, f, w, reaction, n,
-                                                                 NOT_ON_DUAL_CONE, data);
 
   /* Checking strict complementarity */
   classify_BNRT(velocity, reaction, nd, n, &nB, &nN, &nR, &nT);
@@ -2474,7 +2454,6 @@ void gfc3d_IPM_SNM(GlobalFrictionContactProblem* restrict problem, double* restr
   cd.problem = problem;
   cd.options = options;
   cd.data = data;
-  cd.internal_allocation = internal_allocation;
   if (hasNotConverged != 0 && best_point && isfinite(best_error)) {
     /* not converged: return the iterate of smallest error of the original problem */
     NV_copy(nd, best_point, reaction);
@@ -2497,7 +2476,6 @@ void gfc3d_IPM_SNM(GlobalFrictionContactProblem* restrict problem, double* restr
   cd.velocity = velocity;
   cd.reaction = reaction;
   cd.totalresidual = totalresidual;
-  cd.projerr = projerr;
   cd.M = M;
   cd.H_tilde = H_tilde;
   cd.H = H;

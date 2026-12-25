@@ -333,17 +333,10 @@ void gfc3d_IPM_fixed(GlobalFrictionContactProblem* restrict problem, double* res
   NumericsMatrix* minus_M = NM_copy(M);
   NM_scal(-1.0, minus_M);
 
-  // initialize solver if it is not set
-  int internal_allocation = 0;
+  /* the state of the solver (kept in options->solverState between the calls, reset to its
+     initial values) */
   size_t work_size = (size_t)(m + nd + nd);
-  /* initialize the solver data when absent (first call, or freed by the previous call that
-     allocated it): dWork alone does not tell, it is kept from one call to the next */
-  if (!options->solverData || !options->dWork || (options->dWorkSize < work_size)) {
-    gfc3d_IPM_init(problem, options, work_size);
-    internal_allocation = 1;
-  }
-
-  Gfc3d_IPM_init_data* data = (Gfc3d_IPM_init_data*)options->solverData;
+  Gfc3d_IPM_init_data* data = gfc3d_ipm_state(problem, options, work_size);
   data->cholesky_failed = 0;
   NumericsMatrix* P_mu = data->P_mu->mat;
   // NumericsMatrix* P_mu_inv = data->P_mu->inv_mat;
@@ -401,7 +394,7 @@ void gfc3d_IPM_fixed(GlobalFrictionContactProblem* restrict problem, double* res
   double* d_reaction = data->tmp_vault_nd[no_nd++];
   double* s = NV_calloc(n);
 
-  double* rhs = options->dWork;
+  double* rhs = data->work;
   double* rhs_2 = NV_calloc(m + 2 * nd);
 
   double* Hvw = data->tmp_vault_nd[no_nd++];
@@ -490,7 +483,6 @@ void gfc3d_IPM_fixed(GlobalFrictionContactProblem* restrict problem, double* res
   ws.r_Qp_u = r_Qp_u;
   ws.r_Qp_u_inv = r_Qp_u_inv;
   ws.diff_fixp_vec = diff_fixp_vec;
-  ws.internal_allocation = internal_allocation;
   ws.hasNotConverged = hasNotConverged;
   ws.iteration = iteration;
   ws.pinfeas = pinfeas;
@@ -659,7 +651,6 @@ void gfc3d_IPM_fixed(GlobalFrictionContactProblem* restrict problem, double* res
   gfc3d_IPM_cleanup_data cd = {0};
   cd.problem = problem;
   cd.options = options;
-  cd.internal_allocation = internal_allocation;
   cd.hasNotConverged = hasNotConverged;
   cd.m = m;
   cd.nd = nd;

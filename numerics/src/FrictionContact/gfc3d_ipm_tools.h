@@ -13,8 +13,10 @@
  * GFC3D_IPM_SNM, FC3D_IPM_SNM, the WR solvers and the rolling IPM.
  */
 
-#include "JordanAlgebra.h"   // for float_type
-#include "NumericsMatrix.h"  // IWYU pragma: keep
+#include "GlobalFrictionContactProblem.h"  // for GlobalFrictionContactProblem
+#include "JordanAlgebra.h"                 // for float_type
+#include "NumericsMatrix.h"                // IWYU pragma: keep
+#include "SolverOptions.h"                 // for SolverState
 
 typedef struct {
   double* globalVelocity;
@@ -41,6 +43,9 @@ typedef struct {
 } IPM_internal_params;
 
 typedef struct {
+  /* header of the state kept in SolverOptions::solverState (first member) */
+  SolverState header;
+
   /* initial interior points */
   IPM_tmp_point* tmp_point;
 
@@ -58,7 +63,18 @@ typedef struct {
 
   /* If Cholesky failed once on M, remember to use LU for subsequent solves. */
   int cholesky_failed;
+
+  /* work array of the solver (right-hand sides) */
+  double* work;
+  size_t work_size;
 } Gfc3d_IPM_init_data;
+
+/* the state of GFC3D_IPM_FP / GFC3D_IPM_SNM for this call: the one kept in
+ * options->solverState if it is theirs and of the same sizes, else a new one (kept there);
+ * reset to its initial values (starting point, P_mu of the current mu, parameters, zero work
+ * arrays), with a work array of at least work_size doubles */
+Gfc3d_IPM_init_data* gfc3d_ipm_state(GlobalFrictionContactProblem* problem,
+                                     SolverOptions* options, size_t work_size);
 
 #define MIN_RELATIVE_SCALING sqrt(DBL_EPSILON)
 #define STANDARD 0
