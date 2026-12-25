@@ -336,7 +336,9 @@ void gfc3d_IPM_fixed(GlobalFrictionContactProblem* restrict problem, double* res
   // initialize solver if it is not set
   int internal_allocation = 0;
   size_t work_size = (size_t)(m + nd + nd);
-  if (!options->dWork || (options->dWorkSize < work_size)) {
+  /* initialize the solver data when absent (first call, or freed by the previous call that
+     allocated it): dWork alone does not tell, it is kept from one call to the next */
+  if (!options->solverData || !options->dWork || (options->dWorkSize < work_size)) {
     gfc3d_IPM_init(problem, options, work_size);
     internal_allocation = 1;
   }

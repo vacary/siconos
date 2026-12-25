@@ -74,6 +74,8 @@ static void primal_residual_s_for_local_friction(const double* velocity,
  * NOTE: Friction contact (local) has the same structure of velocity and reaction with Global
  * friction contact. So, it is not necessary to create a separate struct
  */
+static void fc3d_ipm_snm_free(FrictionContactProblem* problem, Gfc3d_IPM_init_data* data);
+
 void fc3d_IPM_SNM_init(FrictionContactProblem* problem, SolverOptions* options) {
   int n = problem->numberOfContacts;
   // int m = 3 * n;
@@ -91,6 +93,8 @@ void fc3d_IPM_SNM_init(FrictionContactProblem* problem, SolverOptions* options) 
   }
 
   /* ------------- initialize starting point ------------- */
+  if (options->solverData) /* the data of a previous initialization */
+    fc3d_ipm_snm_free(problem, (Gfc3d_IPM_init_data*)options->solverData);
   Gfc3d_IPM_init_data* data = (Gfc3d_IPM_init_data*)calloc(1, sizeof(Gfc3d_IPM_init_data));
   options->solverData = data;
 
@@ -209,7 +213,9 @@ void fc3d_IPM_SNM(FrictionContactProblem* restrict problem, double* restrict rea
 
   // initialize solver if it is not set
   int internal_allocation = 0;
-  if (!options->dWork || (options->dWorkSize != (size_t)size_sol)) {
+  /* initialize the solver data when absent (first call, or freed by the previous call that
+     allocated it): dWork alone does not tell, it is kept from one call to the next */
+  if (!options->solverData || !options->dWork || (options->dWorkSize != (size_t)size_sol)) {
     fc3d_IPM_SNM_init(problem, options);
     internal_allocation = 1;
   }

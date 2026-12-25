@@ -672,7 +672,8 @@ void gfc3d_IPM_init(GlobalFrictionContactProblem* problem, SolverOptions* option
   }
 
   /* ------------- initialize starting point ------------- */
-  options->solverData = (Gfc3d_IPM_init_data*)malloc(sizeof(Gfc3d_IPM_init_data));
+  gfc3d_IPM_free(problem, options); /* the data of a previous initialization, if any */
+  options->solverData = (Gfc3d_IPM_init_data*)calloc(1, sizeof(Gfc3d_IPM_init_data));
   Gfc3d_IPM_init_data* data = (Gfc3d_IPM_init_data*)options->solverData;
 
   /* --------- allocate memory for tmp point ----------- */

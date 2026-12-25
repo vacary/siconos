@@ -650,10 +650,6 @@ static void gfc3d_ipm_snm_cleanup(gfc3d_IPM_SNM_cleanup_data* cd, int* info) {
     gfc3d_IPM_free(cd->problem, cd->options);
   }
 
-  cd->options->solverData = (double*)malloc(sizeof(double));
-  double* projerr_ptr = (double*)cd->options->solverData;
-  *projerr_ptr = cd->projerr;
-
   /* Free any working copy of M that is not the problem's own matrix (e.g. a
    * sparse-storage copy). */
   if (cd->M && cd->M != cd->problem->M) {
@@ -1860,7 +1856,9 @@ void gfc3d_IPM_SNM(GlobalFrictionContactProblem* restrict problem, double* restr
   // initialize solver if it is not set
   int internal_allocation = 0;
   size_t work_size = (size_t)(m + nd + nd + nd / d);
-  if (!options->dWork || (options->dWorkSize < work_size)) {
+  /* initialize the solver data when absent (first call, or freed by the previous call that
+     allocated it): dWork alone does not tell, it is kept from one call to the next */
+  if (!options->solverData || !options->dWork || (options->dWorkSize < work_size)) {
     gfc3d_IPM_init(problem, options, work_size);
     internal_allocation = 1;
   }
