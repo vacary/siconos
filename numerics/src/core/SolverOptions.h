@@ -85,10 +85,13 @@ struct SolverOptions {
                        call. Default = 1.    For example if filterOn = 1 for a LCP,
                        lcp_compute_error()    will be called at the end of the
                        process). */
-  size_t dWorkSize; /**< size of double type internal work array.*/
-  double* dWork;    /**< internal (double type) work array.*/
-  size_t iWorkSize; /**< size of integer type internal work array.*/
-  int* iWork;       /**< internal (integer type) work array.*/
+  size_t dWorkSize; /**< size of dWork (number of doubles) */
+  double* dWork;    /**< legacy work array of the solver of these options only (its own
+                       init/free; never written by another solver, wrapper or error
+                       function; size checked at each use). New code: local arrays or
+                       solverState. See docs/devel/SOLVER_STATE.md */
+  size_t iWorkSize; /**< size of iWork */
+  int* iWork;       /**< legacy integer work array, same rules as dWork */
   size_t numberOfInternalSolvers;         /**< the number of internal or local
                                              'sub-solvers' used by the solver         (size of
                                              internalSolvers) .*/
@@ -96,7 +99,14 @@ struct SolverOptions {
   Callback* callback;                     /**< pointer to user-defined callback*/
   void* solverParameters;                 /**< additional parameters specific to the solver
                                              (GAMS and NewtonMethod only) */
-  void* solverData;                       /**< additional data specific to the solver */
+  void* solverData;                       /**< input of a call given by the caller (e.g. the
+                                             user rho of SICONOS_FRICTION_3D_NSN_AC), or the
+                                             private data of a legacy solver; never the state
+                                             of a solver (solverState). Freed by
+                                             solver_options_delete, not copied by
+                                             solver_options_copy: a caller that lends data
+                                             removes it after the call. See
+                                             docs/devel/SOLVER_STATE.md */
   void* errorData;                        /**< cache of the error computation (balance rho of
                                              natural_map_error.h), valid during a driver call; owned, freed by
                                              solver_options_delete, not copied by solver_options_copy */
@@ -178,9 +188,10 @@ void solver_state_set(SolverOptions* options, SolverState* state, int solver_id,
 void solver_state_free(SolverOptions* options);
 
 /**
-   Copy an existing set of options, to create a new one. Warning : callback,
-   solverData and solverParameters of the new structure are pointer links to
-   those of the original one! The solver state (solverState) is not copied.
+   Copy an existing set of options, to create a new one. Warning : callback and
+   solverParameters of the new structure are pointer links to those of the original one!
+   solverData and the solver state (solverState) are not copied (NULL in the copy); dWork and
+   iWork are copied (contents), errorData is not.
 
    \param source an existing solver options structure
    \return a pointer to options set, ready to use by a driver.

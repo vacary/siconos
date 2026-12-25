@@ -71,7 +71,7 @@ static SolverOptions* solver_options_initialize(int solver_id, int iter_max, dou
   //
   options->dWorkSize = 0;
   options->dWork = NULL;
-  options->dWorkSize = 0;
+  options->iWorkSize = 0;
   options->iWork = NULL;
   options->callback = NULL;
   options->numberOfInternalSolvers = 0;
@@ -284,7 +284,10 @@ SolverOptions* solver_options_copy(SolverOptions* source) {
     options->callback =
         source->callback;  // Note FP: is it really safe to create pointer link here?
 
-  if (source->solverData) options->solverData = source->solverData;
+  /* solverData is not shared (solver_options_delete frees it): it is the input of a call
+     (e.g. the user rho) or the private data of a legacy solver, see
+     docs/devel/SOLVER_STATE.md. solverParameters and callback are still shared. */
+  options->solverData = NULL;
 
   if (source->solverParameters) options->solverParameters = source->solverParameters;
 

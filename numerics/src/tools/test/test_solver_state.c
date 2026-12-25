@@ -75,9 +75,11 @@ int main(void) {
   solver_state_set(options, &b->header, id, 7, 8, 9, test_state_free);
   CHECK(freed == 3 && solver_state_get(options, id, 7, 8, 9) == &b->header);
 
-  /* the copy does not share the state */
+  /* the copy shares neither the state nor solverData (both options free them) */
+  options->solverData = malloc(8);
   SolverOptions* copy = solver_options_copy(options);
   CHECK(copy->solverState == NULL);
+  CHECK(copy->solverData == NULL);
   solver_options_delete(copy);
   CHECK(freed == 3);
 
