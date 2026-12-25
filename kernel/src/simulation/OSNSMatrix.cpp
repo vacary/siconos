@@ -626,7 +626,8 @@ void siconos::nonsmooth_formulations::OSNSMatrix::fillHtrans(
                   if (c < 0 || c >= size_ds || removed[c]) continue;
                   for (siconos::algebra::Index i = 0;
                        i < static_cast<siconos::algebra::Index>(sizeY); i++)
-                    CSparseMatrix_zentry(Htriplet, pos + i, abs_ds + c, (*C)(i, j),
+                    CSparseMatrix_zentry(Htriplet, pos + i, abs_ds + c,
+                                         (*C)(i, static_cast<siconos::algebra::Index>(j)),
                                          std::numeric_limits<double>::epsilon());
                 }
               }

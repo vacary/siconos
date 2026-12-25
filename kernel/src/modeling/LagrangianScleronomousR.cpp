@@ -141,7 +141,8 @@ void siconos::modeling::LagrangianScleronomousR::computeOutput(
             "matrix, and no column form (contactMatrixColumns) or derivativeNumber != 1");
       const auto& v = *ds_vars[tools::enum_to_index(ds_var::q1)];
       y.setZero();
-      for (std::size_t j = 0; j < columns->size(); j++) y += C->col(j) * v((*columns)[j]);
+      for (std::size_t j = 0; j < columns->size(); j++)
+        y += C->col(static_cast<siconos::algebra::Index>(j)) * v((*columns)[j]);
       return;
     }
 
@@ -188,7 +189,7 @@ void siconos::modeling::LagrangianScleronomousR::computeInput(
           "matrix and no column form (contactMatrixColumns)");
     auto& p = *ds_vars[tools::enum_to_index(ds_var::p0) + level];
     for (std::size_t j = 0; j < columns->size(); j++)
-      p((*columns)[j]) += C->col(j).dot(lambda);
+      p((*columns)[j]) += C->col(static_cast<siconos::algebra::Index>(j)).dot(lambda);
     return;
   }
   // data[name] += trans(G) * lambda
