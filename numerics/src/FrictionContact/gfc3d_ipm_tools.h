@@ -336,7 +336,7 @@ void printBlockVec(double* vec, int vecSize, int sizeBlock, int cl);
 
 /** Options of the stopping test on the original problem: the natural-map parameters of the
  *  error copied from the solver options (iparam 24-26, 30, dparam 5, 30), in separate options
- *  because gfc3d_compute_error uses options->dWork, which holds data of the IPMs. The cache of
+ *  (gfc3d_compute_error used options->dWork for its scratch until 2026-12-25). The cache of
  *  the error (rho, H^T M^-1 q) is opened on them, with the values already in the cache of
  *  the solver options (natural_map_error_cache_copy()).
  *  \param options the solver options

@@ -76,82 +76,76 @@ static void primal_residual_s_for_local_friction(const double* velocity,
  */
 static void fc3d_ipm_snm_free(FrictionContactProblem* problem, Gfc3d_IPM_init_data* data);
 
-void fc3d_IPM_SNM_init(FrictionContactProblem* problem, SolverOptions* options) {
+static void fc3d_ipm_snm_state_free(SolverState* state) {
+  fc3d_ipm_snm_free(NULL, (Gfc3d_IPM_init_data*)state);
+}
+
+static void fc3d_ipm_snm_zero(int n, double* x) {
+  if (x && n > 0) memset(x, 0, (size_t)n * sizeof(double));
+}
+
+/* the state of FC3D_IPM_SNM for this call (kept in options->solverState between the calls):
+ * the one of the options if it is its own and of the same sizes, else a new one; reset to its
+ * initial values (P_mu of the current mu, parameters, zero work arrays). The starting point
+ * is set in fc3d_IPM_SNM. */
+static Gfc3d_IPM_init_data* fc3d_ipm_snm_state(FrictionContactProblem* problem,
+                                               SolverOptions* options) {
   int n = problem->numberOfContacts;
-  // int m = 3 * n;
   int d = problem->dimension;
   int nd = n * d;
+  const size_t worksize = (size_t)(2 * nd + n);
 
-  const int worksize = 2 * nd + n;
-  if (!options->dWork || options->dWorkSize < (size_t)worksize) {
-    double* p = (double*)realloc(options->dWork, (size_t)worksize * sizeof(double));
-    if (!p) {
-      numerics_error_log("fc3d_IP_SNM_init", "bad alloc");
-    }
-    options->dWork = p;
-    options->dWorkSize = (size_t)worksize;
+  Gfc3d_IPM_init_data* data =
+      (Gfc3d_IPM_init_data*)solver_state_get(options, options->solverId, nd, n, d);
+  if (!data) {
+    data = (Gfc3d_IPM_init_data*)calloc(1, sizeof(Gfc3d_IPM_init_data));
+    data->tmp_point = (IPM_tmp_point*)calloc(1, sizeof(IPM_tmp_point));
+    data->tmp_point->t_velocity = NV_calloc(nd);
+    data->tmp_point->t_reaction = NV_calloc(nd);
+    data->P_mu = (IPM_change_of_variable*)calloc(1, sizeof(IPM_change_of_variable));
+    data->internal_params = (IPM_internal_params*)malloc(sizeof(IPM_internal_params));
+    data->tmp_vault_nd = (double**)malloc(10 * sizeof(double*));
+    for (int i = 0; i < 10; ++i) data->tmp_vault_nd[i] = NV_calloc(nd);
+    data->work = NV_calloc(worksize);
+    data->work_size = worksize;
+    solver_state_set(options, &data->header, options->solverId, nd, n, d,
+                     fc3d_ipm_snm_state_free);
   }
 
-  /* ------------- initialize starting point ------------- */
-  if (options->solverData) /* the data of a previous initialization */
-    fc3d_ipm_snm_free(problem, (Gfc3d_IPM_init_data*)options->solverData);
-  Gfc3d_IPM_init_data* data = (Gfc3d_IPM_init_data*)calloc(1, sizeof(Gfc3d_IPM_init_data));
-  options->solverData = data;
+  fc3d_ipm_snm_zero(nd, data->tmp_point->t_velocity);
+  fc3d_ipm_snm_zero(nd, data->tmp_point->t_reaction);
 
-  /* --------- allocate memory for tmp point ----------- */
-  data->tmp_point = (IPM_tmp_point*)malloc(sizeof(IPM_tmp_point));
-  data->tmp_point->t_velocity = NV_calloc(nd);
-  data->tmp_point->t_reaction = NV_calloc(nd);
-
-  /* NOTE: Assigning values for starting points is done in fc3d_IPM_SNM for convenience */
-  // /* u */
-  // data->starting_point->velocity = NV_calloc(nd);
-  // for(int i = 0; i < nd; ++ i)
-  // {
-  //   data->starting_point->velocity[i] = 0.01;
-  //   if(i % d == 0)
-  //     data->starting_point->velocity[i] = 0.1;
-  // }
-
-  // /* r */
-  // data->starting_point->reaction = NV_calloc(nd);
-  // for(int i = 0; i < nd; ++ i)
-  // {
-  //   data->starting_point->reaction[i] = 0.01; //0.0351;
-  //   if(i % d == 0)
-  //     data->starting_point->reaction[i] = 0.1; //0.2056;
-  // }
-
-  /* ------ initialize the change of variable matrix P_mu ------- */
-  data->P_mu = (IPM_change_of_variable*)calloc(1, sizeof(IPM_change_of_variable));
-  int ndint = nd;  // TEMP ...
-  data->P_mu->mat = NM_create(NM_SPARSE, ndint, ndint);
-  NM_triplet_alloc(data->P_mu->mat, ndint);
+  /* ------ the change of variable matrix P_mu and its inverse ------- */
+  NM_free(data->P_mu->mat);
+  NM_free(data->P_mu->inv_mat);
+  data->P_mu->mat = NM_create(NM_SPARSE, nd, nd);
+  NM_triplet_alloc(data->P_mu->mat, nd);
   for (int i = 0; i < nd; ++i)
     if (i % d == 0)
       NM_entry(data->P_mu->mat, i, i, 1.);
     else
       NM_entry(data->P_mu->mat, i, i, problem->mu[(size_t)(i / d)]);
-
-  /* ------ initialize the inverse P_mu_inv of the change of variable matrix P_mu ------- */
-  data->P_mu->inv_mat = NM_create(NM_SPARSE, ndint, ndint);
-  NM_triplet_alloc(data->P_mu->inv_mat, ndint);
+  data->P_mu->inv_mat = NM_create(NM_SPARSE, nd, nd);
+  NM_triplet_alloc(data->P_mu->inv_mat, nd);
   for (int i = 0; i < nd; ++i)
     if (i % d == 0)
       NM_entry(data->P_mu->inv_mat, i, i, 1.);
     else
       NM_entry(data->P_mu->inv_mat, i, i, 1.0 / problem->mu[i / d]);
 
-  /* ------ initial parameters initialization ---------- */
-  data->internal_params = (IPM_internal_params*)malloc(sizeof(IPM_internal_params));
+  /* ------ initial parameters ---------- */
   data->internal_params->alpha_primal = 1.0;
   data->internal_params->alpha_dual = 1.0;
   data->internal_params->sigma = 0.1;
   data->internal_params->barr_param = 1.0;
 
-  /* ----- temporary vaults initialization ------- */
-  data->tmp_vault_nd = (double**)malloc(10 * sizeof(double*));
-  for (int i = 0; i < 10; ++i) data->tmp_vault_nd[i] = NV_calloc(nd);
+  for (int i = 0; i < 10; ++i) fc3d_ipm_snm_zero(nd, data->tmp_vault_nd[i]);
+  fc3d_ipm_snm_zero((int)data->work_size, data->work);
+  return data;
+}
+
+void fc3d_IPM_SNM_init(FrictionContactProblem* problem, SolverOptions* options) {
+  (void)fc3d_ipm_snm_state(problem, options);
 }
 
 static void fc3d_ipm_snm_free(FrictionContactProblem* problem, Gfc3d_IPM_init_data* data) {
@@ -184,6 +178,7 @@ static void fc3d_ipm_snm_free(FrictionContactProblem* problem, Gfc3d_IPM_init_da
   }
   data->internal_params = NULL;
 
+  free(data->work);
   free(data);
 }
 
@@ -212,15 +207,9 @@ void fc3d_IPM_SNM(FrictionContactProblem* restrict problem, double* restrict rea
   const int size_sol = 2 * nd + n;
 
   // initialize solver if it is not set
-  int internal_allocation = 0;
-  /* initialize the solver data when absent (first call, or freed by the previous call that
-     allocated it): dWork alone does not tell, it is kept from one call to the next */
-  if (!options->solverData || !options->dWork || (options->dWorkSize != (size_t)size_sol)) {
-    fc3d_IPM_SNM_init(problem, options);
-    internal_allocation = 1;
-  }
-
-  Gfc3d_IPM_init_data* data = (Gfc3d_IPM_init_data*)options->solverData;
+  /* the state of the solver (kept in options->solverState between the calls, reset to its
+     initial values) */
+  Gfc3d_IPM_init_data* data = fc3d_ipm_snm_state(problem, options);
   NumericsMatrix* P_mu = data->P_mu->mat;
   NumericsMatrix* P_mu_inv = data->P_mu->inv_mat;
 
@@ -295,7 +284,7 @@ void fc3d_IPM_SNM(FrictionContactProblem* restrict problem, double* restrict rea
   double max_uor_2mu = 0., tmp_uor_2mu = 0.;
   double scale_sub_diff = 0.9;
 
-  double* rhs = options->dWork;
+  double* rhs = data->work;
   double* rhs_2 = NV_calloc(size_sol);
   double* sol = NV_calloc(size_sol);
 
@@ -929,11 +918,6 @@ void fc3d_IPM_SNM(FrictionContactProblem* restrict problem, double* restrict rea
   options->dparam[SICONOS_DPARAM_RESIDU] = totalresidual;
   options->iparam[SICONOS_IPARAM_ITER_DONE] = iteration;
 
-  if (internal_allocation) {
-    fc3d_ipm_snm_free(problem, data);
-    options->solverData = NULL;
-  }
-
   if (minus_eye_nd) minus_eye_nd = NM_free(minus_eye_nd);
   if (eye_n) eye_n = NM_free(eye_n);
   if (mat_E) {
@@ -1005,9 +989,7 @@ static int fc3d_ipm_snm_solve_wrap(void* problem, double* reaction, double* velo
 
 static void fc3d_ipm_snm_free_wrap(void* problem, SolverOptions* options) {
   (void)problem;
-  fc3d_ipm_snm_free((FrictionContactProblem*)problem,
-                    (Gfc3d_IPM_init_data*)options->solverData);
-  options->solverData = NULL;
+  solver_state_free(options);
 }
 
 REGISTER_SOLVER(SICONOS_FRICTION_3D_IPM_SNM, "FC3D_IPM_SNM",
