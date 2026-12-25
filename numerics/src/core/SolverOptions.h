@@ -96,23 +96,31 @@ struct SolverOptions {
                                              'sub-solvers' used by the solver         (size of
                                              internalSolvers) .*/
   struct SolverOptions** internalSolvers; /**< list of internal solver options*/
-  Callback* callback;                     /**< pointer to user-defined callback*/
+  Callback* callback;                     /**< user-defined callback; owned (freed by
+                                             solver_options_delete), the copy gets its own
+                                             Callback with the same env and function */
   void* solverParameters;                 /**< additional parameters specific to the solver
-                                             (GAMS and NewtonMethod only) */
-  void* solverData;                       /**< input of a call given by the caller (e.g. the
-                                             user rho of SICONOS_FRICTION_3D_NSN_AC), or the
-                                             private data of a legacy solver; never the state
-                                             of a solver (solverState). Freed by
-                                             solver_options_delete, not copied by
-                                             solver_options_copy: a caller that lends data
-                                             removes it after the call. See
-                                             docs/devel/SOLVER_STATE.md */
-  void* errorData;                        /**< cache of the error computation (balance rho of
-                                             natural_map_error.h), valid during a driver call; owned, freed by
-                                             solver_options_delete, not copied by solver_options_copy */
-  SolverState* solverState;               /**< state kept by the solver between its calls (see
-                                             SolverState, solver_state_get); owned, freed by
-                                             solver_options_delete, not copied by solver_options_copy */
+                                             (GAMS and Newton methods only); owned, set with
+                                             solver_options_set_parameters, released by
+                                             solverParametersFree (free() if NULL) */
+  void* (*solverParametersCopy)(const void* parameters); /**< deep copy of solverParameters
+                                             for solver_options_copy; NULL: the copy has no
+                                             parameters (the solver builds its defaults) */
+  void (*solverParametersFree)(void* parameters);        /**< release of solverParameters */
+  void* solverData;         /**< input of a call given by the caller (e.g. the
+                               user rho of SICONOS_FRICTION_3D_NSN_AC), or the
+                               private data of a legacy solver; never the state
+                               of a solver (solverState). Freed by
+                               solver_options_delete, not copied by
+                               solver_options_copy: a caller that lends data
+                               removes it after the call. See
+                               docs/devel/SOLVER_STATE.md */
+  void* errorData;          /**< cache of the error computation (balance rho of
+                               natural_map_error.h), valid during a driver call; owned, freed by
+                               solver_options_delete, not copied by solver_options_copy */
+  SolverState* solverState; /**< state kept by the solver between its calls (see
+                               SolverState, solver_state_get); owned, freed by
+                               solver_options_delete, not copied by solver_options_copy */
 };
 
 /** Some value for iparam index */
@@ -187,11 +195,24 @@ void solver_state_set(SolverOptions* options, SolverState* state, int solver_id,
 /** Release the state kept in the options (if any). */
 void solver_state_free(SolverOptions* options);
 
+/** Set the solver-specific parameters of the options, which then own them; the previous
+ *  ones are released (unless they are the same pointer).
+ *
+ *  \param options the options
+ *  \param parameters the new parameters (NULL to release the current ones)
+ *  \param copy_fn deep copy used by solver_options_copy (NULL: not copied)
+ *  \param free_fn releases the parameters (NULL: free())
+ */
+void solver_options_set_parameters(SolverOptions* options, void* parameters,
+                                   void* (*copy_fn)(const void* parameters),
+                                   void (*free_fn)(void* parameters));
+
 /**
-   Copy an existing set of options, to create a new one. Warning : callback and
-   solverParameters of the new structure are pointer links to those of the original one!
-   solverData and the solver state (solverState) are not copied (NULL in the copy); dWork and
-   iWork are copied (contents), errorData is not.
+   Copy an existing set of options, to create a new one. Nothing is shared: solverParameters
+   is copied with solverParametersCopy (NULL in the copy without it), the callback is a new
+   Callback with the same env and function, dWork and iWork are copied (contents);
+   solverData, errorData and the solver state (solverState) are not copied (NULL in the
+   copy).
 
    \param source an existing solver options structure
    \return a pointer to options set, ready to use by a driver.

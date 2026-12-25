@@ -460,6 +460,16 @@ void deleteGAMSparams(SN_GAMSparams* GP) {
   free(GP);
 }
 
+static void GAMS_params_free(void* parameters) {
+  deleteGAMSparams((SN_GAMSparams*)parameters);
+}
+
+void SN_GAMS_set_default_params(SolverOptions* options, char* model_dir, char* gams_dir) {
+  /* no copy: a copy of the options builds its own default parameters */
+  solver_options_set_parameters(options, createGAMSparams(model_dir, gams_dir), NULL,
+                                GAMS_params_free);
+}
+
 /*
 static void FC3D_gams_generate_first_constraints(NumericsMatrix* Akmat, double* mus)
 {

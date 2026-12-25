@@ -84,6 +84,8 @@ static SolverOptions* solver_options_initialize(int solver_id, int iter_max, dou
   // }
   options->solverData = NULL;
   options->solverParameters = NULL;
+  options->solverParametersCopy = NULL;
+  options->solverParametersFree = NULL;
   options->errorData = NULL;
   options->solverState = NULL;
 
@@ -177,8 +179,7 @@ void solver_options_delete(SolverOptions* op) {
     // Remark : these are specific data. And so, alloc/release
     // memory operations should be handled inside each
     // solver, at the end of the driver call.
-    if (op->solverParameters) free(op->solverParameters);
-    op->solverParameters = NULL;
+    solver_options_set_parameters(op, NULL, NULL, NULL);
 
     if (op->solverData) free(op->solverData);
     op->solverData = NULL;
@@ -253,6 +254,21 @@ void solver_state_free(SolverOptions* options) {
     free(s);
 }
 
+void solver_options_set_parameters(SolverOptions* options, void* parameters,
+                                   void* (*copy_fn)(const void* parameters),
+                                   void (*free_fn)(void* parameters)) {
+  if (!options) return;
+  if (options->solverParameters && options->solverParameters != parameters) {
+    if (options->solverParametersFree)
+      options->solverParametersFree(options->solverParameters);
+    else
+      free(options->solverParameters);
+  }
+  options->solverParameters = parameters;
+  options->solverParametersCopy = parameters ? copy_fn : NULL;
+  options->solverParametersFree = parameters ? free_fn : NULL;
+}
+
 SolverOptions* solver_options_copy(SolverOptions* source) {
   // Create a new solver options, with default setup
   SolverOptions* options = solver_options_create(source->solverId);
@@ -279,17 +295,21 @@ SolverOptions* solver_options_copy(SolverOptions* source) {
     if (options->internalSolvers[i]) solver_options_delete(options->internalSolvers[i]);
     options->internalSolvers[i] = solver_options_copy(source->internalSolvers[i]);
   }
-  // Warning pointer links!
-  if (source->callback)
-    options->callback =
-        source->callback;  // Note FP: is it really safe to create pointer link here?
+  /* nothing is shared: solver_options_delete frees the callback, solverParameters and
+     solverData of each options (see docs/devel/SOLVER_STATE.md) */
+  if (source->callback) {
+    options->callback = (Callback*)malloc(sizeof(Callback));
+    *options->callback = *source->callback; /* env stays the user's */
+  }
 
-  /* solverData is not shared (solver_options_delete frees it): it is the input of a call
-     (e.g. the user rho) or the private data of a legacy solver, see
-     docs/devel/SOLVER_STATE.md. solverParameters and callback are still shared. */
+  /* solverData is the input of a call (e.g. the user rho) or the private data of a legacy
+     solver: not copied */
   options->solverData = NULL;
 
-  if (source->solverParameters) options->solverParameters = source->solverParameters;
+  if (source->solverParameters && source->solverParametersCopy)
+    solver_options_set_parameters(options,
+                                  source->solverParametersCopy(source->solverParameters),
+                                  source->solverParametersCopy, source->solverParametersFree);
 
   return options;
 }

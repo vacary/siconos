@@ -45,7 +45,7 @@ void lcp_gams(LinearComplementarityProblem* problem, double* z, double* w, int* 
 #else
 
   if (!options->solverParameters)
-    options->solverParameters = createGAMSparams(GAMS_MODELS_SHARE_DIR, GAMS_DIR);
+    SN_GAMS_set_default_params(options, GAMS_MODELS_SHARE_DIR, GAMS_DIR);
 
   assert(problem);
   assert(problem->size > 0);

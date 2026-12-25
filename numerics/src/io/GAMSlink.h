@@ -447,6 +447,14 @@ void add_GAMS_opt_double(SN_GAMSparams* GP, char* name, double value, unsigned t
  */
 void deleteGAMSparams(SN_GAMSparams* GP);
 
+/** Give the options a new set of GAMS parameters (owned by the options, released with
+ *  deleteGAMSparams by solver_options_delete or solver_options_set_parameters)
+ *  \param options the options
+ *  \param model_dir directory of the GAMS models
+ *  \param gams_dir GAMS directory
+ */
+void SN_GAMS_set_default_params(SolverOptions* options, char* model_dir, char* gams_dir);
+
 #if defined(__cplusplus)
 }
 #endif

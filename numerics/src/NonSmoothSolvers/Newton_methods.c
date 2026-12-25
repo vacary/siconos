@@ -499,11 +499,18 @@ void newton_lsa_set_default(SolverOptions* options) {
   options->dparam[SICONOS_IPARAM_STOPPING_CRITERION] = SICONOS_STOPPING_CRITERION_RESIDU;
 }
 
+/* copy of the parameters for solver_options_copy (plain values) */
+static void* newton_LSA_param_copy(const void* parameters) {
+  newton_LSA_param* params = (newton_LSA_param*)malloc(sizeof(newton_LSA_param));
+  *params = *(const newton_LSA_param*)parameters;
+  return params;
+}
+
 void set_lsa_params_data(SolverOptions* options, NumericsMatrix* mat) {
   assert(mat);
   if (!options->solverParameters) {
-    options->solverParameters = malloc(sizeof(newton_LSA_param));
-    newton_LSA_param* params = (newton_LSA_param*)options->solverParameters;
+    newton_LSA_param* params = (newton_LSA_param*)malloc(sizeof(newton_LSA_param));
+    solver_options_set_parameters(options, params, newton_LSA_param_copy, NULL);
 
     // gamma in (0, 1) or (0, 0.5) ??
     // inconsistency between Facchinei--Pang and "A Theoretical and Numerical
@@ -527,10 +534,7 @@ void set_lsa_params_data(SolverOptions* options, NumericsMatrix* mat) {
 }
 
 void newton_LSA_free_solverOptions(SolverOptions* options) {
-  if (options->solverParameters) {
-    free(options->solverParameters);
-    options->solverParameters = NULL;
-  }
+  solver_options_set_parameters(options, NULL, NULL, NULL);
 
   if (options->solverData) {
     newton_LSA_data* sd = (newton_LSA_data*)options->solverData;

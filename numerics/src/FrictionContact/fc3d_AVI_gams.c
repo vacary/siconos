@@ -372,7 +372,7 @@ static int fc3d_avi_gams_base(FrictionContactProblem* problem, double* reaction,
   assert(problem->M);
   assert(problem->q);
   if (!options->solverParameters) {
-    options->solverParameters = createGAMSparams(GAMS_MODELS_SHARE_DIR, GAMS_DIR);
+    SN_GAMS_set_default_params(options, GAMS_MODELS_SHARE_DIR, GAMS_DIR);
   }
 
   /* Handles to the GAMSX, GDX, and Option objects */
@@ -1132,7 +1132,7 @@ TERMINATE:
   }
 
   options->iparam[SICONOS_IPARAM_ITER_DONE] = iter;
-  deleteGAMSparams((SN_GAMSparams*)options->solverParameters);
+  solver_options_set_parameters(options, NULL, NULL, NULL);
 
   return status;
 }

@@ -741,7 +741,7 @@ static int fc3d_lcp_gams_base(FrictionContactProblem* problem, double *reaction,
 
   if(!options->solverParameters)
   {
-    options->solverParameters = createGAMSparams(GAMS_MODELS_SHARE_DIR, GAMS_DIR);
+    SN_GAMS_set_default_params(options, GAMS_MODELS_SHARE_DIR, GAMS_DIR);
   }
 
 
@@ -1411,7 +1411,7 @@ TERMINATE:
     options->dparam[SICONOS_DPARAM_RESIDU] = old_residual;
   }
 
-  deleteGAMSparams((SN_GAMSparams *)options->solverParameters);
+  solver_options_set_parameters(options, NULL, NULL, NULL);
 
   return status;
 }

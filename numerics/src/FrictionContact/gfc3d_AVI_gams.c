@@ -85,7 +85,7 @@ static int gfc3d_avi_gams_base(GlobalFrictionContactProblem* problem, double* re
   assert(problem->M);
   assert(problem->q);
   if (!options->solverParameters) {
-    options->solverParameters = createGAMSparams(GAMS_MODELS_SHARE_DIR, GAMS_DIR);
+    SN_GAMS_set_default_params(options, GAMS_MODELS_SHARE_DIR, GAMS_DIR);
   }
 
   /* Handles to the Option objects */
@@ -222,7 +222,7 @@ static int gfc3d_avi_gams_base(GlobalFrictionContactProblem* problem, double* re
   NM_clear(&Akmat);
   optFree(&Optr);
   optFree(&solverOptPtr);
-  deleteGAMSparams((SN_GAMSparams*)options->solverParameters);
+  solver_options_set_parameters(options, NULL, NULL, NULL);
 
   return status;
 }
