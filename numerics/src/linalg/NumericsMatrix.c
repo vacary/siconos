@@ -2174,14 +2174,29 @@ CSparseMatrix* NM_csc(NumericsMatrix* A) {
 
         if (!Acsc) return NULL;
 
+        /* triplet_to_col sums the duplicate entries: their values are written again through
+           the map (entry k of the triplet -> its place in the columns), in the order of the
+           triplet, so that the last one is kept as with cs_compress (NM_compressed_keep_last;
+           the columns stay sorted, as UMFPACK needs) */
+        CS_INT* map = (CS_INT*)malloc((size_t)(Atri->nz > 0 ? Atri->nz : 1) * sizeof(CS_INT));
         CS_INT status =
             UMFPACK_FN(triplet_to_col)(Atri->m, Atri->n, Atri->nz, Atri->i, Atri->p, Atri->x,
-                                       Acsc->p, Acsc->i, Acsc->x, NULL);
+                                       Acsc->p, Acsc->i, Acsc->x, map);
 
         if (status) {
+          free(map);
           numerics_error("NM_csc", "umfpack_*_triplet_to_col: cannot get csc from triplet");
           return NULL;
         }
+        const CS_INT removed = Atri->nz - Acsc->p[Atri->n];
+        if (removed > 0) {
+          for (CS_INT k = 0; k < Atri->nz; k++) Acsc->x[map[k]] = Atri->x[k];
+          numerics_warning("NM_csc",
+                           "%ld duplicate entries in the triplet matrix: the last one written "
+                           "at each position is kept (overwrite)\n",
+                           (long)removed);
+        }
+        free(map);
 #else
         /*  triplet -> csc with allocation */
         A->sparse->csc = cs_compress(NM_triplet(A));

@@ -736,12 +736,14 @@ static CS_INT* NSM_diag_indices_trivial(NumericsMatrix* M) {
   if (A->diag_indx) return A->diag_indx;
 
   CS_INT* indices = (CS_INT*)malloc((size_t)M->size0 * sizeof(CS_INT));
-  A->diag_indx = indices;
   /* XXX hack --xhub  */
   if (A->origin == NSM_TRIPLET) {
     NM_csc(M);
     A->origin = NSM_CSC;
   }
+  /* attached after NM_csc: building the CSC may clear a former one, and diag_indx with it
+     (NM_csc_alloc, UMFPACK conversion: the indices were freed while being filled) */
+  A->diag_indx = indices;
   switch (A->origin) {
     case NSM_CSC: {
       assert(A->csc);
@@ -815,12 +817,14 @@ CS_INT* NSM_diag_indices(NumericsMatrix* M) {
    * by one that has all diagonal elements. The copy of the matrix could be optimized. */
 
   indices = (CS_INT*)malloc((size_t)M->size0 * sizeof(CS_INT));
-  A->diag_indx = indices;
   /* XXX hack --xhub  */
   if (A->origin == NSM_TRIPLET) {
     NM_csc(M);
     A->origin = NSM_CSC;
   }
+  /* attached after NM_csc: building the CSC may clear a former one, and diag_indx with it
+     (NM_csc_alloc, UMFPACK conversion: the indices were freed while being filled) */
+  A->diag_indx = indices;
   switch (A->origin) {
     case NSM_CSC: {
       assert(A->csc);
