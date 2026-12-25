@@ -33,11 +33,11 @@ int variationalInequality_computeError(VariationalInequality* problem, double* z
   int n = problem->size;
 
   *error = 0.;
-  if (!options->dWork) {
-    options->dWork = NV_calloc(2 * n);
-  }
-  double* ztmp = options->dWork;
-  double* wtmp = &(options->dWork[n]);
+  /* local scratch: options->dWork belongs to the solver (its size was not checked here),
+     see docs/devel/SOLVER_STATE.md */
+  (void)options;
+  double* ztmp = NV_calloc(2 * (size_t)n);
+  double* wtmp = &ztmp[n];
 
   if (!problem->istheNormVIset) {
     for (int i = 0; i < n; i++) {
@@ -61,6 +61,7 @@ int variationalInequality_computeError(VariationalInequality* problem, double* z
 
   NV_axpy(n, -1.0, z, wtmp);
   *error = NV_nrm2(n, wtmp);
+  free(ztmp);
 
   /* Computes error */
   if (fabs(norm_q) > DBL_EPSILON) *error /= norm_q;

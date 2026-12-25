@@ -59,23 +59,20 @@ int gfc2d_compute_error(GlobalFrictionContactProblem* problem, double* reaction,
                                            0.0};
   NaturalMapErrorScaling sc = natural_map_error_scaling(options, defaults);
 
-  if (!options->dWork || options->dWorkSize < 2 * n) {
-    double* p = (double*)realloc(options->dWork, 2 * n * sizeof(double));
-    if (!p) {
-      numerics_error_log("gfc2d_compute_error", "bad alloc");
-      return NUMERICS_ERR_MEMORY;
-    }
-    options->dWork = p;
-    options->dWorkSize = 2 * n;
+  /* local scratch: options->dWork belongs to the solver (e.g. the local solver of a *_WR
+     solver), see docs/devel/SOLVER_STATE.md */
+  double* tmp = (double*)malloc((2 * n + 1) * sizeof(double));
+  if (!tmp) {
+    numerics_error_log("gfc2d_compute_error", "bad alloc");
+    return NUMERICS_ERR_MEMORY;
   }
-
-  double* tmp = options->dWork;
-  double* rhs = &options->dWork[n];
+  double* rhs = &tmp[n];
 
   double norm_Hr = 0.0, norm_Mv = 0.0;
   *error = friction_error_toolkit_global_primal_residual(problem->M, problem->H, problem->q,
                                                          reaction, globalVelocity, n, nc > 0,
                                                          tmp, rhs, &norm_Hr, &norm_Mv);
+  free(tmp);
 
   /* relative primal residual |-M v + H r + q| / max(|q|, |M v|, |H r|), as in gfc3d */
   const double relative_scaling = fmax(norm_q, fmax(norm_Mv, norm_Hr));

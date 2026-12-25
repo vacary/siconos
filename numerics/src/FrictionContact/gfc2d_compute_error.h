@@ -31,7 +31,7 @@ extern "C" {
  * \param[in] velocity local contact velocity (size: 2 * numberOfContacts)
  * \param[in] globalVelocity global velocity (size: M->size0)
  * \param[in] tolerance requested tolerance
- * \param[in,out] options solver options; may allocate/reallocate options->dWork
+ * \param[in,out] options solver options (options->dWork is not used)
  * \param[in] norm_q norm of q used for relative scaling
  * \param[in] norm_b norm of b used for relative scaling
  * \param[out] error computed relative error

@@ -35,11 +35,11 @@ int convexQP_compute_error_reduced(ConvexQP* problem, double* z, double* w, doub
   int n = problem->size;
 
   *error = 0.;
-  if (!options->dWork) {
-    options->dWork = NV_calloc(2 * n);
-  }
-  double* ztmp = options->dWork;
-  double* wtmp = &(options->dWork[n]);
+  /* local scratch: options->dWork belongs to the solver (its size was not checked here),
+     see docs/devel/SOLVER_STATE.md */
+  (void)options;
+  double* ztmp = NV_calloc(2 * (size_t)n);
+  double* wtmp = &ztmp[n];
 
   /* q --> w */
   NV_copy(n, problem->q, w);
@@ -55,6 +55,7 @@ int convexQP_compute_error_reduced(ConvexQP* problem, double* z, double* w, doub
 
   NV_axpy(n, -1.0, z, wtmp);
   *error = NV_nrm2(n, wtmp);
+  free(ztmp);
 
   /* Computes error */
   if (fabs(norm) > DBL_EPSILON) *error /= norm;
@@ -96,16 +97,15 @@ int convexQP_compute_error(ConvexQP* problem, double* z, double* xi, double* w, 
 
   *error = 0.;
 
-  if (!options->dWork || options->dWorkSize < 2 * m + n) {
-    if (options->dWork) free(options->dWork);
-    options->dWork = NV_calloc(2 * n);
-    options->dWorkSize = 2 * m + n;
-  }
+  /* local scratch, zero (tmp_n accumulates without A): options->dWork belongs to the solver
+     (it was allocated here with 2 n doubles for 2 m + n), see docs/devel/SOLVER_STATE.md;
+     tmp_m receives n values when there is no A */
+  (void)options;
+  size_t mn = m > n ? m : n;
+  double* tmp_m = NV_calloc(2 * mn + n);
+  double* tmp_m1 = &tmp_m[mn];
 
-  double* tmp_m = options->dWork;
-  double* tmp_m1 = &(options->dWork[m]);
-
-  double* tmp_n = &(options->dWork[m + m]);
+  double* tmp_n = &tmp_m[2 * mn];
 
   /****************************************/
   /* error in Mz + q - rho A^T xi =0      */
@@ -182,6 +182,7 @@ int convexQP_compute_error(ConvexQP* problem, double* z, double* xi, double* w, 
 
   *error += tmp;
   DEBUG_PRINTF("error = %e\n", *error);
+  free(tmp_m);
 
   if (*error > tolerance) {
     if (verbose > 1)
