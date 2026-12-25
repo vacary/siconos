@@ -3362,7 +3362,6 @@ void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restric
             break;
           }
 
-          NSM_linearSolverParams(Jac)->solver = NSM_HSL;
           NM_LDLT_solve(Jac, rhs, 1);
 
           NM_gemv(1.0, Jac, rhs, -1.0, rhs_save);
@@ -3684,7 +3683,6 @@ void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restric
             break;
           }
 
-          NSM_linearSolverParams(Jac)->solver = NSM_HSL;
           NM_LDLT_solve(Jac, rhs, 1);
 
           NM_gemv(1.0, Jac, rhs, -1.0, rhs_save);
@@ -4043,7 +4041,6 @@ void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restric
             break;
           }
 
-          NSM_linearSolverParams(Jac)->solver = NSM_HSL;
           NM_LDLT_solve(Jac, rhs, 1);
 
           NM_gemv(1.0, Jac, rhs, -1.0, rhs_save);
@@ -4475,7 +4472,6 @@ void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restric
             break;
           }
 
-          NSM_linearSolverParams(Jac)->solver = NSM_HSL;
           NM_LDLT_solve(Jac, rhs, 1);
 
           NM_gemv(1.0, Jac, rhs, -1.0, rhs_save);

@@ -12,6 +12,7 @@
 
 #include "NumericsMatrix.h"        // for NM_create, NM_csc, NM_LU_factorize, ...
 #include "NumericsSparseMatrix.h"  // for NSM_linearSolverParams, NSM_KLU, NSM_CSC
+#include "numerics_verbose.h"      // for numerics_printf_verbose
 
 void nonsmooth_newton_factorization_free(NonsmoothNewtonFactorization* fz) {
   if (fz->F) NM_free(fz->F);
@@ -48,7 +49,9 @@ NumericsMatrix* nonsmooth_newton_factorize(NonsmoothNewtonFactorization* fz,
   memcpy(Cf->x, C->x, nnz * sizeof(double));
   numericsSparseMatrix(fz->F)->origin = NSM_CSC;
   NSM_linear_solver_params* p = NSM_linearSolverParams(fz->F);
-  if (p && NSM_linear_solver_is_available(NSM_KLU)) p->solver = NSM_KLU;
+  /* KLU (refactorization of the fixed pattern), unless the user chose the default solver */
+  if (p && !NSM_default_linear_solver_is_explicit() && NSM_linear_solver_is_available(NSM_KLU))
+    p->solver = NSM_KLU;
   fz->factorizations++;
   if (NM_LU_factorize(fz->F)) return NULL;
   if (fz->pattern_size != size) {
@@ -61,4 +64,24 @@ NumericsMatrix* nonsmooth_newton_factorize(NonsmoothNewtonFactorization* fz,
     memcpy(fz->pattern + ncol + 1, C->i, nnz * sizeof(CS_INT));
   }
   return fz->F;
+}
+
+void nonsmooth_newton_set_linear_solver(NumericsMatrix* A, int option) {
+  if (option <= 0 || !A || A->storageType != NM_SPARSE) return;
+  const NSM_linear_solver solver = (NSM_linear_solver)(option - 1);
+  if (!NSM_linear_solver_is_available(solver)) {
+    numerics_printf_verbose(1,
+                            "nonsmooth_newton_set_linear_solver: solver %s (option %d) not "
+                            "available in this build, default solver kept",
+                            NSM_linear_solver_name(solver), option);
+    return;
+  }
+  NSM_linear_solver_params* p = NSM_linearSolverParams(A);
+  if (p->solver == solver) return;
+  /* factors of the former solver */
+  if (p->linear_solver_data && p->solver_free_hook) p->solver_free_hook(p);
+  p->linear_solver_data = NULL;
+  p->solver_free_hook = NULL;
+  NM_set_LU_factorized(A, false);
+  p->solver = solver;
 }

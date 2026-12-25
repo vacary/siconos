@@ -124,7 +124,7 @@ void fc3d_nonsmooth_newton_fischer_burmeister_set_default(SolverOptions* options
   /* CSparse, also when MUMPS is built: MUMPS is slower on the sparse W of rigid bodies
    * (fixed cost per factorization, more Newton iterations on FCLIB Capsules); a dense W
    * (FEM, reduced problem) is solved by LAPACK */
-  options->iparam[SICONOS_FRICTION_3D_NSN_LINEAR_SOLVER] = SICONOS_FRICTION_3D_NSN_USE_CSLUSOL;
+  options->iparam[SICONOS_FRICTION_3D_NSN_LINEAR_SOLVER] = SICONOS_FRICTION_3D_NSN_USE_AUTO;
 }
 
 typedef struct {

@@ -103,11 +103,9 @@ void newton_LSA(unsigned n, double* z, double* F, int* info, void* data,
   assert(params);
   assert(H);
 
-  // Is this really still in use ???
-  char* solver_opt = getenv("SICONOS_SPARSE_SOLVER");
-  if (solver_opt) {
-    NM_setSparseSolver(H, (NSM_linear_solver)atoi(solver_opt));
-  }
+  /* the linear solver of H is the default one (SICONOS_SPARSE_LINEAR_SOLVER or
+     NSM_set_default_linear_solver; the numeric variable SICONOS_SPARSE_SOLVER read here was
+     removed on 2026-12-25) */
 
   search_data ls_data;
   linesearch_fptr linesearch_algo;

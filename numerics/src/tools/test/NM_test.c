@@ -23,10 +23,11 @@
 #include "NumericsSparseMatrix.h"  // for NumericsSparseMatrix, NSM_TR...
 #include "NumericsVector.h"        // for NV_equal
 #include "NumericsVerbose.h"
-#include "SiconosBlas.h"                 // for cblas_ddot, cblas_dgemv, cbl...
-#include "SparseBlockMatrix.h"           // for SBM_zero_matrix_for_multiply
-#include "graph.h"                       //
-#include "numericsMatrixTestFunction.h"  // for test_build_first_4_NM, NM_de...
+#include "SiconosBlas.h"                     // for cblas_ddot, cblas_dgemv, cbl...
+#include "SparseBlockMatrix.h"               // for SBM_zero_matrix_for_multiply
+#include "graph.h"                           //
+#include "nonsmooth_newton_factorization.h"  // for nonsmooth_newton_set_linear_solver
+#include "numericsMatrixTestFunction.h"      // for test_build_first_4_NM, NM_de...
 #include "numerics_errors.h"
 #include "numerics_verbose.h"  // for numerics_error
 #include "sanitizer.h"         // for MSAN_INIT_VAR
@@ -3946,6 +3947,71 @@ static int test_NM_duplicate_entries(void) {
   return info;
 }
 
+/* Solver of each factorization (2026-12-25): a solver that does not provide an operation
+   (HSL, SuperLU_MT, MKL PARDISO for LU; any LU-only solver for LDL^T) falls back to CSparse
+   instead of an "unknown solver" error; nonsmooth_newton_set_linear_solver changes the
+   solver of a factorized matrix (its factors dropped); an explicit default is recorded. */
+static int test_NM_linear_solver_choice(void) {
+  printf(
+      "========= start Numerics tests for NumericsMatrix (test_NM_linear_solver_choice) ==\n");
+  int info = 0;
+  const int n = 4;
+  double b[4] = {1, 1, 1, 1}, x[4];
+  const NSM_linear_solver lu_less[3] = {NSM_HSL, NSM_SUPERLU_MT, NSM_MKL_PARDISO};
+  for (int k = 0; k < 3; k++) {
+    if (lu_less[k] != NSM_HSL && NSM_linear_solver_is_available(lu_less[k])) continue;
+    NumericsMatrix* M = version_test_csc_matrix();
+    NSM_linearSolverParams(M)->solver = lu_less[k];
+    for (int i = 0; i < n; i++) x[i] = 1.0;
+    int err = NM_LU_solve(M, x, 1);
+    double r = factors_test_residual(version_test_values, x, b, n);
+    printf("LU with solver %s: info %d, residual %.1e\n", NSM_linear_solver_name(lu_less[k]),
+           err, r);
+    if (err || r > 1e-12) info = 1;
+    NM_free(M);
+  }
+  {
+    NumericsMatrix* M = version_test_csc_matrix();
+    NSM_linearSolverParams(M)->LDLT_solver = NSM_KLU; /* LU only */
+    for (int i = 0; i < n; i++) x[i] = 1.0;
+    int err = NM_LDLT_solve(M, x, 1);
+    double r = factors_test_residual(version_test_values, x, b, n);
+    printf("LDLT with LDLT_solver klu: info %d, residual %.1e\n", err, r);
+    if (err || r > 1e-12) info = 1;
+    NM_free(M);
+  }
+  {
+    /* Newton matrix option: factorized with the default, then another solver */
+    const NSM_linear_solver other =
+        (NSM_linear_solver_is_available(NSM_KLU) && NSM_default_linear_solver() != NSM_KLU)
+            ? NSM_KLU
+            : NSM_CSPARSE;
+    NumericsMatrix* M = version_test_csc_matrix();
+    for (int i = 0; i < n; i++) x[i] = 1.0;
+    int err = NM_LU_solve(M, x, 1);
+    nonsmooth_newton_set_linear_solver(M, 1 + (int)other);
+    int changed = NSM_linearSolverParams(M)->solver == other && !NM_LU_factorized(M);
+    for (int i = 0; i < n; i++) x[i] = 1.0;
+    err += NM_LU_solve(M, x, 1);
+    double r = factors_test_residual(version_test_values, x, b, n);
+    nonsmooth_newton_set_linear_solver(M, 0); /* 0: unchanged */
+    changed = changed && NSM_linearSolverParams(M)->solver == other && NM_LU_factorized(M);
+    printf("nonsmooth_newton_set_linear_solver %s: changed %d, residual %.1e\n",
+           NSM_linear_solver_name(other), changed, r);
+    if (err || !changed || r > 1e-12) info = 1;
+    NM_free(M);
+  }
+  /* explicit default (last: it changes the default of the process; earlier tests of NM_test
+     already set it, so the state before is not checked) */
+  NSM_set_default_linear_solver(NSM_default_linear_solver());
+  int after = NSM_default_linear_solver_is_explicit();
+  printf("explicit default after NSM_set_default_linear_solver: %d\n", after);
+  if (!after) info = 1;
+  printf(
+      "========= end Numerics tests for NumericsMatrix (test_NM_linear_solver_choice) ====\n");
+  return info;
+}
+
 static int test_NM_LDLT_solve_unit(NumericsMatrix* M, double* b) {
   assert(M);
   int n = M->size0;
@@ -4962,6 +5028,9 @@ int main(int argc, char* argv[]) {
 #endif
 
   info += test_NM_create_adjacency_graph();
+
+  /* last: it makes the default solver explicit for the rest of the process */
+  info += test_NM_linear_solver_choice();
 
 #ifdef SICONOS_HAS_MPI
   MPI_Finalize();

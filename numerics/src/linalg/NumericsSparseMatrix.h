@@ -226,12 +226,21 @@ NSM_linear_solver_params* NSM_linearSolverParams_new(void);
  *  NSM_linearSolverParams(A)->solver). Chosen, in this order, by
  *  NSM_set_default_linear_solver, by the environment variable SICONOS_SPARSE_LINEAR_SOLVER
  *  (read at the first call: csparse, klu, umfpack, superlu, superlu_mt, mumps, mkl_pardiso,
- *  case ignored), or at compile time: MUMPS, SuperLU, SuperLU_MT or MKL PARDISO if built,
- *  CSparse otherwise. The LU-only solvers (KLU, UMFPACK, SuperLU) use CSparse for the
- *  Cholesky / LDLT functions.
+ *  case ignored), or at compile time: MUMPS or SuperLU if built, CSparse otherwise.
+ *  Each factorization uses a solver that provides it (docs/devel/SPARSE_LINEAR_SOLVERS.md):
+ *  LU: CSparse, KLU, UMFPACK, SuperLU, MUMPS; Cholesky: MUMPS or CSparse; LDL^T: MA57,
+ *  MUMPS or CSparse (LDLT_solver); NM_gesv_expert also SuperLU_MT and MKL PARDISO. CSparse
+ *  is used for an operation that the chosen solver does not provide.
  *  \return the default solver
  */
 NSM_linear_solver NSM_default_linear_solver(void);
+
+/** \return 1 if the default sparse solver was chosen explicitly (NSM_set_default_linear_solver
+ *  or SICONOS_SPARSE_LINEAR_SOLVER), 0 for the compile-time default. The solvers that choose
+ *  the linear solver of their own matrices (KLU for the Newton matrices of NSN_AC, the AUTO
+ *  modes of the IPM solvers) keep an explicit choice.
+ */
+int NSM_default_linear_solver_is_explicit(void);
 
 /** set the default sparse linear solver of the new matrices (see NSM_default_linear_solver)
  *  \param solver the solver

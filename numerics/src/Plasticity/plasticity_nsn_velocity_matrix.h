@@ -58,6 +58,10 @@ PlasticityVelocityMatrix* plasticity_velocity_matrix(PlasticitySchurStructure* s
 /** size of the system: n_v plus the dimensions of the kept elements */
 int plasticity_velocity_matrix_size(const PlasticityVelocityMatrix* m);
 
+/** sparse linear solver of the velocity matrix (nonsmooth_newton_set_linear_solver: 0 the
+ *  default, s + 1 the NSM_linear_solver s) */
+void plasticity_velocity_matrix_set_linear_solver(PlasticityVelocityMatrix* m, int option);
+
 /** position of the first kept unknown of element e in the system, -1 if eliminated */
 int plasticity_velocity_matrix_kept_position(const PlasticityVelocityMatrix* m, int e);
 

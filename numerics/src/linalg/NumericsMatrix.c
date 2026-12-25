@@ -4336,6 +4336,57 @@ static void NM_sparse_drop_other_factorization(NumericsMatrix* A, int kind) {
   d->isLDLTfactorized = false;
 }
 
+/* Solver of each kind of factorization (docs/devel/SPARSE_LINEAR_SOLVERS.md#choice): the
+ * solver of the matrix when it provides that factorization and is built, CSparse otherwise
+ * (before 2026-12-25: "unknown solver" errors, e.g. with SuperLU_MT or MKL PARDISO, which only
+ * NM_gesv_expert provides, as compile-time default, or NSM_HSL set as LU solver). */
+static NSM_linear_solver nm_lu_solver(const NSM_linear_solver_params* p) {
+  switch (p->solver) {
+    case NSM_CSPARSE:
+    case NSM_KLU:
+    case NSM_MUMPS:
+    case NSM_SUPERLU:
+    case NSM_UMFPACK:
+      if (NSM_linear_solver_is_available(p->solver)) return p->solver;
+      break;
+    default:
+      break;
+  }
+  numerics_printf_verbose(2, "sparse LU: solver %s not available for LU, CSparse used",
+                          NSM_linear_solver_name(p->solver));
+  return NSM_CSPARSE;
+}
+
+/* NM_gesv_expert also provides SuperLU_MT and MKL PARDISO */
+static NSM_linear_solver nm_gesv_solver(const NSM_linear_solver_params* p) {
+  if ((p->solver == NSM_SUPERLU_MT || p->solver == NSM_MKL_PARDISO) &&
+      NSM_linear_solver_is_available(p->solver))
+    return p->solver;
+  return nm_lu_solver(p);
+}
+
+/* Cholesky: MUMPS (its LDL^T) or CSparse */
+static NSM_linear_solver nm_cholesky_solver(const NSM_linear_solver_params* p) {
+  if (p->solver == NSM_MUMPS && NSM_linear_solver_is_available(NSM_MUMPS)) return NSM_MUMPS;
+  return NSM_CSPARSE;
+}
+
+/* LDL^T: LDLT_solver when it is MUMPS or HSL (MA57) and built, CSparse otherwise */
+static NSM_linear_solver nm_ldlt_solver(const NSM_linear_solver_params* p) {
+  switch (p->LDLT_solver) {
+#ifdef WITH_MUMPS
+    case NSM_MUMPS:
+      return NSM_MUMPS;
+#endif
+#ifdef WITH_MA57
+    case NSM_HSL:
+      return NSM_HSL;
+#endif
+    default:
+      return NSM_CSPARSE;
+  }
+}
+
 int NM_LU_factorize(NumericsMatrix* Ao) {
   DEBUG_BEGIN(" NM_LU_factorize(NumericsMatrix* Ao)\n");
   lapack_int info = 0;
@@ -4414,7 +4465,7 @@ int NM_LU_factorize(NumericsMatrix* Ao) {
         NM_sparse_drop_other_factorization(A, 0);
         NSM_linear_solver_params* p = NSM_linearSolverParams(A);
         assert(!NM_internalData(A)->isLUfactorized);
-        switch (p->solver) {
+        switch (nm_lu_solver(p)) {
           case NSM_CSPARSE:
             numerics_printf_verbose(2, "NM_LU_factorize, using CSparse");
 
@@ -4573,7 +4624,7 @@ static int nm_lu_refactorize(NumericsMatrix* Ao, int check_growth) {
   NSM_linear_solver_params* p = NSM_linearSolverParams(A);
   int done = 0; /* 1: refactorized with the kept data */
   if (p->linear_solver_data) {
-    switch (p->solver) {
+    switch (nm_lu_solver(p)) {
       case NSM_CSPARSE: {
         /* the symbolic analysis (ordering) is kept, the numeric factorization (with its
            partial pivoting) redone */
@@ -4664,7 +4715,7 @@ int NM_LU_solve(NumericsMatrix* Ao, double* b, size_t nrhs) {
       case NM_SPARSE_BLOCK: /* sparse block -> triplet -> csc */
       case NM_SPARSE: {
         NSM_linear_solver_params* p = NSM_linearSolverParams(A);
-        switch (p->solver) {
+        switch (nm_lu_solver(p)) {
           case NSM_CSPARSE: {
             if (!p->dWork) {
               assert(!NSM_workspace(p));
@@ -4799,7 +4850,7 @@ int NM_LU_solve_matrix_rhs(NumericsMatrix* Ao, NumericsMatrix* B) {
         case NM_SPARSE_BLOCK: /* sparse block -> triplet -> csc */
         case NM_SPARSE: {
           NSM_linear_solver_params* p = NSM_linearSolverParams(A);
-          switch (p->solver) {
+          switch (nm_lu_solver(p)) {
             case NSM_CSPARSE: {
               numerics_printf_verbose(2, "NM_LU_solve_matrix_rhs, using CSparse");
               numerics_printf_verbose(2,
@@ -4924,7 +4975,7 @@ int NM_LU_refine(NumericsMatrix* Ao, double* x, double tol, int max_iter, double
       case NM_SPARSE_BLOCK: /* sparse block -> triplet -> csc */
       case NM_SPARSE: {
         NSM_linear_solver_params* p = NSM_linearSolverParams(A);
-        switch (p->LDLT_solver) {
+        switch (nm_lu_solver(p)) {
 #ifdef WITH_MUMPS
           case NSM_MUMPS: {
             double* b = NV_calloc(vecsize);
@@ -5227,7 +5278,7 @@ int NM_gesv_expert(NumericsMatrix* A, double* b, unsigned keep) {
     case NM_SPARSE_BLOCK: /* sparse block -> triplet -> csc */
     case NM_SPARSE: {
       NSM_linear_solver_params* p = NSM_linearSolverParams(A);
-      switch (p->solver) {
+      switch (nm_gesv_solver(p)) {
         case NSM_CSPARSE:
           numerics_printf_verbose(2, "NM_gesv, using CSparse");
 
@@ -5557,7 +5608,7 @@ int NM_posv_expert(NumericsMatrix* A, double* b, unsigned keep) {
     case NM_SPARSE_BLOCK: /* sparse block -> triplet -> csc */
     case NM_SPARSE: {
       NSM_linear_solver_params* p = NSM_linearSolverParams(A);
-      switch (p->solver) {
+      switch (nm_cholesky_solver(p)) {
         case NSM_KLU: /* KLU, UMFPACK and SuperLU are LU only: CSparse */
         case NSM_UMFPACK:
         case NSM_SUPERLU:
@@ -5813,7 +5864,7 @@ int NM_Cholesky_factorize(NumericsMatrix* Ao) {
         NM_sparse_drop_other_factorization(A, 1);
         NSM_linear_solver_params* p = NSM_linearSolverParams(A);
         assert(!NM_internalData(A)->isCholeskyfactorized);
-        switch (p->solver) {
+        switch (nm_cholesky_solver(p)) {
           case NSM_KLU: /* KLU, UMFPACK and SuperLU are LU only: CSparse */
           case NSM_UMFPACK:
           case NSM_SUPERLU:
@@ -5971,7 +6022,7 @@ int NM_Cholesky_solve(NumericsMatrix* Ao, double* b, size_t nrhs) {
       case NM_SPARSE_BLOCK: /* sparse block -> triplet -> csc */
       case NM_SPARSE: {
         NSM_linear_solver_params* p = NSM_linearSolverParams(A);
-        switch (p->solver) {
+        switch (nm_cholesky_solver(p)) {
           case NSM_KLU: /* KLU, UMFPACK and SuperLU are LU only: CSparse */
           case NSM_UMFPACK:
           case NSM_SUPERLU:
@@ -6068,7 +6119,7 @@ int NM_Cholesky_solve_matrix_rhs(NumericsMatrix* Ao, NumericsMatrix* B) {
         case NM_SPARSE_BLOCK: /* sparse block -> triplet -> csc */
         case NM_SPARSE: {
           NSM_linear_solver_params* p = NSM_linearSolverParams(A);
-          switch (p->solver) {
+          switch (nm_cholesky_solver(p)) {
             case NSM_KLU: /* KLU, UMFPACK and SuperLU are LU only: CSparse */
             case NSM_UMFPACK:
             case NSM_SUPERLU:
@@ -6174,7 +6225,7 @@ int NM_LDLT_refactorize(NumericsMatrix* Ao) {
   NumericsMatrix* A = Ao->destructible;
   if (A->storageType == NM_SPARSE) {
     NSM_linear_solver_params* p = NSM_linearSolverParams(A);
-    if (p->linear_solver_data && p->dWork && p->LDLT_solver == NSM_CSPARSE &&
+    if (p->linear_solver_data && p->dWork && nm_ldlt_solver(p) == NSM_CSPARSE &&
         p->solver_free_hook == &NSM_clear_p && NM_internalData(A)->isLDLTfactorized) {
       const CS_INT info = CSparseMatrix_ldlt_refactorization(
           NM_csc(A), (CSparseMatrix_factors*)p->linear_solver_data);
@@ -6264,7 +6315,7 @@ int NM_LDLT_factorize(NumericsMatrix* Ao) {
         NM_sparse_drop_other_factorization(A, 2);
         NSM_linear_solver_params* p = NSM_linearSolverParams(A);
         assert(!NM_internalData(A)->isLDLTfactorized);
-        switch (p->LDLT_solver) {
+        switch (nm_ldlt_solver(p)) {
           case NSM_CSPARSE: {
             numerics_printf_verbose(2, "NM_LDLT_factorize, using SuiteSparse (LDL )");
 
@@ -6453,7 +6504,7 @@ int NM_LDLT_solve(NumericsMatrix* Ao, double* b, size_t nrhs) {
       case NM_SPARSE_BLOCK: /* sparse block -> triplet -> csc */
       case NM_SPARSE: {
         NSM_linear_solver_params* p = NSM_linearSolverParams(A);
-        switch (p->LDLT_solver) {
+        switch (nm_ldlt_solver(p)) {
           case NSM_CSPARSE: {
             numerics_printf_verbose(2, "NM_LDLT_solve, using SuiteSparse");
 
@@ -6549,7 +6600,7 @@ int NM_LDLT_refine(NumericsMatrix* Ao, double* x, double* b, size_t nrhs, double
       case NM_SPARSE_BLOCK: /* sparse block -> triplet -> csc */
       case NM_SPARSE: {
         NSM_linear_solver_params* p = NSM_linearSolverParams(A);
-        switch (p->LDLT_solver) {
+        switch (nm_ldlt_solver(p)) {
 #ifdef WITH_MA57
           case NSM_HSL: {
             LBL_Data* lbl = (LBL_Data*)p->linear_solver_data;

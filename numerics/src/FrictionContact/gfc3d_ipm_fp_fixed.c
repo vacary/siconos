@@ -579,7 +579,6 @@ void gfc3d_IPM_fixed(GlobalFrictionContactProblem* restrict problem, double* res
 
     NV_copy(m + nd, rhs, rhs_2);
 
-    NSM_linearSolverParams(J)->solver = NSM_HSL;
     NM_LDLT_solve(J, rhs, 1);
 
     NV_copy(m, rhs, d_globalVelocity);

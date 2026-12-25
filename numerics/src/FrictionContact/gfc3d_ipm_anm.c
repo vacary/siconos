@@ -1454,7 +1454,9 @@ void gfc3d_IPM_ANM(GlobalFrictionContactProblem* restrict problem, double* restr
                                                 : NM_copy_to_sparse(problem->M, DBL_EPSILON);
   md.H = (problem->H->storageType == NM_SPARSE) ? problem->H
                                                 : NM_copy_to_sparse(problem->H, DBL_EPSILON);
-  if (NSM_default_linear_solver() == NSM_MUMPS) {
+  /* MUMPS build: MUMPS on mesh-like problems, CSparse otherwise, unless the user chose the
+     default solver (NSM_default_linear_solver_is_explicit: kept) */
+  if (NSM_default_linear_solver() == NSM_MUMPS && !NSM_default_linear_solver_is_explicit()) {
     /* H^T (nd x m) for the mesh-like test, as the B of GFC3D_IPM_SNM */
     NumericsMatrix* Ht = NM_transpose(md.H);
     md.lu_solver = gfc3d_ipm_mesh_like(md.M, Ht) ? NSM_MUMPS : NSM_CSPARSE;

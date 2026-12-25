@@ -83,6 +83,7 @@
 #include "SolverOptions.h"
 #include "naming_conventions.h"
 #include "nonsmooth_newton_continuation.h"
+#include "nonsmooth_newton_factorization.h"  // for nonsmooth_newton_set_linear_solver
 #include "nonsmooth_newton_levenberg_marquardt.h"
 #include "numerics_errors.h"
 #include "numerics_verbose.h"
@@ -111,6 +112,7 @@ typedef struct {
   double* w;            /* work: M sigma + q */
   double* y;            /* work: sigma - rho v */
   int reuse;            /* PLASTICITY_NSN_NEWTON_FACTORIZATION_REUSE */
+  int linear_solver;    /* iparam PLASTICITY_NSN_LINEAR_SOLVER */
   int *el_row, *el_dim; /* rows 3e and dimension 3 of the elements (velocity matrix) */
 } NSNData;
 
@@ -258,6 +260,7 @@ static int nsn_velocity_direction(NSNData* d, const double* JP, const double* JP
           ? plasticity_velocity_matrix(s, nc, d->el_row, d->el_dim, NULL, DBL_EPSILON)
           : NULL;
   if (!info && n_v > 0 && m) {
+    plasticity_velocity_matrix_set_linear_solver(m, d->linear_solver);
     plasticity_velocity_matrix_fill(m, Zd, NULL, NULL);
     NM_gemv(1.0, s->B1, u, 0.0, r); /* B_1 D^{-1} Phi */
     info = plasticity_velocity_matrix_solve(m, r);
@@ -276,6 +279,7 @@ static int nsn_velocity_direction(NSNData* d, const double* JP, const double* JP
     NM_free(ZB2);
     NM_free(B1ZB2);
     NM_gemv(1.0, s->B1, u, 0.0, r); /* B_1 D^{-1} Phi */
+    nonsmooth_newton_set_linear_solver(K, d->linear_solver);
     info = NM_LU_solve(K, r, 1);
     for (int i = 0; i < n_v && !info; i++)
       if (!isfinite(r[i])) info = 1;
@@ -532,6 +536,7 @@ static void nsn_solve(PlasticityProblem* problem, double* stress, double* strain
       problem->schur && newton_system != PLASTICITY_NSN_NEWTON_SYSTEM_REDUCED;
   d.reuse = options->iparam[PLASTICITY_NSN_NEWTON_FACTORIZATION] ==
             PLASTICITY_NSN_NEWTON_FACTORIZATION_REUSE;
+  d.linear_solver = options->iparam[PLASTICITY_NSN_LINEAR_SOLVER];
   int n_velocity_failures = 0;
   double time_linear = 0.0;
 
@@ -677,6 +682,7 @@ static void nsn_solve(PlasticityProblem* problem, double* stress, double* strain
       if (!velocity_system || lu_info) {
         H = nsn_jacobian(&d, JP, JPRG);
         for (int i = 0; i < n; i++) dir[i] = -Phi[i];
+        nonsmooth_newton_set_linear_solver(H, d.linear_solver);
         lu_info = NM_LU_solve(NM_preserve(H), dir, 1);
       }
       for (int i = 0; i < n && !lu_info; i++)

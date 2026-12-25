@@ -227,8 +227,8 @@ enum PLASTICITY_NSN_IPARAM {
   PLASTICITY_NSN_LINESEARCH = 11,
   /** index in iparam to store the maximum number of iterations */
   PLASTICITY_NSN_LINESEARCH_MAX_ITER = 12,
-  /** index in iparam to set the linear solver used at each Newton iteration
-   cs_lusol or mumps */
+  /** index in iparam of the sparse linear solver of the Newton matrices of PLASTICITY_2D_NSN
+      and MIXED_NSN (see enum PLASTICITY_NSN_LINEAR_SOLVER; read since 2026-12-25) */
   PLASTICITY_NSN_LINEAR_SOLVER = 13,
   /** index in iparam to store the strategy for the hybrid solver */
   PLASTICITY_NSN_HYBRID_STRATEGY = 14,
@@ -244,9 +244,16 @@ enum PLASTICITY_NSN_IPARAM {
 
 };
 
+/** values of iparam[PLASTICITY_NSN_LINEAR_SOLVER]: 0 the default sparse solver
+    (NSM_default_linear_solver), otherwise 1 + the NSM_linear_solver id (an unavailable solver
+    keeps the default) */
 enum PLASTICITY_NSN_LINEAR_SOLVER {
-  PLASTICITY_NSN_USE_CSLUSOL = 0,
-  PLASTICITY_NSN_USE_MUMPS = 1
+  PLASTICITY_NSN_USE_DEFAULT_SOLVER = 0,
+  PLASTICITY_NSN_USE_CSPARSE = 1, /* 1 + NSM_CSPARSE */
+  PLASTICITY_NSN_USE_MUMPS = 2,   /* 1 + NSM_MUMPS */
+  PLASTICITY_NSN_USE_UMFPACK = 3, /* 1 + NSM_UMFPACK */
+  PLASTICITY_NSN_USE_SUPERLU = 5, /* 1 + NSM_SUPERLU */
+  PLASTICITY_NSN_USE_KLU = 8      /* 1 + NSM_KLU */
 };
 
 enum PLASTICITY_NSN_DPARAM {

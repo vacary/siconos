@@ -224,6 +224,11 @@ PYBIND11_MODULE(_numerics, m) {
         "Default sparse linear solver (set_default_linear_solver, environment variable "
         "SICONOS_SPARSE_LINEAR_SOLVER, or the compile-time default)");
   m.def(
+      "default_linear_solver_is_explicit",
+      []() { return NSM_default_linear_solver_is_explicit() != 0; },
+      "True if the default sparse linear solver was chosen (set_default_linear_solver or "
+      "SICONOS_SPARSE_LINEAR_SOLVER): the solvers then keep it for their Newton matrices");
+  m.def(
       "linear_solver_is_available",
       [](NSM_linear_solver solver) { return NSM_linear_solver_is_available(solver) != 0; },
       py::arg("solver"), "True if the sparse linear solver is built in numerics");

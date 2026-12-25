@@ -129,6 +129,9 @@ enum SICONOS_MIXED_NSN_IPARAM {
   SICONOS_MIXED_NSN_IPARAM_RHO_STRATEGY = 9,
   /** largest number of steps of the line searches (default 30) */
   SICONOS_MIXED_NSN_IPARAM_LINESEARCH_MAX_ITER = 12,
+  /** sparse linear solver of the Newton matrices: 0 the default solver, otherwise 1 + the
+      NSM_linear_solver id (values of PLASTICITY_NSN_LINEAR_SOLVER, same index) */
+  SICONOS_MIXED_NSN_IPARAM_LINEAR_SOLVER = 13,
   /** linear system of the Newton steps (SICONOS_MIXED_NSN_NEWTON_SYSTEM_ENUM) */
   SICONOS_MIXED_NSN_IPARAM_NEWTON_SYSTEM = 20,
   /** continuation on q when the first solve fails (1, default: on; 0: off), see

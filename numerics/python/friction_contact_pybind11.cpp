@@ -1470,6 +1470,7 @@ void wrap_friction_contact(py::module_& m, py::module_& params, py::module_& sol
   py::enum_<SICONOS_FC3D_NSN_LINEAR_SOLVER>(params, "SICONOS_FC3D_NSN_LINEAR_SOLVER_enum")
       .value("SICONOS_FRICTION_3D_NSN_USE_CSLUSOL", SICONOS_FRICTION_3D_NSN_USE_CSLUSOL)
       .value("SICONOS_FRICTION_3D_NSN_USE_MUMPS", SICONOS_FRICTION_3D_NSN_USE_MUMPS)
+      .value("SICONOS_FRICTION_3D_NSN_USE_AUTO", SICONOS_FRICTION_3D_NSN_USE_AUTO)
       .export_values();
 
   py::enum_<SICONOS_FRICTION_3D_NSN_DPARAM>(params, "SICONOS_FRICTION_3D_NSN_DPARAM_enum")

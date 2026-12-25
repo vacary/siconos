@@ -549,9 +549,10 @@ static void gfc3d_ipm_fp_schur_factorize(gfc3d_IPM_workspace* ws, NumericsMatrix
     if (p) p->solver = p->LDLT_solver = NSM_MUMPS;
     return;
   }
-  if (mode == SICONOS_FRICTION_3D_IPM_NEWTON_FACTORIZATION_AUTO) {
+  if (mode == SICONOS_FRICTION_3D_IPM_NEWTON_FACTORIZATION_AUTO &&
+      !NSM_default_linear_solver_is_explicit()) {
     /* not mesh-like: LDL^T of CSparse even when MUMPS is the default sparse solver of the
-       build (1.6 times faster on Spheres) */
+       build (1.6 times faster on Spheres); a default chosen by the user is kept */
     NSM_linear_solver_params* p = NSM_linearSolverParams(JR);
     if (p) p->LDLT_solver = NSM_CSPARSE;
   }
@@ -1435,7 +1436,6 @@ static void gfc3d_ipm_predictor_2x2_qp2(gfc3d_IPM_workspace* ws) {
 
       NV_copy(m + nd, r_rhs, r_rhs_2);
 
-      NSM_linearSolverParams(JR)->solver = NSM_HSL;
       NM_LDLT_solve(JR, r_rhs, 1);
 
       NV_copy(m, r_rhs, d_globalVelocity);
@@ -1859,7 +1859,6 @@ static void gfc3d_ipm_predictor_1x1_qph(gfc3d_IPM_workspace* ws) {
 
       /* NM_Cholesky_solve(JR, sr_rhs, 1); */
 
-      NSM_linearSolverParams(JR)->solver = NSM_HSL;
       NM_LDLT_solve(JR, sr_rhs, 1);
 
       QNTpz(velocity, reaction, sr_rhs, nd, n, d_reaction);
@@ -2648,7 +2647,6 @@ static void gfc3d_ipm_corrector_2x2_qp2(gfc3d_IPM_workspace* ws) {
       double* rhs_tmp = NV_calloc(m + nd);
       NV_copy(m + nd, r_rhs_2, rhs_tmp);
 
-      NSM_linearSolverParams(JR)->solver = NSM_HSL;
       NM_LDLT_solve(JR, r_rhs_2, 1);
 
       NV_copy(m, r_rhs_2, d_globalVelocity);

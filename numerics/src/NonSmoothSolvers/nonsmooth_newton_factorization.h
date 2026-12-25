@@ -52,6 +52,14 @@ NumericsMatrix* nonsmooth_newton_factorize(NonsmoothNewtonFactorization* fz,
 /** Free the data of fz and zero it */
 void nonsmooth_newton_factorization_free(NonsmoothNewtonFactorization* fz);
 
+/** Linear solver of a sparse Newton matrix from the value of a solver option (plasticity
+ *  and mixed NSN, iparam PLASTICITY_NSN_LINEAR_SOLVER): 0 keeps the solver of A (the default
+ *  sparse solver), s + 1 selects the NSM_linear_solver s when it is built (otherwise
+ *  unchanged, with a message at verbose 1). Factors of another solver held by A are freed.
+ *  \param A the matrix (nothing is done if it is not NM_SPARSE)
+ *  \param option the value of the option */
+void nonsmooth_newton_set_linear_solver(NumericsMatrix* A, int option);
+
 #if defined(__cplusplus) && !defined(BUILD_AS_CPP)
 }
 #endif

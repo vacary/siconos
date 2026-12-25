@@ -672,9 +672,15 @@ enum SICONOS_FRICTION_3D_NSN_NEWTON_FACTORIZATION {
   SICONOS_FRICTION_3D_NSN_NEWTON_FACTORIZATION_KLU_REFACTORIZE = 1
 };
 
+/** linear solver of the Newton matrices of the fc3d NSN solvers (AW + B) */
 enum SICONOS_FC3D_NSN_LINEAR_SOLVER {
+  /** CSparse */
   SICONOS_FRICTION_3D_NSN_USE_CSLUSOL = 0,
-  SICONOS_FRICTION_3D_NSN_USE_MUMPS = 1
+  /** MUMPS */
+  SICONOS_FRICTION_3D_NSN_USE_MUMPS = 1,
+  /** default (since 2026-12-25): CSparse, or the default sparse solver when it was chosen by
+      the user (NSM_default_linear_solver_is_explicit) */
+  SICONOS_FRICTION_3D_NSN_USE_AUTO = 2
 };
 
 enum SICONOS_FRICTION_3D_NSN_DPARAM {

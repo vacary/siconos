@@ -998,6 +998,9 @@ int gfc3d_ipm_use_mumps(SolverOptions* options, NumericsMatrix* M, NumericsMatri
       mode != SICONOS_FRICTION_3D_IPM_NEWTON_FACTORIZATION_AUTO)
     return 0;
   if (!NSM_linear_solver_is_available(NSM_MUMPS)) return 0;
-  return mode == SICONOS_FRICTION_3D_IPM_NEWTON_FACTORIZATION_MUMPS ||
-         gfc3d_ipm_mesh_like(M, B);
+  if (mode == SICONOS_FRICTION_3D_IPM_NEWTON_FACTORIZATION_MUMPS) return 1;
+  /* AUTO: a default chosen by the user (SICONOS_SPARSE_LINEAR_SOLVER,
+     NSM_set_default_linear_solver) is kept, MUMPS if it is MUMPS (since 2026-12-25) */
+  if (NSM_default_linear_solver_is_explicit()) return NSM_default_linear_solver() == NSM_MUMPS;
+  return gfc3d_ipm_mesh_like(M, B);
 }

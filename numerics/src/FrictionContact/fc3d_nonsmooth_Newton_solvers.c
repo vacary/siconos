@@ -502,6 +502,14 @@ void fc3d_nonsmooth_Newton_solvers_solve(fc3d_nonsmooth_Newton_solvers* equation
         NSM_linearSolverParams(AWpB)->solver = NSM_MUMPS;
         break;
       }
+      case SICONOS_FRICTION_3D_NSN_USE_AUTO: {
+        /* CSparse (faster than MUMPS on these small matrices), or the default chosen by the
+           user */
+        NSM_linearSolverParams(AWpB)->solver = NSM_default_linear_solver_is_explicit()
+                                                   ? NSM_default_linear_solver()
+                                                   : NSM_CSPARSE;
+        break;
+      }
       default: {
         *info =
             numerics_error("fc3d_nonsmooth_Newton_solvers_solve", "Unknown linear solver.\n");

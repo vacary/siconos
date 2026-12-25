@@ -23,6 +23,7 @@
 
 #include "NonSmoothDrivers.h"
 #include "NumericsMatrix.h"
+#include "NumericsSparseMatrix.h"
 #include "NumericsVerbose.h"
 #include "PlasticityProblem.h"
 #include "Plasticity_options.h"
@@ -100,22 +101,30 @@ static int test_file_system(const char* filename, int globalization, int velocit
   if (velocity) {
     /* the same problem solved again from zero: with the pattern and the factorization kept in
        the Schur structure by the first solve (PLASTICITY_NSN_NEWTON_FACTORIZATION_REUSE),
-       then with a new factorization at each iteration; same stresses */
+       then with a new factorization at each iteration, then with the factorization kept and
+       another sparse solver (iparam PLASTICITY_NSN_LINEAR_SOLVER: KLU, or CSparse when KLU is
+       the default; the kept factors of the first solver are dropped); same stresses */
     double* stress2 = (double*)calloc((size_t)n, sizeof(double));
     double scale = 0., diff = 0.;
     for (int i = 0; i < n; i++) scale = fmax(scale, fabs(stress[i]));
-    for (int k = 0; k < 2; k++) {
+    const int other_solver =
+        (NSM_linear_solver_is_available(NSM_KLU) && NSM_default_linear_solver() != NSM_KLU)
+            ? PLASTICITY_NSN_USE_KLU
+            : PLASTICITY_NSN_USE_CSPARSE;
+    for (int k = 0; k < 3; k++) {
       for (int i = 0; i < n; i++) stress2[i] = w[i] = 0.;
       options->iparam[PLASTICITY_NSN_NEWTON_FACTORIZATION] =
-          k ? PLASTICITY_NSN_NEWTON_FACTORIZATION_NEW
-            : PLASTICITY_NSN_NEWTON_FACTORIZATION_REUSE;
+          k == 1 ? PLASTICITY_NSN_NEWTON_FACTORIZATION_NEW
+                 : PLASTICITY_NSN_NEWTON_FACTORIZATION_REUSE;
+      options->iparam[PLASTICITY_NSN_LINEAR_SOLVER] =
+          k == 2 ? other_solver : PLASTICITY_NSN_USE_DEFAULT_SOLVER;
       int info2 = plasticity_2d_driver(problem, stress2, w, options);
       for (int i = 0; i < n; i++) diff = fmax(diff, fabs(stress2[i] - stress[i]));
       failed += info2 != 0;
     }
     printf(
-        "%-50s %-8s %-8s same stresses after a second solve (kept factorization) and a new "
-        "factorization: max difference %.2e (scale %.2e)\n",
+        "%-50s %-8s %-8s same stresses after a second solve (kept factorization), a new "
+        "factorization and another sparse solver: max difference %.2e (scale %.2e)\n",
         filename, "", "", diff, scale);
     failed += diff > 1e-6 * (scale > 0. ? scale : 1.);
     free(stress2);

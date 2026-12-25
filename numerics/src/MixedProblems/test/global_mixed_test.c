@@ -30,6 +30,7 @@
 #include "MixedProblems_options.h"
 #include "NonSmoothDrivers.h"
 #include "NumericsMatrix.h"
+#include "NumericsSparseMatrix.h"
 #include "NumericsVector.h"
 #include "NumericsVerbose.h"
 #include "Plasticity_options.h"
@@ -130,6 +131,8 @@ static double rel_diff(int n, const double* a, const double* b) {
 static int continuation = 1; /* SICONOS_MIXED_NSN_IPARAM_CONTINUATION of the options */
 /* SICONOS_MIXED_NSN_IPARAM_NEWTON_FACTORIZATION of the options */
 static int factorization = SICONOS_MIXED_NSN_NEWTON_FACTORIZATION_REUSE;
+/* SICONOS_MIXED_NSN_IPARAM_LINEAR_SOLVER of the options (0: default sparse solver) */
+static int linear_solver = PLASTICITY_NSN_USE_DEFAULT_SOLVER;
 
 static SolverOptions* options_of(int newton_system) {
   SolverOptions* options = solver_options_create(SICONOS_MIXED_NSN);
@@ -138,6 +141,7 @@ static SolverOptions* options_of(int newton_system) {
   options->iparam[SICONOS_MIXED_NSN_IPARAM_NEWTON_SYSTEM] = newton_system;
   options->iparam[SICONOS_MIXED_NSN_IPARAM_CONTINUATION] = continuation;
   options->iparam[SICONOS_MIXED_NSN_IPARAM_NEWTON_FACTORIZATION] = factorization;
+  options->iparam[SICONOS_MIXED_NSN_IPARAM_LINEAR_SOLVER] = linear_solver;
   return options;
 }
 
@@ -217,6 +221,17 @@ static int test_block(void) {
   factorization = SICONOS_MIXED_NSN_NEWTON_FACTORIZATION_REUSE;
   d = rel_diff(s.m, s.y, t.y);
   printf("  y fixed pattern vs new factorization: %.1e\n", d);
+  fail |= !(d < 1e-8);
+  /* another sparse solver for the Newton matrices (KLU, or CSparse when KLU is the default) */
+  linear_solver =
+      (NSM_linear_solver_is_available(NSM_KLU) && NSM_default_linear_solver() != NSM_KLU)
+          ? PLASTICITY_NSN_USE_KLU
+          : PLASTICITY_NSN_USE_CSPARSE;
+  fail |= solve(p, &t, SICONOS_MIXED_NSN_NEWTON_SYSTEM_VELOCITY,
+                "SICONOS_MIXED_NSN, Newton on the velocities, other sparse solver");
+  linear_solver = PLASTICITY_NSN_USE_DEFAULT_SOLVER;
+  d = rel_diff(s.m, s.y, t.y);
+  printf("  y default vs other sparse solver: %.1e\n", d);
   fail |= !(d < 1e-8);
 
   /* write / read */

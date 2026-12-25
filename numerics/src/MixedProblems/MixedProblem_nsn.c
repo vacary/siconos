@@ -89,6 +89,7 @@
 #include "SolverOptions.h"
 #include "naming_conventions.h"
 #include "nonsmooth_newton_continuation.h"
+#include "nonsmooth_newton_factorization.h"  // for nonsmooth_newton_set_linear_solver
 #include "nonsmooth_newton_levenberg_marquardt.h"
 #include "numerics_errors.h"
 #include "numerics_verbose.h"
@@ -187,9 +188,10 @@ typedef struct {
   NumericsMatrix* M; /* sparse copy (or problem->M if already sparse) */
   int n, ne;
   Element* el;
-  double* rho; /* per element */
-  double* w;   /* work: M z + q */
-  int reuse;   /* SICONOS_MIXED_NSN_NEWTON_FACTORIZATION_REUSE */
+  double* rho;       /* per element */
+  double* w;         /* work: M z + q */
+  int reuse;         /* SICONOS_MIXED_NSN_NEWTON_FACTORIZATION_REUSE */
+  int linear_solver; /* iparam SICONOS_MIXED_NSN_IPARAM_LINEAR_SOLVER */
   /* elements for the fixed pattern: first row, dimension, kept (frictional contacts:
      C_e = 0) in the bordered system; n_kept: number of kept unknowns */
   int *el_row, *el_dim, *el_kept, n_kept;
@@ -448,6 +450,7 @@ static int nsn_velocity_direction(NSNData* d, const double* JP, const double* JP
     }
     NM_gemv(1.0, s->B1, u, 0.0, rhs);
   }
+  nonsmooth_newton_set_linear_solver(K, d->linear_solver);
   int info = (m == 0) ? 0 : (mk > 0) ? nsn_bordered_solve(K, rhs) : NM_LU_solve(K, rhs, 1);
   for (int i = 0; i < m && !info; i++)
     if (!isfinite(rhs[i])) info = 1;
@@ -541,6 +544,7 @@ static int nsn_velocity_direction_fixed(NSNData* d, const double* JP, const doub
                                    d->n_kept > 0 ? MIXED_NSN_BORDERED_PIVOT_TOL : DBL_EPSILON);
     if (!m) info = 2;
   }
+  if (!info) plasticity_velocity_matrix_set_linear_solver(m, d->linear_solver);
   if (!info) {
     int size = plasticity_velocity_matrix_size(m);
     double* u = NV_calloc(n); /* D^-1 Phi (eliminated) */
@@ -830,6 +834,7 @@ static void nsn_solve(MixedProblem* problem, double* z, double* w, int* info,
   int n_velocity_failures = 0, max_kept = 0, n_fixed_failures = 0;
   d.reuse = options->iparam[SICONOS_MIXED_NSN_IPARAM_NEWTON_FACTORIZATION] ==
             SICONOS_MIXED_NSN_NEWTON_FACTORIZATION_REUSE;
+  d.linear_solver = options->iparam[SICONOS_MIXED_NSN_IPARAM_LINEAR_SOLVER];
   size_t ne1 = (size_t)(ne > 0 ? ne : 1);
   d.el_row = (int*)malloc(ne1 * sizeof(int));
   d.el_dim = (int*)malloc(ne1 * sizeof(int));
@@ -955,6 +960,7 @@ static void nsn_solve(MixedProblem* problem, double* z, double* w, int* info,
       if (!velocity_system || lu_info) {
         H = nsn_jacobian(&d, JP, JPRG);
         for (int i = 0; i < n; i++) dir[i] = -Phi[i];
+        nonsmooth_newton_set_linear_solver(H, d.linear_solver);
         lu_info = NM_LU_solve(NM_preserve(H), dir, 1);
       }
       for (int i = 0; i < n && !lu_info; i++)

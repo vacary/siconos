@@ -15,10 +15,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "CSparseMatrix.h"         // for CSparseMatrix, cs_*, CSparseMatrix_factors
-#include "NumericsMatrix.h"        // for NM_csc, NM_LU_refactorize, NM_LU_solve
-#include "NumericsSparseMatrix.h"  // for NSM_linearSolverParams, NSM_CSPARSE
-#include "NumericsVector.h"        // for NV_alloc, NV_memcpy...
+#include "CSparseMatrix.h"                   // for CSparseMatrix, cs_*, CSparseMatrix_factors
+#include "NumericsMatrix.h"                  // for NM_csc, NM_LU_refactorize, NM_LU_solve
+#include "NumericsSparseMatrix.h"            // for NSM_linearSolverParams, NSM_CSPARSE
+#include "NumericsVector.h"                  // for NV_alloc, NV_memcpy...
+#include "nonsmooth_newton_factorization.h"  // for nonsmooth_newton_set_linear_solver
 
 struct PlasticityVelocityMatrix {
   const NumericsMatrix *A, *B1, *B2; /* the structure it was built for */
@@ -285,6 +286,10 @@ PlasticityVelocityMatrix* plasticity_velocity_matrix(PlasticitySchurStructure* s
 }
 
 int plasticity_velocity_matrix_size(const PlasticityVelocityMatrix* m) { return m->size; }
+
+void plasticity_velocity_matrix_set_linear_solver(PlasticityVelocityMatrix* m, int option) {
+  if (m) nonsmooth_newton_set_linear_solver(m->K, option);
+}
 
 int plasticity_velocity_matrix_kept_position(const PlasticityVelocityMatrix* m, int e) {
   return m->kpos[e];

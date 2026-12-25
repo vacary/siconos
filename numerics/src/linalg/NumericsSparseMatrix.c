@@ -344,16 +344,17 @@ void NSM_copy(NumericsSparseMatrix* A, NumericsSparseMatrix* B) {
  * call of NSM_default_linear_solver, by the environment variable
  * SICONOS_SPARSE_LINEAR_SOLVER, else the compile-time default; -1: not chosen yet */
 static int nsm_default_solver = -1;
+/* 1: chosen by NSM_set_default_linear_solver or SICONOS_SPARSE_LINEAR_SOLVER (the solvers then
+ * do not replace it by their own choice, NSM_default_linear_solver_is_explicit) */
+static int nsm_default_explicit = 0;
 
+/* SuperLU_MT and MKL PARDISO provide NM_gesv_expert only: not compile-time defaults (before
+ * 2026-12-25 they were, and every NM_LU_* / NM_Cholesky_* call failed) */
 static NSM_linear_solver nsm_compile_time_default(void) {
 #if defined(WITH_MUMPS)
   return NSM_MUMPS;
 #elif defined(WITH_SUPERLU)
   return NSM_SUPERLU;
-#elif defined(WITH_SUPERLU_MT)
-  return NSM_SUPERLU_MT;
-#elif defined(WITH_MKL_PARDISO)
-  return NSM_MKL_PARDISO;
 #else
   return NSM_CSPARSE;
 #endif
@@ -430,7 +431,13 @@ int NSM_set_default_linear_solver(NSM_linear_solver solver) {
     return 1;
   }
   nsm_default_solver = (int)solver;
+  nsm_default_explicit = 1;
   return 0;
+}
+
+int NSM_default_linear_solver_is_explicit(void) {
+  NSM_default_linear_solver(); /* reads SICONOS_SPARSE_LINEAR_SOLVER at the first call */
+  return nsm_default_explicit;
 }
 
 NSM_linear_solver NSM_default_linear_solver(void) {
@@ -444,8 +451,10 @@ NSM_linear_solver NSM_default_linear_solver(void) {
                          "SICONOS_SPARSE_LINEAR_SOLVER=%s: unknown or not available "
                          "in this build, %s used",
                          env, NSM_linear_solver_name(nsm_compile_time_default()));
-      else
+      else {
         nsm_default_solver = (int)solver;
+        nsm_default_explicit = 1;
+      }
     }
   }
   return (NSM_linear_solver)nsm_default_solver;
@@ -455,16 +464,14 @@ NSM_linear_solver_params* NSM_linearSolverParams_new(void) {
   NSM_linear_solver_params* p =
       (NSM_linear_solver_params*)malloc(sizeof(NSM_linear_solver_params));
 
-  /* CSparse unless MUMPS, SuperLU or MKL PARDISO are built, or another solver is chosen with
+  /* CSparse unless MUMPS or SuperLU are built, or another solver is chosen with
    * NSM_set_default_linear_solver / SICONOS_SPARSE_LINEAR_SOLVER */
   p->solver = NSM_default_linear_solver();
 
-  /* KLU, UMFPACK and SuperLU are LU only (the Cholesky / posv functions fall back to CSparse
-   * for them) */
-  p->LDLT_solver =
-      (p->solver == NSM_KLU || p->solver == NSM_SUPERLU || p->solver == NSM_UMFPACK)
-          ? NSM_CSPARSE
-          : p->solver;
+  /* LDL^T: MA57 (HSL) when built, MUMPS when it is the solver, CSparse otherwise (the other
+   * solvers are LU only; the factorizations fall back to CSparse for an operation that the
+   * chosen solver does not provide) */
+  p->LDLT_solver = p->solver == NSM_MUMPS ? NSM_MUMPS : NSM_CSPARSE;
 #if defined(WITH_MA57)
   p->LDLT_solver = NSM_HSL;
 #endif

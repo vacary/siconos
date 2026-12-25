@@ -56,6 +56,8 @@ def test_default_linear_solver():
             assert sn.default_linear_solver() == solver
     sn.set_default_linear_solver("CSparse")
     assert sn.default_linear_solver() == sn.SparseLinearSolver.CSPARSE
+    # chosen by the user: the solvers keep it for their Newton matrices
+    assert sn.default_linear_solver_is_explicit()
     with pytest.raises(ValueError):
         sn.set_default_linear_solver("unknown")
     sn.set_default_linear_solver(initial)

@@ -882,9 +882,12 @@ static int gfc3d_ipm_snm_new_factorization(gfc3d_IPM_SNM_workspace* ws, Numerics
      KLU, 148 s with CSparse) */
   const int noscal = ws->options->iparam[SICONOS_FRICTION_3D_IPM_IPARAM_LS_FORM] ==
                      SICONOS_FRICTION_3D_IPM_IPARAM_LS_4X4_NOSCAL;
+  /* AUTO keeps a default solver chosen by the user (NSM_default_linear_solver_is_explicit) */
+  const int automatic = mode == SICONOS_FRICTION_3D_IPM_NEWTON_FACTORIZATION_AUTO &&
+                        !NSM_default_linear_solver_is_explicit();
   if ((mode == SICONOS_FRICTION_3D_IPM_NEWTON_FACTORIZATION_KLU_REFACTORIZE ||
-       (noscal && (mode == SICONOS_FRICTION_3D_IPM_NEWTON_FACTORIZATION_AUTO ||
-                   mode == SICONOS_FRICTION_3D_IPM_NEWTON_FACTORIZATION_MUMPS))) &&
+       (noscal &&
+        (automatic || mode == SICONOS_FRICTION_3D_IPM_NEWTON_FACTORIZATION_MUMPS))) &&
       NSM_linear_solver_is_available(NSM_KLU))
     p->solver = NSM_KLU;
   return NM_LU_factorize(J);
