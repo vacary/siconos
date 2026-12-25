@@ -601,6 +601,38 @@ void siconos::nonsmooth_formulations::OSNSMatrix::fillHtrans(
           auto pos_ds2 = indexSet.properties(*ui).target_pos;
 
           pos = indexSet.properties(*ui).absolute_position;
+
+          // contact matrix given by its nonzero columns (LagrangianR::contactMatrixColumns)
+          {
+            const std::vector<siconos::algebra::Index>* columns = nullptr;
+            auto lagr = std::dynamic_pointer_cast<modeling::LagrangianR>(inter.relation());
+            const siconos::algebra::SiconosMatrix* C =
+                lagr ? lagr->contactMatrixColumns(columns) : nullptr;
+            if (C) {
+              bool last = false;
+              auto p_ds = posBlock;
+              for (auto ds = ds1; !last; ds = ds2, p_ds = pos_ds2) {
+                last = (ds == ds2);
+                auto size_ds = static_cast<siconos::algebra::Index>(ds->dimension());
+                auto abs_ds = DSG.properties(DSG.descriptor(ds)).absolute_position;
+                // the velocity boundary conditions remove the constrained columns
+                std::vector<bool> removed(size_ds, false);
+                auto sods = dynamic_cast<siconos::modeling::SecondOrderDS*>(ds.get());
+                if (sods && sods->boundaryConditions())
+                  for (auto idcol : sods->boundaryConditions()->velocityIndices())
+                    removed[idcol] = true;
+                for (std::size_t j = 0; j < columns->size(); j++) {
+                  auto c = (*columns)[j] - p_ds;
+                  if (c < 0 || c >= size_ds || removed[c]) continue;
+                  for (siconos::algebra::Index i = 0;
+                       i < static_cast<siconos::algebra::Index>(sizeY); i++)
+                    CSparseMatrix_zentry(Htriplet, pos + i, abs_ds + c, (*C)(i, j),
+                                         std::numeric_limits<double>::epsilon());
+                }
+              }
+              continue;
+            }
+          }
           siconos::algebra::Index stressPos = 0;  // StressLinearTIR: stresses of ds1, ds2
           for (auto ds = ds1; !endl; ds = ds2, posBlock = pos_ds2) {
             endl = (ds == ds2);

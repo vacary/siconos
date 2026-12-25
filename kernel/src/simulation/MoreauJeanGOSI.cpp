@@ -25,6 +25,35 @@
 // #define DEBUG_WHERE_MESSAGES
 #include "siconos_debug.h"
 
+void siconos::integrators::MoreauJeanGOSI::initializeIterationMatrix(
+    double time, std::shared_ptr<siconos::modeling::SecondOrderDS> ds) const {
+  auto lstids = std::dynamic_pointer_cast<siconos::modeling::LagrangianSparseLinearTIDS>(ds);
+  if (!lstids || lstids->boundaryConditions()) {
+    MoreauJeanOSI::initializeIterationMatrix(time, ds);
+    return;
+  }
+  if (!(checkOSI(_dynamicalSystemsGraph->descriptor(ds))))
+    THROW_EXCEPTION(
+        "siconos::integrators::MoreauJeanGOSI::initializeIterationMatrix(t,ds) - ds does not "
+        "belong to the OSI.");
+  auto& props = _dynamicalSystemsGraph->properties(_dynamicalSystemsGraph->descriptor(ds));
+  assert(!props.iterationMatrix && !props.iterationMatrixSparse);
+  const double h = simulation()->timeStep();
+  auto ndof = static_cast<siconos::algebra::Index>(lstids->dimension());
+  std::shared_ptr<siconos::algebra::SiconosSparseMatrix> W;
+  if (lstids->hasMass()) {
+    W = std::make_shared<siconos::algebra::SiconosSparseMatrix>(lstids->mass());
+  } else {
+    W = std::make_shared<siconos::algebra::SiconosSparseMatrix>(ndof, ndof);
+    W->setIdentity();
+  }
+  if (lstids->hasDampingMatrix()) *W += (h * _theta) * lstids->dampingMatrix();
+  if (lstids->hasStiffnessMatrix())
+    *W += (h * h * _theta * _theta) * lstids->stiffnessMatrix();
+  W->makeCompressed();
+  props.iterationMatrixSparse = W;
+}
+
 double siconos::integrators::MoreauJeanGOSI::computeResidu() {
   DEBUG_PRINT("\nsiconos::integrators::MoreauJeanGOSI::computeResidu(), start\n");
   // This function is used to compute the residu for each "MoreauJeanGOSI-discretized"
@@ -200,10 +229,11 @@ double siconos::integrators::MoreauJeanGOSI::computeResidu() {
       auto& free_rhs = *ds_work_vectors[tools::enum_to_index(wk_ds::vfree)];
       // --- ResiduFree computation Equation (1) ---
       residu.setZero();
-      auto& iterationMatrix = *_dynamicalSystemsGraph->properties(*dsi).iterationMatrix;
-
       const auto& vold = lltids->velocityMemory().getSiconosVector(0);  // vi
-      free_rhs = iterationMatrix * vold;
+      if (auto Ws = _dynamicalSystemsGraph->properties(*dsi).iterationMatrixSparse)
+        free_rhs = *Ws * vold;  // sparse W (initializeIterationMatrix)
+      else
+        free_rhs = *_dynamicalSystemsGraph->properties(*dsi).iterationMatrix * vold;
 
       // -- No need to update W --
       //    auto v = d->velocity();  // v = v_k,i+1
@@ -494,6 +524,9 @@ void siconos::integrators::MoreauJeanGOSI::display() const {
       std::cout << "--> W of dynamical system number " << ds->number() << ": " << "\n";
       if (_dynamicalSystemsGraph->properties(*dsi).iterationMatrix)
         siconos::algebra::print(*_dynamicalSystemsGraph->properties(*dsi).iterationMatrix);
+      else if (auto Ws = _dynamicalSystemsGraph->properties(*dsi).iterationMatrixSparse)
+        std::cout << "sparse, " << Ws->rows() << " x " << Ws->cols() << ", " << Ws->nonZeros()
+                  << " nonzeros\n";
       else
         std::cout << "-> nullptr" << "\n";
       std::cout << "--> and corresponding theta is: " << _theta << "\n";

@@ -131,6 +131,20 @@ void siconos::modeling::LagrangianScleronomousR::computeOutput(
   } else {
     computeContactMatrix(*ds_vars[tools::enum_to_index(ds_var::q0)]);
 
+    // H given by its nonzero columns (no dense H): y = C v(columns)
+    const std::vector<siconos::algebra::Index>* columns = nullptr;
+    if (!contactMatrix_view_) {
+      auto C = contactMatrixColumns(columns);
+      if (!C || derivativeNumber != 1)
+        THROW_EXCEPTION(
+            "siconos::modeling::LagrangianScleronomousR::computeOutput: no dense contact "
+            "matrix, and no column form (contactMatrixColumns) or derivativeNumber != 1");
+      const auto& v = *ds_vars[tools::enum_to_index(ds_var::q1)];
+      y.setZero();
+      for (std::size_t j = 0; j < columns->size(); j++) y += C->col(j) * v((*columns)[j]);
+      return;
+    }
+
     if (derivativeNumber == 1) {
       siconos::algebra::matrixBlockVector_prod(*contactMatrix_view_,
                                                *ds_vars[tools::enum_to_index(ds_var::q1)], y);
@@ -164,6 +178,19 @@ void siconos::modeling::LagrangianScleronomousR::computeInput(
   // get lambda of the concerned interaction
   auto& lambda = *inter.lambda(level);
   DEBUG_EXPR(siconos::algebra::print(lambda););
+  // H given by its nonzero columns (no dense H): p(columns) += C^T lambda
+  if (!contactMatrix_view_) {
+    const std::vector<siconos::algebra::Index>* columns = nullptr;
+    auto C = contactMatrixColumns(columns);
+    if (!C)
+      THROW_EXCEPTION(
+          "siconos::modeling::LagrangianScleronomousR::computeInput: no dense contact "
+          "matrix and no column form (contactMatrixColumns)");
+    auto& p = *ds_vars[tools::enum_to_index(ds_var::p0) + level];
+    for (std::size_t j = 0; j < columns->size(); j++)
+      p((*columns)[j]) += C->col(j).dot(lambda);
+    return;
+  }
   // data[name] += trans(G) * lambda
   siconos::algebra::transposeMatrixVector_prod_toBlock(
       lambda, *contactMatrix_view_, *ds_vars[tools::enum_to_index(ds_var::p0) + level], false);

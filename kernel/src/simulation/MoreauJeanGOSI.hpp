@@ -50,6 +50,13 @@ class MoreauJeanGOSI : public MoreauJeanOSI {
    */
   virtual double computeResidu() override;
 
+  /** iteration matrix W = M + h theta C + h^2 theta^2 K: for a LagrangianSparseLinearTIDS
+   *  (without boundary conditions), W is kept sparse (iterationMatrixSparse, no dense W and
+   *  no LU factorization: the global problem uses W itself); the other systems as
+   *  MoreauJeanOSI */
+  void initializeIterationMatrix(
+      double time, std::shared_ptr<siconos::modeling::SecondOrderDS> ds) const override;
+
   /** Perform the integration of the dynamical systems linked to this integrator
    *  without taking into account the nonsmooth input (_r or _p)
    */

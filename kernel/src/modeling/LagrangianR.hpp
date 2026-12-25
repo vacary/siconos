@@ -11,6 +11,8 @@
 #ifndef LAGRANGIANRELATION_H
 #define LAGRANGIANRELATION_H
 
+#include <vector>
+
 #include "Relation.hpp"
 #include "RelationCompatibility.hpp"
 
@@ -116,6 +118,23 @@ class LagrangianR : public Relation {
    */
   virtual const siconos::algebra::SiconosMatrix* contactMatrixColumnBlock(
       siconos::algebra::Index& first) const {
+    return nullptr;
+  }
+
+  /** contact matrix given by its nonzero columns, at any positions: \f$ H(:, c_j) = C(:, j)
+   *  \f$ for the indices \f$ c_j \f$ in columns, the other columns of H are zero (indices
+   *  relative to the variables the relation acts on: ds1, then ds2). For relations whose H
+   *  has a few nonzero columns scattered among many variables (e.g. a node to edge contact
+   *  in a finite element solid: 6 columns among all the dofs). Such a relation may store no
+   *  dense H (hasContactMatrix() false): OSNSMatrix::fillHtrans inserts only C, and
+   *  LagrangianScleronomousR::computeOutput / computeInput use C.
+   *
+   *  @param[out] columns indices of the nonzero columns (valid while the relation is)
+   *  @return C (size of the interaction x columns->size()), or nullptr when H is not given
+   *  this way (default)
+   */
+  virtual const siconos::algebra::SiconosMatrix* contactMatrixColumns(
+      const std::vector<siconos::algebra::Index>*& columns) const {
     return nullptr;
   }
 
