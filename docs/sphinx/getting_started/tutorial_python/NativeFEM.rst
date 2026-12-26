@@ -54,12 +54,21 @@ The scene
   nodes of physical tags 2 and 3.
 * A static object (no mass, no material) whose shape is a ``Box`` primitive is a fixed
   plane. The plane is the top face of the box, and its normal is the z axis of the box.
-* The nonsmooth law between the collision groups of the object and of the planes is a
-  ``NewtonImpactFrictionNSL``. The law of the group of the object with itself is used for
-  the contacts between its bodies.
+* Several finite element objects can be added, each with its mesh and its material (e.g.
+  one object per block of a wall). The bodies of all the objects are numbered together,
+  bottom to top. A contact between two objects links their two dynamical systems: the node
+  in the first, the face in the second.
+* The nonsmooth laws (``NewtonImpactFrictionNSL``) come from the collision groups of the
+  contactors:
 
-Current limitations: one finite element object per scene (with any number of bodies in its
-mesh), no rigid bodies, and planes only as static obstacles.
+  * between two objects: the law of their two groups, required;
+  * between the bodies of one object: the law of its group with itself, required when its
+    mesh has several bodies;
+  * between an object and a plane: the law of their groups; without one, the object does
+    not touch the plane.
+
+Current limitations: no rigid bodies, planes only as static obstacles, and an object placed
+by its mesh (no translation or rotation).
 
 
 The run
@@ -137,9 +146,9 @@ dataset                         content
 =============================== ===============================================================
 ``fem_coords_<id>``             x, y, z of the nodes (written once)
 ``fem_dof_indices_<id>``        the 3 dofs of each node in the state vector
-``fem_bodies_<id>``             the body of each node in the contact detection (-1: a node of
-                                no tetrahedron)
-``fem_faces_<id>``              the boundary triangles of the bodies, as node indices, outward
+``fem_bodies_<id>``             the body of each node in the contact detection, numbered over
+                                all the objects (-1: a node of no tetrahedron)
+``fem_faces_<id>``              the boundary triangles of its bodies, as node indices, outward
 ``fem_displacements_<id>``      t, id, then ux, uy, uz of each node, at each output (float64)
 ``fem_velocities_<id>``         t, id, then vx, vy, vz of each node, at each output (float64)
 ``cf``                          one row per contact, as for the rigid bodies: t, mu, the node
@@ -147,7 +156,9 @@ dataset                         content
                                 the normal (outward normal of the face, normal of the plane),
                                 the reaction impulse in the world frame, the gap and relative
                                 velocity in the local frame, the reaction impulse in the local
-                                frame, the interaction number, then the id of the object twice
+                                frame, the interaction number, then the ids of the objects
+                                of the node and of the face (or of the static object of the
+                                plane)
 =============================== ===============================================================
 
 The columns of ``fem_displacements_`` and ``fem_velocities_`` follow the nodes in the order of
