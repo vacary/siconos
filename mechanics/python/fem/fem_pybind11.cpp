@@ -22,8 +22,10 @@
 #include "Material.hpp"
 #include "Mesh.hpp"
 #include "MeshUtils.hpp"
+#include "NewtonEulerDS.hpp"
 #include "NodeFace3DR.hpp"
 #include "NonSmoothLaw.hpp"
+#include "RotationQuaternion.hpp"
 
 namespace py = pybind11;
 
@@ -252,6 +254,43 @@ PYBIND11_MODULE(_fem, m) {
       .def_readonly("solid", &fem::FEContactDetection3D::Body::solid)
       .def_readonly("nodes", &fem::FEContactDetection3D::Body::nodes)
       .def_readonly("faces", &fem::FEContactDetection3D::Body::faces);
+  m.def(
+      "contactFrameTangents",
+      [](const Vector3& normal) {
+        Vector3 n = normal, t1, t2;
+        if (!siconos::geometry::orthoBaseFromVector(n, t1, t2))
+          throw std::invalid_argument("contactFrameTangents: zero normal");
+        return std::make_pair(t1, t2);
+      },
+      py::arg("normal"),
+      "the tangents (t1, t2) of the contact frame of a Newton-Euler contact relation "
+      "(ContactR) of unit normal n (siconos::geometry::orthoBaseFromVector)");
+  namespace cv = siconos::collision::convex;
+  py::class_<cv::Contact>(detection, "ConvexContact",
+                          "contact point between two convex pieces (world frame)")
+      .def_readonly("pointA", &cv::Contact::pointA)
+      .def_readonly("pointB", &cv::Contact::pointB)
+      .def_readonly("normal", &cv::Contact::normal, "from B towards A")
+      .def_readonly("gap", &cv::Contact::gap)
+      .def_readonly("feature", &cv::Contact::feature);
+  py::class_<cv::ContactOptions>(detection, "ConvexContactOptions")
+      .def_readwrite("activation_distance", &cv::ContactOptions::activation_distance)
+      .def_readwrite("edge_bias", &cv::ContactOptions::edge_bias)
+      .def_readwrite("max_points", &cv::ContactOptions::max_points);
+  py::class_<fem::FEContactDetection3D::RigidContact>(detection, "RigidContact")
+      .def_readonly("interaction", &fem::FEContactDetection3D::RigidContact::interaction)
+      .def_readonly("bodyA", &fem::FEContactDetection3D::RigidContact::bodyA)
+      .def_readonly("pieceA", &fem::FEContactDetection3D::RigidContact::pieceA)
+      .def_readonly("bodyB", &fem::FEContactDetection3D::RigidContact::bodyB)
+      .def_readonly("pieceB", &fem::FEContactDetection3D::RigidContact::pieceB)
+      .def_readonly("contact", &fem::FEContactDetection3D::RigidContact::contact);
+  py::class_<fem::FEContactDetection3D::NodeRigidContact>(detection, "NodeRigidContact")
+      .def_readonly("interaction", &fem::FEContactDetection3D::NodeRigidContact::interaction)
+      .def_readonly("node", &fem::FEContactDetection3D::NodeRigidContact::node)
+      .def_readonly("solid", &fem::FEContactDetection3D::NodeRigidContact::solid)
+      .def_readonly("body", &fem::FEContactDetection3D::NodeRigidContact::body)
+      .def_readonly("piece", &fem::FEContactDetection3D::NodeRigidContact::piece)
+      .def_readonly("face", &fem::FEContactDetection3D::NodeRigidContact::face);
   py::class_<fem::FEContactDetection3D::NodeFaceContact>(detection, "NodeFaceContact")
       .def_readonly("node", &fem::FEContactDetection3D::NodeFaceContact::node)
       .def_readonly("interaction", &fem::FEContactDetection3D::NodeFaceContact::interaction)
@@ -263,6 +302,54 @@ PYBIND11_MODULE(_fem, m) {
                     std::shared_ptr<siconos::modeling::NonSmoothLaw>, double, double, bool>(),
            py::arg("fesolid"), py::arg("nslaw"), py::arg("activation_distance"),
            py::arg("edge_tolerance") = 0., py::arg("two_pass") = false)
+      .def(py::init<std::shared_ptr<siconos::modeling::NonSmoothLaw>, double, double, bool>(),
+           py::arg("nslaw"), py::arg("activation_distance"), py::arg("edge_tolerance") = 0.,
+           py::arg("two_pass") = false, "without a solid (rigid bodies, addSolid)")
+      .def("addRigidBody", &fem::FEContactDetection3D::addRigidBody, py::arg("ds"),
+           py::arg("pieces"), py::arg("group") = 0,
+           "add a rigid body (NewtonEulerDS) made of convex pieces (lists of points in its "
+           "frame); returns its index")
+      .def(
+          "addStaticBody",
+          [](fem::FEContactDetection3D& self, const std::vector<std::vector<Vector3>>& pieces,
+             const Vector3& position, const std::array<double, 4>& orientation,
+             unsigned long int group, bool fe_contacts) {
+            return self.addStaticBody(pieces, position,
+                                      Eigen::Quaterniond(orientation[0], orientation[1],
+                                                         orientation[2], orientation[3]),
+                                      group, fe_contacts);
+          },
+          py::arg("pieces"), py::arg("position"),
+          py::arg("orientation") = std::array<double, 4>{1., 0., 0., 0.}, py::arg("group") = 0,
+          py::arg("fe_contacts") = true,
+          "add a fixed body made of convex pieces, at position, orientation (w, x, y, z); "
+          "fe_contacts=False: no contact with the nodes of the solids; returns its index")
+      .def("setSolidGroup", &fem::FEContactDetection3D::setSolidGroup, py::arg("solid"),
+           py::arg("group"),
+           "collision group of a solid: the law of its contacts with the rigid bodies")
+      .def(
+          "nodeRigidContacts",
+          [](const fem::FEContactDetection3D& self) {
+            std::vector<fem::FEContactDetection3D::NodeRigidContact> result;
+            for (const auto& [key, c] : self.nodeRigidContacts()) result.push_back(c);
+            return result;
+          },
+          "current contacts between the nodes of the solids and the faces of rigid bodies "
+          "(NodeRigidContact: interaction (NodePlane3DR), node, solid, body, piece, face)")
+      .def("numberOfRigidBodies",
+           [](const fem::FEContactDetection3D& self) { return self.rigidBodies().size(); })
+      .def(
+          "rigidContacts",
+          [](const fem::FEContactDetection3D& self) {
+            std::vector<fem::FEContactDetection3D::RigidContact> result;
+            for (const auto& [key, c] : self.rigidContacts()) result.push_back(c);
+            return result;
+          },
+          "current contacts between rigid bodies (RigidContact: interaction, bodies, "
+          "pieces, contact point)")
+      .def("rigidContactOptions", &fem::FEContactDetection3D::rigidContactOptions,
+           py::return_value_policy::reference_internal,
+           "options of the contact points between rigid pieces (edge_bias, max_points)")
       .def("addSolid", &fem::FEContactDetection3D::addSolid, py::arg("fesolid"),
            "add a solid (before the first detection); returns its index")
       .def("solids", &fem::FEContactDetection3D::solids, py::return_value_policy::copy)

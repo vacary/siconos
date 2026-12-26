@@ -36,6 +36,7 @@ message("-- Set up for ${PROJECT_NAME}_${COMPONENT} library ...\n")
 set(${COMPONENT}_DIRS
   src/.
   src/collision
+  src/collision/convex
   src/collision/native
   src/collision/native/bodies
   src/joints
@@ -87,6 +88,10 @@ target_link_libraries(mechanics PUBLIC
   externals # for boost/numerics/bindings
   numerics  # for debug.h ...
   kernel)
+
+# cxd (externals/cxd): broad phase and first narrow phase of the native contact detection,
+# used in .cpp files only (not in the installed headers of mechanics)
+target_include_directories(mechanics PRIVATE ${CMAKE_SOURCE_DIR}/externals/cxd/src)
 
 # Bullet setup
 # Different options are available. Check BulletSetup.cmake file

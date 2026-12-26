@@ -54,6 +54,20 @@ class ContactR : public siconos::modeling::NewtonEulerVelocityR {
                                    const siconos::algebra::SiconosVector3& pos2,
                                    const siconos::algebra::SiconosVector3& normal);
 
+  /** Set the contact points and the normal in the world frame (before the interaction
+   *  is initialized, e.g. by a contact detection, together with updateContactPoints: the
+   *  relation then evaluates its contact frame and H at once; h(q) updates them from the
+   *  relative points afterwards).
+   *  \param pc1 point on body 1, \param pc2 point on body 2, \param nc unit normal from
+   *  body 2 towards body 1 */
+  void setAbsoluteContactPoints(const siconos::algebra::SiconosVector3& pc1,
+                                const siconos::algebra::SiconosVector3& pc2,
+                                const siconos::algebra::SiconosVector3& nc) {
+    contactPoint1_ = pc1;
+    contactPoint2_ = pc2;
+    nc_ = nc;
+  }
+
   virtual void preDelete() {}
 
   void display() const override;

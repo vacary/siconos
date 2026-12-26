@@ -130,8 +130,10 @@ class NodeFace3DR : public modeling::LagrangianScleronomousR {
  *  solid and a plane, fixed or attached to a rigid body.
  *
  *  Dynamical systems: the finite element solid (the node at P = X + u_node) and,
- *  optionally, a rigid body with q_b = (x_b, theta), x_b its reference point and theta a
- *  rotation vector (a LagrangianDS of size 6, e.g. a LagrangianLinearTIDS). The plane is
+ *  optionally, a rigid body: either q_b = (x_b, theta), x_b its reference point and theta
+ *  a rotation vector (a LagrangianDS of size 6, e.g. a LagrangianLinearTIDS), or a
+ *  NewtonEulerDS (q_b = (x_b, quaternion), the angular velocity omega in the body frame:
+ *  the face of a convex piece of a rigid body, FEContactDetection3D). The plane is
  *  given by a point a and a unit normal n_0 towards the solid, in the body frame (in the
  *  world frame without a body); with R = exp([theta]x) the rotation of the body,
  *  \f$ A = x_b + R a \f$, \f$ n = R n_0 \f$, and (t_1, t_2, n) = R (t_{1,0}, t_{2,0}, n_0)
@@ -146,7 +148,9 @@ class NodeFace3DR : public modeling::LagrangianScleronomousR {
  *  H v is the velocity of the node relative to the material point of the body at C if the
  *  angular velocity of the body is the time derivative of theta, which holds for small
  *  rotations (e.g. a loading slab whose rotation is held by stiff springs); H_N is then the
- *  exact gradient of g (P - C is along n).
+ *  exact gradient of g (P - C is along n). With a NewtonEulerDS, the columns of omega are
+ *  \f$ -(R^T (r \times w))^T \f$ (w = n, t_1, t_2): H v is then the exact relative
+ *  velocity.
  */
 class NodePlane3DR : public modeling::LagrangianScleronomousR {
  public:
@@ -164,6 +168,9 @@ class NodePlane3DR : public modeling::LagrangianScleronomousR {
   double gap_{0.};
   std::vector<siconos::algebra::Index> columns_ = {};
   siconos::algebra::SiconosMatrix columnsValues_{};
+  /** rotation of the body at the last evaluation; true for a NewtonEulerDS body */
+  Eigen::Matrix3d rotation_ = Eigen::Matrix3d::Identity();
+  bool quaternionBody_{false};
 
   /** world frame of the plane and projection of the node for the positions q */
   void updateFrame(const siconos::algebra::BlockVector& q);
@@ -191,6 +198,12 @@ class NodePlane3DR : public modeling::LagrangianScleronomousR {
     columns = &columns_;
     return &columnsValues_;
   }
+
+  /** the variables of the solid and of the body, a NewtonEulerDS included (q, twist,
+   *  p: LagrangianR links the Lagrangian systems only) */
+  void allocate_read_dynamical_systems_var_vectors(
+      std::vector<std::shared_ptr<siconos::algebra::BlockVector>>& ds_vars,
+      modeling::DynamicalSystem& ds1, modeling::DynamicalSystem& ds2) const override;
 
   inline std::shared_ptr<FENode> node() const { return node_; }
   /** normal of the plane (world frame) at the last evaluation */

@@ -25,6 +25,7 @@
 #include "Material.hpp"
 #include "MeshUtils.hpp"
 #include "MoreauJeanGOSI.hpp"
+#include "NewtonEulerDS.hpp"
 #include "NewtonImpactFrictionNSL.hpp"
 #include "NodeEdge2DR.hpp"
 #include "NodeFace3DR.hpp"
@@ -1083,4 +1084,185 @@ void SolidLinearTIDSTest::testTwoCubesAtRest() {
   CPPUNIT_ASSERT_MESSAGE("weight of the two cubes",
                          std::abs(ff - 2 * weight) < 1e-2 * 2 * weight);
   std::cout << "✅ Two cubes at rest test ended with success." << std::endl;
+}
+
+// two rigid boxes (NewtonEulerDS, FEContactDetection3D without a solid: cxd broad phase,
+// convex contact points) on a fixed slab, the upper box overhanging the lower one: they
+// come to rest, the contacts carry the weights (between the boxes: the upper one; on the
+// slab: both); the face contacts have four points.
+void SolidLinearTIDSTest::testRigidBoxesAtRest() {
+  std::cout << "--> Test: rigid boxes at rest (convex contacts, MoreauJeanGOSI)." << std::endl;
+  using namespace siconos::mechanics::fem;
+  using Vector3 = siconos::algebra::SiconosVector3;
+  auto box = [](double a, double b, double c) {
+    std::vector<Vector3> p;
+    for (double x : {-a, a})
+      for (double y : {-b, b})
+        for (double z : {-c, c}) p.emplace_back(x, y, z);
+    return p;
+  };
+  const double rho = 1000., g = 9.81, h = 1e-3, T = 0.5, T_mean = 0.1;
+  // lower box 1 x 1 x 0.5 at 1 mm above the slab, upper box 0.5 x 0.5 x 0.5 shifted by 0.4
+  auto body = [&](double a, double b, double c, const Vector3& x) {
+    double m = rho * 8 * a * b * c;
+    siconos::algebra::SiconosMatrix33 I = siconos::algebra::SiconosMatrix33::Zero();
+    I(0, 0) = m * (b * b + c * c) / 3.;
+    I(1, 1) = m * (a * a + c * c) / 3.;
+    I(2, 2) = m * (a * a + b * b) / 3.;
+    siconos::algebra::SiconosVector7 q;
+    q << x.x(), x.y(), x.z(), 1., 0., 0., 0.;
+    auto ds = std::make_shared<siconos::modeling::NewtonEulerDS>(
+        q, siconos::algebra::SiconosVector6::Zero(), m, I, siconos::algebra::copy_t);
+    ds->setConstantFext(Vector3(0., 0., -m * g), siconos::algebra::copy_t);
+    return ds;
+  };
+  auto lower = body(0.5, 0.5, 0.25, Vector3(0., 0., 0.251));
+  auto upper = body(0.25, 0.25, 0.25, Vector3(0.4, 0., 0.752));
+  auto nsds = std::make_shared<siconos::modeling::NonSmoothDynamicalSystem>(0., T);
+  nsds->insertDynamicalSystem(lower);
+  nsds->insertDynamicalSystem(upper);
+  auto osi = std::make_shared<siconos::integrators::MoreauJeanGOSI>(0.5);
+  auto td = std::make_shared<siconos::simulation::TimeDiscretisation>(0., h);
+  auto osnspb = std::make_shared<siconos::nonsmooth_formulations::GlobalFrictionContact>(
+      3, SICONOS_GLOBAL_FRICTION_3D_NSN_AC);
+  osnspb->numericsSolverOptions()->dparam[SICONOS_DPARAM_TOL] = 1e-10;
+  auto s = std::make_shared<siconos::simulation::TimeStepping>(nsds, td, osi, osnspb);
+  auto nslaw = std::make_shared<siconos::modeling::NewtonImpactFrictionNSL>(0., 0., 0.5, 3);
+  auto detection = std::make_shared<FEContactDetection3D>(nslaw, 0.01);
+  detection->insertNonSmoothLaw(nslaw, 0, 0);
+  CPPUNIT_ASSERT_EQUAL(std::size_t(0),
+                       detection->addStaticBody({box(2., 2., 0.5)}, Vector3(0., 0., -0.5)));
+  detection->addRigidBody(lower, {box(0.5, 0.5, 0.25)});
+  detection->addRigidBody(upper, {box(0.25, 0.25, 0.25)});
+  s->insertInteractionManager(detection);
+  double f_between = 0., f_slab = 0.;
+  int n_mean = 0;
+  std::size_t n_between = 0, n_slab = 0;
+  while (s->hasNextEvent()) {
+    s->computeOneStep();
+    if (s->nextTime() > T - T_mean + 1e-12) {
+      n_between = n_slab = 0;
+      for (const auto& [k, c] : detection->rigidContacts()) {
+        double rn = (*c.interaction->lambda(1))(0) / h;
+        if (c.bodyB == 0) {
+          f_slab += rn;
+          n_slab++;
+        } else {
+          f_between += rn;
+          n_between++;
+        }
+      }
+      n_mean++;
+    }
+    s->nextStep();
+  }
+  f_between /= n_mean;
+  f_slab /= n_mean;
+  double vmax =
+      std::max(lower->twist()->cwiseAbs().maxCoeff(), upper->twist()->cwiseAbs().maxCoeff());
+  double w_lower = rho * 0.5, w_upper = rho * 0.125;
+  std::cout << "contacts between the boxes: " << n_between << ", with the slab: " << n_slab
+            << ", max |v| " << vmax << ", normal force between the boxes " << f_between
+            << " (weight " << w_upper * g << "), on the slab " << f_slab << " ("
+            << (w_lower + w_upper) * g << "); upper box at z " << (*upper->q())(2)
+            << std::endl;
+  CPPUNIT_ASSERT_EQUAL(std::size_t(4), n_between);
+  CPPUNIT_ASSERT_EQUAL(std::size_t(4), n_slab);
+  CPPUNIT_ASSERT_MESSAGE("at rest", vmax < 1e-3);
+  CPPUNIT_ASSERT_MESSAGE("weight of the upper box",
+                         std::abs(f_between - w_upper * g) < 1e-3 * w_upper * g);
+  CPPUNIT_ASSERT_MESSAGE(
+      "weight of the two boxes",
+      std::abs(f_slab - (w_lower + w_upper) * g) < 1e-3 * (w_lower + w_upper) * g);
+  // the upper box rests on the lower one: z = 0.75 (penetration below 0.1 mm)
+  CPPUNIT_ASSERT(std::abs((*upper->q())(2) - 0.75) < 1e-4);
+  std::cout << "✅ Rigid boxes at rest test ended with success." << std::endl;
+}
+
+// the two finite element cubes of two_cubes.msh on a rigid box (NewtonEulerDS) lying on a
+// fixed slab: node to rigid face contacts (NodePlane3DR on a NewtonEulerDS), rigid
+// contacts (ContactR), node to face contacts between the cubes; at rest, the contacts
+// carry the weights.
+void SolidLinearTIDSTest::testCubesOnRigidBox() {
+  std::cout << "--> Test: finite element cubes on a rigid box (mixed contacts)." << std::endl;
+  using namespace siconos::mechanics::fem;
+  using Vector3 = siconos::algebra::SiconosVector3;
+  const double rho = 1000., g = 9.81, h = 1e-3, T = 0.5, T_mean = 0.1;
+  Material soft{rho, 1e8, 0.3};
+  std::map<int, const Material> materials = {{1, soft}};
+  auto solid = std::make_shared<FiniteElementLinearTIDS>(createMeshFromGMSH2("two_cubes.msh"),
+                                                         materials);
+  siconos::algebra::SiconosVector gv(3);
+  gv << 0., 0., -g;
+  solid->applyGravity(gv);
+  // rigid box 2 x 2 x 0.5 under the cubes (top at z = -0.01), slab top at z = -0.511
+  auto box = [](double a, double b, double c) {
+    std::vector<Vector3> p;
+    for (double x : {-a, a})
+      for (double y : {-b, b})
+        for (double z : {-c, c}) p.emplace_back(x, y, z);
+    return p;
+  };
+  const double m = rho * 2. * 2. * 0.5;
+  siconos::algebra::SiconosMatrix33 I = siconos::algebra::SiconosMatrix33::Zero();
+  I(0, 0) = I(1, 1) = m * (1. + 0.0625) / 3.;
+  I(2, 2) = m * 2. / 3.;
+  siconos::algebra::SiconosVector7 q;
+  q << 0.5, 0.5, -0.26, 1., 0., 0., 0.;
+  auto rigid = std::make_shared<siconos::modeling::NewtonEulerDS>(
+      q, siconos::algebra::SiconosVector6::Zero(), m, I, siconos::algebra::copy_t);
+  rigid->setConstantFext(Vector3(0., 0., -m * g), siconos::algebra::copy_t);
+
+  auto nsds = std::make_shared<siconos::modeling::NonSmoothDynamicalSystem>(0., T);
+  nsds->insertDynamicalSystem(solid);
+  nsds->insertDynamicalSystem(rigid);
+  auto osi = std::make_shared<siconos::integrators::MoreauJeanGOSI>(1.0);
+  auto td = std::make_shared<siconos::simulation::TimeDiscretisation>(0., h);
+  auto osnspb = std::make_shared<siconos::nonsmooth_formulations::GlobalFrictionContact>(
+      3, SICONOS_GLOBAL_FRICTION_3D_NSN_AC);
+  osnspb->numericsSolverOptions()->dparam[SICONOS_DPARAM_TOL] = 1e-10;
+  auto s = std::make_shared<siconos::simulation::TimeStepping>(nsds, td, osi, osnspb);
+  auto nslaw = std::make_shared<siconos::modeling::NewtonImpactFrictionNSL>(0., 0., 0.5, 3);
+  auto detection = std::make_shared<FEContactDetection3D>(solid, nslaw, 0.02, 0.05);
+  detection->insertNonSmoothLaw(nslaw, 0, 0);
+  detection->addStaticBody({box(2., 2., 0.25)}, Vector3(0.5, 0.5, -0.761));
+  detection->addRigidBody(rigid, {box(1., 1., 0.25)});
+  s->insertInteractionManager(detection);
+  double f_cubes = 0., f_box = 0., f_slab = 0.;
+  int n_mean = 0;
+  while (s->hasNextEvent()) {
+    s->computeOneStep();
+    if (s->nextTime() > T - T_mean + 1e-12) {
+      for (const auto& [k, c] : detection->feContacts())
+        f_cubes += (*c.interaction->lambda(1))(0) / h;
+      for (const auto& [k, c] : detection->nodeRigidContacts())
+        f_box += (*c.interaction->lambda(1))(0) / h;
+      for (const auto& [k, c] : detection->rigidContacts())
+        f_slab += (*c.interaction->lambda(1))(0) / h;
+      n_mean++;
+    }
+    s->nextStep();
+  }
+  f_cubes /= n_mean;
+  f_box /= n_mean;
+  f_slab /= n_mean;
+  double vmax = std::max(solid->velocity()->cwiseAbs().maxCoeff(),
+                         rigid->twist()->cwiseAbs().maxCoeff());
+  double w_cube = rho * g;
+  std::cout << "contacts between the cubes: " << detection->feContacts().size()
+            << ", cubes on the box: " << detection->nodeRigidContacts().size()
+            << ", box on the slab: " << detection->rigidContacts().size() << ", max |v| "
+            << vmax << "; normal forces between the cubes " << f_cubes << " (" << w_cube
+            << "), on the box " << f_box << " (" << 2 * w_cube << "), on the slab " << f_slab
+            << " (" << 2 * w_cube + m * g << "); box at z " << (*rigid->q())(2) << std::endl;
+  CPPUNIT_ASSERT(detection->nodeRigidContacts().size() >= 4);
+  CPPUNIT_ASSERT_EQUAL(std::size_t(4), detection->rigidContacts().size());
+  CPPUNIT_ASSERT_MESSAGE("at rest", vmax < 1e-2);
+  CPPUNIT_ASSERT_MESSAGE("weight of the upper cube",
+                         std::abs(f_cubes - w_cube) < 1e-2 * w_cube);
+  CPPUNIT_ASSERT_MESSAGE("weight of the cubes on the box",
+                         std::abs(f_box - 2 * w_cube) < 1e-2 * 2 * w_cube);
+  CPPUNIT_ASSERT_MESSAGE("weight of all on the slab", std::abs(f_slab - (2 * w_cube + m * g)) <
+                                                          1e-2 * (2 * w_cube + m * g));
+  std::cout << "✅ Cubes on a rigid box test ended with success." << std::endl;
 }

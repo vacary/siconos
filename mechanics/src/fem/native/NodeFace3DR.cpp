@@ -14,6 +14,7 @@
 #include "BlockVector.hpp"
 #include "FENode.hpp"
 #include "Interaction.hpp"
+#include "NewtonEulerDS.hpp"
 #include "SiconosException.hpp"
 #include "SiconosMatrix.hpp"
 #include "SiconosVector.hpp"
@@ -157,13 +158,21 @@ void siconos::mechanics::fem::NodePlane3DR::updateFrame(
   Vector3 xb = Vector3::Zero();
   if (q.numberOfBlocks() > 1) {
     const auto& qb = *q.vector(1);
-    if (qb.size() != 6)
-      THROW_EXCEPTION("NodePlane3DR: the rigid body must have 6 dofs (x, theta)");
+    if (qb.size() != 6 && qb.size() != 7)
+      THROW_EXCEPTION(
+          "NodePlane3DR: the rigid body must have 6 dofs (x, theta) or be a NewtonEulerDS "
+          "(x, quaternion)");
     xb << qb(0), qb(1), qb(2);
-    Vector3 theta(qb(3), qb(4), qb(5));
-    double angle = theta.norm();
     Eigen::Matrix3d R = Eigen::Matrix3d::Identity();
-    if (angle > 0.) R = Eigen::AngleAxisd(angle, theta / angle).toRotationMatrix();
+    quaternionBody_ = qb.size() == 7;
+    if (quaternionBody_) {
+      R = Eigen::Quaterniond(qb(3), qb(4), qb(5), qb(6)).normalized().toRotationMatrix();
+    } else {
+      Vector3 theta(qb(3), qb(4), qb(5));
+      double angle = theta.norm();
+      if (angle > 0.) R = Eigen::AngleAxisd(angle, theta / angle).toRotationMatrix();
+    }
+    rotation_ = R;
     origin_ = xb + R * a_;
     nc_ = R * n0_;
     t1_ = R * t10_;
@@ -202,13 +211,34 @@ void siconos::mechanics::fem::NodePlane3DR::computeContactMatrix(
     const std::array<Vector3, 3> frame = {nc_, t1_, t2_};
     for (Eigen::Index row = 0; row < C.rows(); row++) {
       const Vector3& w = frame[static_cast<std::size_t>(row)];
+      // angular velocity: d theta / dt (small rotations), or in the body frame
       Vector3 rw = leverArm_.cross(w);
+      if (quaternionBody_) rw = rotation_.transpose() * rw;
       for (Eigen::Index k = 0; k < 3; k++) {
         C(row, 3 + k) = -w(k);
         C(row, 6 + k) = -rw(k);
       }
     }
     for (siconos::algebra::Index k = 0; k < 6; k++) columns_[3 + k] = nf + k;
+  }
+}
+
+void siconos::mechanics::fem::NodePlane3DR::allocate_read_dynamical_systems_var_vectors(
+    std::vector<std::shared_ptr<siconos::algebra::BlockVector>>& ds_vars,
+    modeling::DynamicalSystem& ds1, modeling::DynamicalSystem& ds2) const {
+  LagrangianR::allocate_read_dynamical_systems_var_vectors(ds_vars, ds1, ds2);
+  auto* body = dynamic_cast<modeling::NewtonEulerDS*>(&ds2);
+  if (&ds1 == &ds2 || !body) return;
+  using V = LagrangianR::ds_var;
+  ds_vars[tools::enum_to_index(V::q0)]->insertPtr(body->q());
+  ds_vars[tools::enum_to_index(V::q1)]->insertPtr(body->twist());
+  if (ds_vars[tools::enum_to_index(V::q2)] && body->acceleration())
+    ds_vars[tools::enum_to_index(V::q2)]->insertPtr(body->acceleration());
+  for (unsigned int k = 0; k < 3; k++) {
+    if (!body->p(k)) continue;
+    auto& p = ds_vars[tools::enum_to_index(V::p0) + k];
+    if (!p) p = std::make_shared<siconos::algebra::BlockVector>();
+    p->insertPtr(body->p(k));
   }
 }
 

@@ -28,6 +28,10 @@ if(WITH_TESTING)
   # begin_tests(src/fem/cable/test DEPS "numerics;kernel;CPPUNIT::CPPUNIT")
   # new_test(SOURCES CableDSTest.cpp ${SIMPLE_TEST_MAIN})
 
+  # ---- Convex polyhedra: hull, contact points ----
+  begin_tests(src/collision/convex/test DEPS "numerics;kernel;CPPUNIT::CPPUNIT")
+  new_test(SOURCES ConvexPolyhedronTest.cpp ${SIMPLE_TEST_MAIN})
+
   # --- Plasticity Components tests ----
   begin_tests(src/fem/native/test DEPS "numerics;kernel;CPPUNIT::CPPUNIT")
   new_test(SOURCES SolidLinearTIDSTest.cpp ${SIMPLE_TEST_MAIN})

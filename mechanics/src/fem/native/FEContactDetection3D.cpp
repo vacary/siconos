@@ -17,10 +17,19 @@
 
 #include "FENode.hpp"
 #include "FiniteElement.hpp"
+// cxd (externals/cxd): broad phase, first narrow phase of the rigid pieces; the adapter
+// (std::array, std::vector) must come before the algorithms
+// clang-format off
+#include "cxd_std.hpp"
+#include "cxd.hpp"
+#include "cxd_broad_sweep.hpp"
+// clang-format on
+#include "ContactR.hpp"
 #include "FiniteElementLinearTIDS.hpp"
 #include "FiniteElementModel.hpp"
 #include "Interaction.hpp"
 #include "LagrangianDS.hpp"
+#include "NewtonEulerDS.hpp"
 #include "NodeFace3DR.hpp"
 #include "NonSmoothLaw.hpp"
 #include "SiconosException.hpp"
@@ -36,8 +45,187 @@ siconos::mechanics::fem::FEContactDetection3D::FEContactDetection3D(
       two_pass_(two_pass) {
   if (!fesolid) THROW_EXCEPTION("FEContactDetection3D: null solid");
   if (!nslaw_) THROW_EXCEPTION("FEContactDetection3D: null nonsmooth law");
+  rigid_options_.activation_distance = activation_distance_;
   solids_.push_back(fesolid);
   buildBodies();
+}
+
+siconos::mechanics::fem::FEContactDetection3D::FEContactDetection3D(
+    std::shared_ptr<siconos::modeling::NonSmoothLaw> nslaw, double activation_distance,
+    double edge_tolerance, bool two_pass)
+    : nslaw_(nslaw),
+      activation_distance_(activation_distance),
+      edge_tolerance_(edge_tolerance),
+      two_pass_(two_pass) {
+  if (!nslaw_) THROW_EXCEPTION("FEContactDetection3D: null nonsmooth law");
+  rigid_options_.activation_distance = activation_distance_;
+}
+
+namespace {
+std::vector<siconos::collision::convex::Polyhedron> hulls(
+    const std::vector<std::vector<siconos::algebra::SiconosVector3>>& pieces) {
+  if (pieces.empty()) THROW_EXCEPTION("FEContactDetection3D: a rigid body without piece");
+  std::vector<siconos::collision::convex::Polyhedron> result;
+  for (const auto& points : pieces)
+    result.push_back(siconos::collision::convex::convexHull(points));
+  return result;
+}
+}  // namespace
+
+std::size_t siconos::mechanics::fem::FEContactDetection3D::addRigidBody(
+    std::shared_ptr<siconos::modeling::NewtonEulerDS> ds,
+    const std::vector<std::vector<Vector3>>& pieces, unsigned long int group) {
+  if (!ds) THROW_EXCEPTION("FEContactDetection3D::addRigidBody: null body");
+  RigidBody b;
+  b.ds = ds;
+  b.pieces = hulls(pieces);
+  b.group = group;
+  rigids_.push_back(std::move(b));
+  return rigids_.size() - 1;
+}
+
+std::size_t siconos::mechanics::fem::FEContactDetection3D::addStaticBody(
+    const std::vector<std::vector<Vector3>>& pieces, const Vector3& position,
+    const Eigen::Quaterniond& orientation, unsigned long int group, bool fe_contacts) {
+  RigidBody b;
+  b.pieces = hulls(pieces);
+  b.position = position;
+  b.rotation = orientation.normalized().toRotationMatrix();
+  b.group = group;
+  b.fe_contacts = fe_contacts;
+  rigids_.push_back(std::move(b));
+  return rigids_.size() - 1;
+}
+
+void siconos::mechanics::fem::FEContactDetection3D::setSolidGroup(std::size_t solid,
+                                                                  unsigned long int group) {
+  if (solid >= solids_.size())
+    THROW_EXCEPTION("FEContactDetection3D::setSolidGroup: no such solid");
+  if (solid_groups_.size() < solids_.size()) solid_groups_.resize(solids_.size(), 0);
+  solid_groups_[solid] = group;
+}
+
+struct siconos::mechanics::fem::FEContactDetection3D::RigidPoses {
+  using Point = std::array<double, 3>;
+  /** pose of each rigid body */
+  std::vector<Vector3> x = {};
+  std::vector<Eigen::Matrix3d> R = {};
+  /** the pieces in the world frame, (body, piece) of each, their vertices (cxd) */
+  std::vector<siconos::collision::convex::Polyhedron> world = {};
+  std::vector<std::pair<std::size_t, std::size_t>> owner = {};
+  std::vector<std::vector<Point>> shapes = {};
+
+  explicit RigidPoses(const std::vector<RigidBody>& rigids)
+      : x(rigids.size()), R(rigids.size()) {
+    for (std::size_t b = 0; b < rigids.size(); b++) {
+      const auto& body = rigids[b];
+      if (body.ds) {
+        const auto& q = *body.ds->q();
+        x[b] = Vector3(q(0), q(1), q(2));
+        R[b] = Eigen::Quaterniond(q(3), q(4), q(5), q(6)).normalized().toRotationMatrix();
+      } else {
+        x[b] = body.position;
+        R[b] = body.rotation;
+      }
+      for (std::size_t k = 0; k < body.pieces.size(); k++) {
+        world.push_back(siconos::collision::convex::transformed(body.pieces[k], x[b], R[b]));
+        owner.emplace_back(b, k);
+        std::vector<Point> points;
+        for (const auto& v : world.back().vertices) points.push_back({v.x(), v.y(), v.z()});
+        shapes.push_back(std::move(points));
+      }
+    }
+  }
+};
+
+void siconos::mechanics::fem::FEContactDetection3D::updateRigidContacts(
+    std::shared_ptr<siconos::simulation::Simulation> simulation, const RigidPoses& poses) {
+  namespace cv = siconos::collision::convex;
+  using Point = RigidPoses::Point;
+  const auto& x = poses.x;
+  const auto& R = poses.R;
+  const auto& world = poses.world;
+  const auto& owner = poses.owner;
+  const auto& shapes = poses.shapes;
+
+  std::set<std::array<std::size_t, 8>> seen;
+  if (shapes.size() > 1) {
+    // broad phase: the boxes enlarged by half the activation distance overlap
+    auto pairs = cxd::broad_phase_sweep<3>(shapes, 0.5 * activation_distance_);
+    std::sort(pairs.begin(), pairs.end());
+    const double d = activation_distance_;
+    for (auto [i, j] : pairs) {
+      auto [bi, ki] = owner[i];
+      auto [bj, kj] = owner[j];
+      if (bi == bj) continue;
+      if (!rigids_[bi].ds && !rigids_[bj].ds) continue;
+      auto nslaw = nonSmoothLaw(rigids_[bi].group, rigids_[bj].group);
+      if (!nslaw) continue;
+      // A: the dynamic body (body 1 of the relation), the lower index if both are
+      if (!rigids_[bi].ds) {
+        std::swap(i, j);
+        std::swap(bi, bj);
+        std::swap(ki, kj);
+      }
+      // first narrow phase (cxd GJK): A against B enlarged by the cube [-d, d]^3
+      std::vector<Point> enlarged;
+      enlarged.reserve(8 * shapes[j].size());
+      for (const auto& p : shapes[j])
+        for (double sx : {-d, d})
+          for (double sy : {-d, d})
+            for (double sz : {-d, d}) enlarged.push_back({p[0] + sx, p[1] + sy, p[2] + sz});
+      Vector3 c = world[j].center - world[i].center;
+      Point init = c.norm() > 0. ? Point{c.x(), c.y(), c.z()} : Point{0., 0., 1.};
+      if (!std::get<0>(cxd::gjk_inter<3>(shapes[i], enlarged, init))) continue;
+
+      // contact points: separating axis, clipping
+      for (const auto& contact : cv::contacts(world[i], world[j], rigid_options_)) {
+        std::array<std::size_t, 8> key = {bi,
+                                          ki,
+                                          bj,
+                                          kj,
+                                          contact.feature[0],
+                                          contact.feature[1],
+                                          contact.feature[2],
+                                          contact.feature[3]};
+        seen.insert(key);
+        auto it = rigid_contacts_.find(key);
+        std::shared_ptr<siconos::collision::ContactR> relation;
+        if (it == rigid_contacts_.end())
+          relation = std::make_shared<siconos::collision::ContactR>();
+        else
+          relation = std::static_pointer_cast<siconos::collision::ContactR>(
+              it->second.interaction->relation());
+        // points in the frames of the bodies, normal in the frame of B (world if fixed)
+        Vector3 pa = R[bi].transpose() * (contact.pointA - x[bi]);
+        Vector3 pb = contact.pointB, n = contact.normal;
+        if (rigids_[bj].ds) {
+          pb = R[bj].transpose() * (contact.pointB - x[bj]);
+          n = R[bj].transpose() * contact.normal;
+        }
+        relation->updateContactPoints(pa, pb, n);
+        relation->setAbsoluteContactPoints(contact.pointA, contact.pointB, contact.normal);
+        if (it == rigid_contacts_.end()) {
+          auto inter = std::make_shared<siconos::modeling::Interaction>(nslaw, relation);
+          if (rigids_[bj].ds)
+            simulation->link(inter, rigids_[bi].ds, rigids_[bj].ds);
+          else
+            simulation->link(inter, rigids_[bi].ds);
+          rigid_contacts_[key] = {inter, bi, ki, bj, kj, contact};
+        } else {
+          it->second.contact = contact;
+        }
+      }
+    }
+  }
+  for (auto it = rigid_contacts_.begin(); it != rigid_contacts_.end();) {
+    if (seen.count(it->first)) {
+      ++it;
+    } else {
+      simulation->unlink(it->second.interaction);
+      it = rigid_contacts_.erase(it);
+    }
+  }
 }
 
 std::size_t siconos::mechanics::fem::FEContactDetection3D::addSolid(
@@ -217,11 +405,92 @@ std::size_t siconos::mechanics::fem::FEContactDetection3D::nodeKey(const NodePtr
   return dof_offset_[it->second] + static_cast<std::size_t>(node->global_dof_index()[0]);
 }
 
+void siconos::mechanics::fem::FEContactDetection3D::updateNodeRigidContacts(
+    std::shared_ptr<siconos::simulation::Simulation> simulation, const RigidPoses& poses,
+    const std::vector<siconos::algebra::ConstMapVectorType>& u) {
+  using Point = RigidPoses::Point;
+  if (solid_groups_.size() < solids_.size()) solid_groups_.resize(solids_.size(), 0);
+  auto position = [&u](const FENode& nd, std::size_t s) {
+    auto dofs = nd.global_dof_index();
+    const auto& us = u[s];
+    return Vector3(nd.x() + us(dofs[0]), nd.y() + us(dofs[1]), nd.z() + us(dofs[2]));
+  };
+  // broad phase (cxd): the rigid pieces, then the boundary nodes of each body
+  const std::size_t np = poses.shapes.size();
+  std::vector<std::vector<Point>> shapes = poses.shapes;
+  std::vector<std::vector<Vector3>> nodes_at(bodies_.size());
+  for (std::size_t i = 0; i < bodies_.size(); i++) {
+    std::vector<Point> points;
+    for (const auto& nd : bodies_[i].nodes) {
+      nodes_at[i].push_back(position(*nd, bodies_[i].solid));
+      const auto& P = nodes_at[i].back();
+      points.push_back({P.x(), P.y(), P.z()});
+    }
+    shapes.push_back(std::move(points));
+  }
+  auto pairs = cxd::broad_phase_sweep<3>(shapes, 0.5 * activation_distance_);
+  std::sort(pairs.begin(), pairs.end());
+
+  std::set<std::array<std::size_t, 4>> seen;
+  for (auto [a, b] : pairs) {
+    if (a >= np || b < np) continue;  // a piece and a body
+    const auto k = a, i = b - np;
+    const auto [rb, piece] = poses.owner[k];
+    const auto& rigid = rigids_[rb];
+    if (!rigid.fe_contacts) continue;
+    const auto s = bodies_[i].solid;
+    auto nslaw = nonSmoothLaw(solid_groups_[s], rigid.group);
+    if (!nslaw) continue;
+    const auto& W = poses.world[k];
+    for (std::size_t m = 0; m < bodies_[i].nodes.size(); m++) {
+      const auto& P = nodes_at[i][m];
+      // the face of largest signed distance: the contact plane
+      double g = -std::numeric_limits<double>::infinity();
+      std::size_t face = 0;
+      for (std::size_t f = 0; f < W.faces.size(); f++) {
+        double d = W.faces[f].normal.dot(P) - W.faces[f].offset;
+        if (d > g) {
+          g = d;
+          face = f;
+        }
+      }
+      if (!(g < activation_distance_)) continue;
+      const auto& node = bodies_[i].nodes[m];
+      std::array<std::size_t, 4> key = {nodeKey(node), rb, piece, face};
+      seen.insert(key);
+      if (node_rigid_contacts_.count(key)) continue;
+      // the plane of the face: in the frame of the body, in the world frame if fixed
+      const auto& F = rigid.ds ? rigid.pieces[piece] : W;
+      auto relation = std::make_shared<NodePlane3DR>(
+          node, F.vertices[F.faces[face].vertices[0]], F.faces[face].normal);
+      auto inter = std::make_shared<siconos::modeling::Interaction>(nslaw, relation);
+      if (rigid.ds)
+        simulation->link(inter, solids_[s], rigid.ds);
+      else
+        simulation->link(inter, solids_[s]);
+      node_rigid_contacts_[key] = {inter, node, s, rb, piece, face};
+    }
+  }
+  for (auto it = node_rigid_contacts_.begin(); it != node_rigid_contacts_.end();) {
+    if (seen.count(it->first)) {
+      ++it;
+    } else {
+      simulation->unlink(it->second.interaction);
+      it = node_rigid_contacts_.erase(it);
+    }
+  }
+}
+
 void siconos::mechanics::fem::FEContactDetection3D::updateInteractions(
     std::shared_ptr<siconos::simulation::Simulation> simulation) {
   std::vector<siconos::algebra::ConstMapVectorType> u;
   u.reserve(solids_.size());
   for (const auto& solid : solids_) u.push_back(solid->q_read());
+  if (!rigids_.empty()) {
+    RigidPoses poses(rigids_);
+    updateRigidContacts(simulation, poses);
+    if (!solids_.empty()) updateNodeRigidContacts(simulation, poses, u);
+  }
   // current position of a node of solid s
   auto position = [&u](const FENode& nd, std::size_t s) {
     auto dofs = nd.global_dof_index();

@@ -15,12 +15,14 @@
 #include <memory>
 #include <vector>
 
+#include "ConvexPolyhedron.hpp"
 #include "InteractionManager.hpp"
 #include "SiconosVector.hpp"
 
 namespace siconos::modeling {
 class Interaction;
 class LagrangianDS;
+class NewtonEulerDS;
 class NonSmoothLaw;
 }  // namespace siconos::modeling
 
@@ -67,6 +69,16 @@ class FiniteElementLinearTIDS;
  *  plane is below the activation distance of the plane. The plane is unbounded: a plane of
  *  a rigid body stands for a face larger than the region of the candidate nodes.
  *
+ *  Rigid bodies (addRigidBody: NewtonEulerDS, e.g. RigidBodyDS; addStaticBody: fixed),
+ *  made of convex pieces, are in contact with each other (ContactR, as with Bullet): the
+ *  pairs of pieces are found by the broad phase of cxd (sweep and prune on their boxes,
+ *  enlarged by the activation distance), filtered by a GJK test of cxd (the pieces within
+ *  about the activation distance); the contact points of a pair are given by
+ *  siconos::collision::convex::contacts (separating axis, clipping of the faces in
+ *  contact, rigidContactOptions); a contact keeps its Interaction while the same features
+ *  of the two pieces make it. The law of a contact between rigid bodies is the law of
+ *  their collision groups (insertNonSmoothLaw); without one, they do not touch.
+ *
  *  The activation distance must be larger than the largest gap that can close within a
  *  step (|relative normal velocity| h). The edge tolerance keeps the nodes on the edges and
  *  at the corners of a body facing a face that ends there (blocks with aligned sides).
@@ -94,6 +106,37 @@ class FEContactDetection3D : public siconos::simulation::InteractionManager {
     NodePtr node{nullptr};
     std::shared_ptr<siconos::modeling::Interaction> interaction{nullptr};
     std::size_t slave{0}, master{0}, face{0};
+  };
+
+  /** a rigid body made of convex pieces, dynamic (a NewtonEulerDS) or fixed */
+  struct RigidBody {
+    /** nullptr for a fixed body */
+    std::shared_ptr<siconos::modeling::NewtonEulerDS> ds{nullptr};
+    /** convex pieces, in the frame of the body */
+    std::vector<siconos::collision::convex::Polyhedron> pieces = {};
+    /** pose of a fixed body: position, rotation */
+    Vector3 position = Vector3::Zero();
+    Eigen::Matrix3d rotation = Eigen::Matrix3d::Identity();
+    /** collision group (laws: insertNonSmoothLaw) */
+    unsigned long int group{0};
+    /** false: no contact with the nodes of the finite element bodies (e.g. a ground box
+     *  that is also a plane of addPlane) */
+    bool fe_contacts{true};
+  };
+  /** a contact between a node of a finite element body and a face of a rigid piece
+   *  (NodePlane3DR, the plane of the face in the frame of the body) */
+  struct NodeRigidContact {
+    std::shared_ptr<siconos::modeling::Interaction> interaction{nullptr};
+    NodePtr node{nullptr};
+    std::size_t solid{0}, body{0}, piece{0}, face{0};
+  };
+  /** a contact point between two rigid bodies */
+  struct RigidContact {
+    std::shared_ptr<siconos::modeling::Interaction> interaction{nullptr};
+    /** the bodies (A: body 1 of the relation, dynamic) and their pieces */
+    std::size_t bodyA{0}, pieceA{0}, bodyB{0}, pieceB{0};
+    /** the last contact point found (world frame) */
+    siconos::collision::convex::Contact contact = {};
   };
 
   /** a plane (fixed or attached to a rigid body) and its contacts */
@@ -128,6 +171,25 @@ class FEContactDetection3D : public siconos::simulation::InteractionManager {
   std::map<const FENode*, std::size_t> body_of_ = {};
   /** solid of each node */
   std::map<const FENode*, std::size_t> solid_of_ = {};
+  /** rigid bodies and their contacts, by (body A, piece A, body B, piece B, feature) */
+  std::vector<RigidBody> rigids_ = {};
+  std::map<std::array<std::size_t, 8>, RigidContact> rigid_contacts_ = {};
+  siconos::collision::convex::ContactOptions rigid_options_ = {};
+  /** collision group of each solid (laws with the rigid bodies) */
+  std::vector<unsigned long int> solid_groups_ = {};
+  /** contacts between nodes and rigid faces, by (node key, body, piece, face) */
+  std::map<std::array<std::size_t, 4>, NodeRigidContact> node_rigid_contacts_ = {};
+
+  /** the rigid bodies at the current positions (defined in the .cpp) */
+  struct RigidPoses;
+  /** contacts between the rigid bodies */
+  void updateRigidContacts(std::shared_ptr<siconos::simulation::Simulation> simulation,
+                           const RigidPoses& poses);
+  /** contacts between the boundary nodes of the finite element bodies and the faces of
+   *  the rigid pieces */
+  void updateNodeRigidContacts(std::shared_ptr<siconos::simulation::Simulation> simulation,
+                               const RigidPoses& poses,
+                               const std::vector<siconos::algebra::ConstMapVectorType>& u);
 
   /** the bodies of all the solids, their boundaries */
   void buildBodies();
@@ -146,7 +208,64 @@ class FEContactDetection3D : public siconos::simulation::InteractionManager {
                        double activation_distance, double edge_tolerance = 0.,
                        bool two_pass = false);
 
+  /** @brief constructor without a solid (rigid bodies, solids added by addSolid)
+   *  @param nslaw nonsmooth law of the contacts between the bodies of the solids
+   *  @param activation_distance a contact is created when the gap is below this distance
+   *  @param edge_tolerance extension of the faces beyond their edges (node to face)
+   *  @param two_pass true: each pair of bodies of the solids in both directions
+   */
+  FEContactDetection3D(std::shared_ptr<siconos::modeling::NonSmoothLaw> nslaw,
+                       double activation_distance, double edge_tolerance = 0.,
+                       bool two_pass = false);
+
   virtual ~FEContactDetection3D() noexcept = default;
+
+  /** @brief add a rigid body made of convex pieces
+   *  @param ds the body (q = (x, quaternion)): its pieces move with it
+   *  @param pieces the points of each convex piece in the frame of the body (their convex
+   *  hulls are the pieces)
+   *  @param group collision group
+   *  @return index of the rigid body
+   */
+  std::size_t addRigidBody(std::shared_ptr<siconos::modeling::NewtonEulerDS> ds,
+                           const std::vector<std::vector<Vector3>>& pieces,
+                           unsigned long int group = 0);
+
+  /** @brief add a fixed body made of convex pieces
+   *  @param pieces the points of each convex piece in the frame of the body
+   *  @param position, orientation pose of the body (quaternion (w, x, y, z))
+   *  @param group collision group
+   *  @return index of the rigid body
+   */
+  std::size_t addStaticBody(
+      const std::vector<std::vector<Vector3>>& pieces, const Vector3& position,
+      const Eigen::Quaterniond& orientation = Eigen::Quaterniond::Identity(),
+      unsigned long int group = 0, bool fe_contacts = true);
+
+  /** @brief collision group of a solid (default 0): the law of the contacts between its
+   *  nodes and the rigid bodies is that of the groups (insertNonSmoothLaw), none: no
+   *  contact */
+  void setSolidGroup(std::size_t solid, unsigned long int group);
+
+  /** current contacts between the nodes of the solids and the faces of rigid bodies */
+  inline const std::map<std::array<std::size_t, 4>, NodeRigidContact>& nodeRigidContacts()
+      const {
+    return node_rigid_contacts_;
+  }
+
+  /** the rigid bodies */
+  inline const std::vector<RigidBody>& rigidBodies() const { return rigids_; }
+
+  /** current contacts between rigid bodies */
+  inline const std::map<std::array<std::size_t, 8>, RigidContact>& rigidContacts() const {
+    return rigid_contacts_;
+  }
+
+  /** the options of the contact points between rigid pieces (the activation distance is
+   *  that of the constructor) */
+  inline siconos::collision::convex::ContactOptions& rigidContactOptions() {
+    return rigid_options_;
+  }
 
   /** @brief add a solid (before the first detection): its bodies are numbered with those
    *  of the other solids, bottom to top
