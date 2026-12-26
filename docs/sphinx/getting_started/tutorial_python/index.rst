@@ -13,4 +13,5 @@ This part should be reviewed, cleaned up and improved.
    :maxdepth: 3
 
    BulletIO
+   NativeFEM
    diode_bridge
