@@ -29,13 +29,14 @@ namespace siconos::mechanics::fem {
 class FENode;
 class FiniteElementLinearTIDS;
 
-/** @brief Contact detection between the deformable bodies of a 3D finite element solid
- *  (node to face, NodeFace3DR) and between the solid and planes, fixed or attached to
- *  rigid bodies (NodePlane3DR).
+/** @brief Contact detection between the deformable bodies of one or several 3D finite
+ *  element solids (node to face, NodeFace3DR) and between the solids and planes, fixed or
+ *  attached to rigid bodies (NodePlane3DR).
  *
- *  The bodies are the connected components of the linear tetrahedra (TH4) of the mesh
- *  (e.g. the blocks of a wall in one gmsh file, one volume per block, no shared vertices).
- *  They are numbered by the reference position of their centroid: by z, then y, then x
+ *  The bodies are the connected components of the linear tetrahedra (TH4) of the meshes
+ *  (e.g. the blocks of a wall in one gmsh file, one volume per block, no shared vertices;
+ *  or one solid per block, each with its material: addSolid). The bodies of all the solids
+ *  are numbered together by the reference position of their centroid: by z, then y, then x
  *  (bottom to top). The boundary of each body is made of the triangular faces that belong
  *  to one tetrahedron only, oriented outward ((b - a) x (c - a) points outside, see
  *  NodeFace3DR). The bodies must be convex.
@@ -56,9 +57,11 @@ class FiniteElementLinearTIDS;
  *  - otherwise, among the considered faces with g_f >= max g - activation distance, the
  *    face with the smallest n_f . n_P (normals the most opposed);
  *  - the node is a contact if g_f < activation distance.
- *  A contact gets an Interaction (NodeFace3DR, nonsmooth law of the constructor) on the
- *  solid; its face is updated when it changes, and it is unlinked when the node is no
- *  longer a contact. A node may be in contact with several bodies.
+ *  A contact gets an Interaction (NodeFace3DR; the nonsmooth law of the pair of solids,
+ *  setNonSmoothLaw, by default that of the constructor) on the solid of the two bodies, or
+ *  on the solid of the node and the solid of the face (in this order) if they differ; its face
+ * is updated when it changes, and it is unlinked when the node is no longer a contact. A node
+ * may be in contact with several bodies.
  *
  *  For each plane, a candidate node is a contact (NodePlane3DR) if its distance to the
  *  plane is below the activation distance of the plane. The plane is unbounded: a plane of
@@ -76,6 +79,8 @@ class FEContactDetection3D : public siconos::simulation::InteractionManager {
 
   /** a body: connected component of the mesh */
   struct Body {
+    /** index of its solid (order of the constructor and addSolid) */
+    std::size_t solid{0};
     /** boundary nodes */
     std::vector<NodePtr> nodes = {};
     /** boundary faces, outward */
@@ -103,17 +108,29 @@ class FEContactDetection3D : public siconos::simulation::InteractionManager {
   };
 
  protected:
-  std::shared_ptr<FiniteElementLinearTIDS> fesolid_{nullptr};
+  std::vector<std::shared_ptr<FiniteElementLinearTIDS>> solids_ = {};
+  /** first index of the dofs of each solid in the node keys (sum of the dimensions of the
+   *  solids before it) */
+  std::vector<std::size_t> dof_offset_ = {};
   std::vector<Body> bodies_ = {};
   std::vector<Plane> planes_ = {};
   std::shared_ptr<siconos::modeling::NonSmoothLaw> nslaw_{nullptr};
   double activation_distance_{0.};
   double edge_tolerance_{0.};
   bool two_pass_{false};
-  /** contacts, by (first dof index of the node, master body) */
+  /** nonsmooth laws of pairs of solids (i <= j), instead of nslaw_ */
+  std::map<std::pair<std::size_t, std::size_t>,
+           std::shared_ptr<siconos::modeling::NonSmoothLaw>>
+      pair_nslaws_ = {};
+  /** contacts, by (key of the node, master body) */
   std::map<std::pair<std::size_t, std::size_t>, NodeFaceContact> fe_contacts_ = {};
   /** body of each node */
   std::map<const FENode*, std::size_t> body_of_ = {};
+  /** solid of each node */
+  std::map<const FENode*, std::size_t> solid_of_ = {};
+
+  /** the bodies of all the solids, their boundaries */
+  void buildBodies();
 
  public:
   /** @brief constructor
@@ -131,8 +148,36 @@ class FEContactDetection3D : public siconos::simulation::InteractionManager {
 
   virtual ~FEContactDetection3D() noexcept = default;
 
+  /** @brief add a solid (before the first detection): its bodies are numbered with those
+   *  of the other solids, bottom to top
+   *  @return index of the solid (0 for the solid of the constructor)
+   */
+  std::size_t addSolid(std::shared_ptr<FiniteElementLinearTIDS> fesolid);
+
+  /** the solids, in the order of the constructor and addSolid */
+  inline const std::vector<std::shared_ptr<FiniteElementLinearTIDS>>& solids() const {
+    return solids_;
+  }
+
+  /** @brief nonsmooth law of the contacts between the bodies of solids i and j (i = j: the
+   *  bodies of solid i); by default, the law of the constructor */
+  void setNonSmoothLaw(std::size_t i, std::size_t j,
+                       std::shared_ptr<siconos::modeling::NonSmoothLaw> nslaw);
+
+  /** nonsmooth law of the contacts between the bodies of solids i and j */
+  std::shared_ptr<siconos::modeling::NonSmoothLaw> nonSmoothLaw(std::size_t i,
+                                                                std::size_t j) const;
+
+  /** index of the solid of a node (std::size_t(-1) if the node is in none) */
+  std::size_t solidOf(const NodePtr& node) const;
+
+  /** key of a node in feContacts and planeContacts: its first dof index in its solid, plus
+   *  the sum of the dimensions of the solids before it (its first dof index with one solid)
+   */
+  std::size_t nodeKey(const NodePtr& node) const;
+
   /** @brief add a plane, fixed or attached to a rigid body
-   *  @param candidates nodes of the solid that may come into contact with it
+   *  @param candidates nodes of the solids that may come into contact with it
    *  @param origin a point of the plane (body frame, world frame for a fixed plane)
    *  @param normal normal of the plane, towards the solid (body frame, world frame for a
    *  fixed plane)
@@ -154,13 +199,13 @@ class FEContactDetection3D : public siconos::simulation::InteractionManager {
   /** index of the body of a node (std::size_t(-1) if the node is in no TH4 element) */
   std::size_t bodyOf(const NodePtr& node) const;
 
-  /** current contacts between bodies, by (first dof index of the node, master body) */
+  /** current contacts between bodies, by (key of the node, see nodeKey, master body) */
   inline const std::map<std::pair<std::size_t, std::size_t>, NodeFaceContact>& feContacts()
       const {
     return fe_contacts_;
   }
 
-  /** current contacts with a plane, by node (first dof index of the node) */
+  /** current contacts with a plane, by node (key of the node, see nodeKey) */
   inline const std::map<std::size_t, std::shared_ptr<siconos::modeling::Interaction>>&
   planeContacts(std::size_t plane = 0) const {
     return planes_.at(plane).contacts;

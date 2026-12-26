@@ -249,6 +249,7 @@ PYBIND11_MODULE(_fem, m) {
                 "and of the node to plane contacts with fixed planes or planes of rigid "
                 "bodies");
   py::class_<fem::FEContactDetection3D::Body>(detection, "Body")
+      .def_readonly("solid", &fem::FEContactDetection3D::Body::solid)
       .def_readonly("nodes", &fem::FEContactDetection3D::Body::nodes)
       .def_readonly("faces", &fem::FEContactDetection3D::Body::faces);
   py::class_<fem::FEContactDetection3D::NodeFaceContact>(detection, "NodeFaceContact")
@@ -262,6 +263,17 @@ PYBIND11_MODULE(_fem, m) {
                     std::shared_ptr<siconos::modeling::NonSmoothLaw>, double, double, bool>(),
            py::arg("fesolid"), py::arg("nslaw"), py::arg("activation_distance"),
            py::arg("edge_tolerance") = 0., py::arg("two_pass") = false)
+      .def("addSolid", &fem::FEContactDetection3D::addSolid, py::arg("fesolid"),
+           "add a solid (before the first detection); returns its index")
+      .def("solids", &fem::FEContactDetection3D::solids, py::return_value_policy::copy)
+      .def("setNonSmoothLaw", &fem::FEContactDetection3D::setNonSmoothLaw, py::arg("i"),
+           py::arg("j"), py::arg("nslaw"),
+           "nonsmooth law of the contacts between the bodies of solids i and j")
+      .def("nonSmoothLaw", &fem::FEContactDetection3D::nonSmoothLaw, py::arg("i"),
+           py::arg("j"))
+      .def("solidOf", &fem::FEContactDetection3D::solidOf, py::arg("node"))
+      .def("nodeKey", &fem::FEContactDetection3D::nodeKey, py::arg("node"),
+           "key of a node in feContacts and planeContacts")
       .def("addPlane", &fem::FEContactDetection3D::addPlane, py::arg("candidates"),
            py::arg("origin"), py::arg("normal"), py::arg("nslaw"),
            py::arg("activation_distance"), py::arg("body") = nullptr,
@@ -272,11 +284,11 @@ PYBIND11_MODULE(_fem, m) {
            "the bodies (nodes and boundary faces), numbered bottom to top")
       .def("bodyOf", &fem::FEContactDetection3D::bodyOf, py::arg("node"))
       .def("feContacts", &fem::FEContactDetection3D::feContacts, py::return_value_policy::copy,
-           "current contacts between bodies: {(first dof of the node, master body): "
+           "current contacts between bodies: {(key of the node, master body): "
            "NodeFaceContact}")
       .def("planeContacts", &fem::FEContactDetection3D::planeContacts, py::arg("plane") = 0,
            py::return_value_policy::copy,
-           "current contacts with a plane: {first dof of the node: Interaction}");
+           "current contacts with a plane: {key of the node: Interaction}");
 
   py::class_<fem::NodeFace3DR, siconos::modeling::LagrangianScleronomousR, py::smart_holder>(
       m, "NodeFace3DR", "contact of a node with a triangular face of another body")

@@ -24,8 +24,10 @@ class FENode;
  *  (node to face contact between deformable bodies, e.g. the blocks of a 3D wall meshed in
  *  one mesh, one connected component per block).
  *
- *  Dynamical system: one finite element solid (displacements u). The slave node is at
- *  P = X_P + u_P, the vertices of the master face at A, B, C (same convention). The face is
+ *  Dynamical systems: one finite element solid (displacements u), or two, the solid of the
+ *  node and then the solid of the face (two blocks of q, each with its own dofs, e.g. two
+ *  blocks of a wall with different materials). The slave node is at P = X_P + u_P, the
+ *  vertices of the master face at A, B, C (same convention). The face is
  *  oriented so that its outward normal (outside the master body) is
  *  \f[ n = \frac{(B - A) \times (C - A)}{\|(B - A) \times (C - A)\|}, \f]
  *  with the tangent frame t_1 = (B - A)/\|B - A\|, t_2 = n \times t_1.
@@ -46,7 +48,8 @@ class FENode;
  *  is the relative tangential velocity of the node with respect to the material point of
  *  the face at Q (linear interpolation on the face).
  *
- *  H is stored by its 12 nonzero columns only (contactMatrixColumns, no dense H over all
+ *  H is stored by its 12 nonzero columns only (with two solids, the columns of A, B, C
+ *  follow the dofs of the solid of the node) (contactMatrixColumns, no dense H over all
  *  the dofs of the solid): supported by the global formulations (MoreauJeanGOSI,
  *  GlobalFrictionContact). The frame is computed from the positions at each evaluation. The
  *  face is chosen by the user or by FEContactDetection3D.

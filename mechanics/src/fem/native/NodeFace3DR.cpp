@@ -39,15 +39,16 @@ void sizeColumns(const siconos::modeling::Interaction& inter, std::size_t ncols,
   columns.assign(ncols, 0);
 }
 
-/** columns of the node nd with weight w along the rows (n, t1, t2) */
+/** columns of the node nd with weight w along the rows (n, t1, t2); its dofs follow the
+ *  offset first dofs of q (those of other dynamical systems) */
 void setColumns(const siconos::mechanics::fem::FENode& nd, double w, std::size_t j,
                 const Vector3& n, const Vector3& t1, const Vector3& t2,
                 std::vector<siconos::algebra::Index>& columns,
-                siconos::algebra::SiconosMatrix& values) {
+                siconos::algebra::SiconosMatrix& values, siconos::algebra::Index offset = 0) {
   auto dofs = nd.global_dof_index();
   for (std::size_t d = 0; d < 3; d++) {
     auto col = static_cast<Eigen::Index>(j + d);
-    columns[j + d] = dofs[d];
+    columns[j + d] = offset + dofs[d];
     values(0, col) = w * n(static_cast<Eigen::Index>(d));
     if (values.rows() > 1) {
       values(1, col) = w * t1(static_cast<Eigen::Index>(d));
@@ -73,10 +74,11 @@ void siconos::mechanics::fem::NodeFace3DR::setFace(NodePtr a, NodePtr b, NodePtr
 
 void siconos::mechanics::fem::NodeFace3DR::updateFrame(
     const siconos::algebra::BlockVector& q) {
-  const auto& u = *q.vector(0);
-  position_ = currentPosition(u, *node_);
-  Vector3 A = currentPosition(u, *face_[0]);
-  Vector3 e1 = currentPosition(u, *face_[1]) - A, e2 = currentPosition(u, *face_[2]) - A;
+  // the node in the first block of q, the face in the last (the same with one solid)
+  position_ = currentPosition(*q.vector(0), *node_);
+  const auto& uf = *q.vector(q.numberOfBlocks() - 1);
+  Vector3 A = currentPosition(uf, *face_[0]);
+  Vector3 e1 = currentPosition(uf, *face_[1]) - A, e2 = currentPosition(uf, *face_[2]) - A;
   Vector3 normal = e1.cross(e2);
   double area2 = normal.norm(), length = e1.norm();
   if (!(area2 > 0.) || !(length > 0.)) THROW_EXCEPTION("NodeFace3DR: degenerate face");
@@ -98,7 +100,7 @@ void siconos::mechanics::fem::NodeFace3DR::computeh(
   updateFrame(q);
   y(0) = gap_;
   if (y.size() > 1) {
-    Vector3 d = contactPoint_ - currentPosition(*q.vector(0), *face_[0]);
+    Vector3 d = contactPoint_ - currentPosition(*q.vector(q.numberOfBlocks() - 1), *face_[0]);
     y(1) = t1_.dot(d);
     y(2) = t2_.dot(d);
   }
@@ -111,10 +113,15 @@ void siconos::mechanics::fem::NodeFace3DR::initialize(modeling::Interaction& int
 void siconos::mechanics::fem::NodeFace3DR::computeContactMatrix(
     const siconos::algebra::BlockVector& q) {
   updateFrame(q);
+  if (q.numberOfBlocks() > 2) THROW_EXCEPTION("NodeFace3DR: one or two finite element solids");
   setColumns(*node_, 1., 0, nc_, t1_, t2_, columns_, columnsValues_);
+  // with two solids, the dofs of the solid of the face follow those of the node
+  auto offset = q.numberOfBlocks() > 1
+                    ? static_cast<siconos::algebra::Index>(q.vector(0)->size())
+                    : siconos::algebra::Index(0);
   for (std::size_t k = 0; k < 3; k++)
     setColumns(*face_[k], -barycentric_(static_cast<Eigen::Index>(k)), 3 * (k + 1), nc_, t1_,
-               t2_, columns_, columnsValues_);
+               t2_, columns_, columnsValues_, offset);
 }
 
 void siconos::mechanics::fem::NodeFace3DR::display() const {
