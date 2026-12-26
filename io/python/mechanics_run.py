@@ -113,11 +113,13 @@ def _quaternion_product(q1, q0):
 class NativeFEMSceneBuilder:
     """The interaction manager of the native_fem backend while the scene is imported.
 
-    It collects the finite element solid (one FiniteElementLinearTIDS, one connected
-    component of TH4 elements per body), the fixed planes (static objects) and the
-    nonsmooth laws between the collision groups; build() then makes the
+    It collects the finite element objects (one FiniteElementLinearTIDS each, one
+    connected component of TH4 elements per body), the fixed planes (static objects) and
+    the nonsmooth laws between the collision groups; build() then makes the
     siconos.mechanics.fem.FEContactDetection3D that the simulation uses: node to face
-    contacts between the bodies of the solid, node to plane contacts with the planes.
+    contacts between all the bodies (of one object or of two), node to plane contacts with
+    the planes. The law of a contact is that of the collision groups of the two objects, or
+    of the object and the static object of the plane.
 
     options (run option native_fem_options, a dict):
       activation_distance: a contact is created when the gap is below it (default 1e-3)
@@ -140,7 +142,7 @@ class NativeFEMSceneBuilder:
         self.options.update(options or {})
         self._nslaws = {}
         self.solids = []  # (name, solid, collision group)
-        self.planes = []  # (name, origin, normal, collision group)
+        self.planes = []  # (name, origin, normal, collision group, number)
 
     def insertNonSmoothLaw(self, nslaw, gid1, gid2):
         self._nslaws[(gid1, gid2)] = nslaw
@@ -152,7 +154,7 @@ class NativeFEMSceneBuilder:
     def add_solid(self, name, solid, group):
         self.solids.append((name, solid, group))
 
-    def add_plane(self, name, origin, normal, group):
+    def add_plane(self, name, origin, normal, group, number=None):
         normal = np.asarray(normal, dtype=np.float64)
         self.planes.append(
             (
@@ -160,6 +162,7 @@ class NativeFEMSceneBuilder:
                 np.asarray(origin, dtype=np.float64),
                 normal / np.linalg.norm(normal),
                 group,
+                number,
             )
         )
 
@@ -174,48 +177,66 @@ class NativeFEMSceneBuilder:
         return nslaw
 
     def build(self):
+        """the FEContactDetection3D of the solids and the planes; the laws of the pairs of
+        solids and of each solid with each plane come from their collision groups"""
         from siconos.mechanics import fem
 
-        if len(self.solids) != 1:
-            raise NotImplementedError(
-                "native_fem: one finite element object (several bodies in its mesh), "
-                f"found {len(self.solids)}"
-            )
-        name, solid, group = self.solids[0]
+        if not self.solids:
+            raise ValueError("native_fem: no finite element object (material and mesh)")
         o = self.options
-        # the laws of the contacts between the bodies and with each plane (outputs: mu)
-        self.body_nslaw = self._nslaw(group, group, f"between the bodies of {name}")
-        self.plane_nslaws = []
+        names = [name for name, _, _ in self.solids]
+        groups = [group for _, _, group in self.solids]
+        if not self._nslaws:
+            raise ValueError("native_fem: no nonsmooth law")
+        # the law of the constructor: replaced below for each pair of objects in contact
         detection = fem.FEContactDetection3D(
-            solid,
-            self.body_nslaw,
+            self.solids[0][1],
+            next(iter(self._nslaws.values())),
             o["activation_distance"],
             o["edge_tolerance"],
             o["two_pass"],
         )
-        boundary = {}
+        for _, solid, _ in self.solids[1:]:
+            detection.addSolid(solid)
+        n_bodies = [0] * len(self.solids)
+        for body in detection.bodies():
+            n_bodies[body.solid] += 1
+        for i in range(len(self.solids)):
+            for j in range(i, len(self.solids)):
+                if i == j and n_bodies[i] == 1:
+                    continue  # one body: no contact within the object
+                what = (
+                    f"between the bodies of {names[i]}"
+                    if i == j
+                    else f"between {names[i]} and {names[j]}"
+                )
+                detection.setNonSmoothLaw(i, j, self._nslaw(groups[i], groups[j], what))
+
+        # the boundary nodes of each solid, candidates for the planes
+        boundary = [{} for _ in self.solids]
         for body in detection.bodies():
             for face in body.faces:
                 for node in face:
-                    boundary.setdefault(node.global_dof_index()[0], node)
-        boundary = list(boundary.values())
-        positions = np.array([[n.x(), n.y(), n.z()] for n in boundary])
-        for plane_name, origin, normal, pgroup in self.planes:
-            candidates = boundary
-            d = o["plane_candidate_distance"]
-            if d is not None:
-                gaps = (positions - origin) @ normal
-                candidates = [n for n, g in zip(boundary, gaps) if g < d]
-            self.plane_nslaws.append(
-                self._nslaw(group, pgroup, f"between {name} and {plane_name}")
-            )
-            detection.addPlane(
-                candidates,
-                origin,
-                normal,
-                self.plane_nslaws[-1],
-                o["activation_distance"],
-            )
+                    boundary[body.solid].setdefault(node.global_dof_index()[0], node)
+        # planes of the detection: one per (static object, solid) with a law between their
+        # collision groups; (static object number, solid, law) of each (outputs)
+        self.detection_planes = []
+        d = o["plane_candidate_distance"]
+        for plane_name, origin, normal, pgroup, number in self.planes:
+            for k, nodes in enumerate(boundary):
+                candidates = list(nodes.values())
+                if d is not None:
+                    X = np.array([[n.x(), n.y(), n.z()] for n in candidates])
+                    gaps = (X - origin) @ normal
+                    candidates = [n for n, g in zip(candidates, gaps) if g < d]
+                # no law between the groups of the object and of the plane: no contact
+                nslaw = self.nonSmoothLaw(groups[k], pgroup)
+                if not candidates or nslaw is None:
+                    continue
+                detection.addPlane(
+                    candidates, origin, normal, nslaw, o["activation_distance"]
+                )
+                self.detection_planes.append((number, k, nslaw))
         return detection
 
 
@@ -2488,7 +2509,7 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
             )
             normal = _rotate(q_box, [0.0, 0.0, 1.0])
             origin = centre + 0.5 * size[2] * normal
-            self._interman.add_plane(name, origin, normal, group)
+            self._interman.add_plane(name, origin, normal, group, number)
             self._static[name] = {
                 "number": number,
                 "origin": translation,
@@ -3068,23 +3089,27 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
             dataset[current_line, 2 : 2 + len(spatial_values)] = spatial_values
 
     def native_fem_mappings(self):
-        """native_fem: for the finite element solid, written once: fem_coords_<id> (x, y, z
-        of each node), fem_dof_indices_<id> (its 3 dofs), fem_bodies_<id> (its body in the
-        contact detection, -1 outside the TH4 elements) and fem_faces_<id> (the boundary
-        triangles of the bodies, node indices, outward); the columns of fem_displacements_
-        and fem_velocities_ follow the nodes in this order."""
+        """native_fem: for each finite element object, written once: fem_coords_<id> (x, y,
+        z of each node), fem_dof_indices_<id> (its 3 dofs), fem_bodies_<id> (its body in the
+        contact detection, numbered over all the objects, -1 outside the TH4 elements) and
+        fem_faces_<id> (the boundary triangles of its bodies, node indices, outward); the
+        columns of fem_displacements_ and fem_velocities_ follow the nodes in this order."""
         detection = self._interman
-        for name, solid, _group in self._fem_scene.solids:
+        for k, (name, solid, _group) in enumerate(self._fem_scene.solids):
             ds_id = int(solid.number())
             nodes = solid.FEModel().nodes()
             index = {n.global_dof_index()[0]: k for k, n in enumerate(nodes)}
             coords = np.array([[n.x(), n.y(), n.z()] for n in nodes], dtype=np.float64)
             dofs = np.array([n.global_dof_index()[:3] for n in nodes], dtype=np.int64)
-            bodies = np.full(len(nodes), -1, dtype=np.int64)
+            none = np.iinfo(np.uint64).max  # bodyOf: std::size_t(-1), no body
+            bodies = np.array(
+                [-1 if (b := detection.bodyOf(n)) == none else b for n in nodes],
+                dtype=np.int64,
+            )
             faces = []
-            for b, body in enumerate(detection.bodies()):
-                for n in body.nodes:
-                    bodies[index[n.global_dof_index()[0]]] = b
+            for body in detection.bodies():
+                if body.solid != k:
+                    continue
                 faces += [
                     [index[n.global_dof_index()[0]] for n in f] for f in body.faces
                 ]
@@ -3121,11 +3146,15 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
         projection on the face or the plane (point b), the normal (outward of the face, of
         the plane), the reaction impulse in the world frame, the gap and relative velocity
         (y(0), y(1) in the local frame), the reaction impulse in the local frame, the
-        interaction number, then the finite element solid twice (ds1, ds2)."""
+        interaction number, then ds1, ds2: the ids of the objects of the node and of the
+        face, or of the node and of the static object of the plane."""
         detection = self._interman
+        scene = self._fem_scene
+        ids = [int(solid.number()) for _, solid, _ in scene.solids]
+        bodies = detection.bodies()
         rows = []
 
-        def row(inter, mu, a, b, n, t1, t2, ds):
+        def row(inter, mu, a, b, n, t1, t2, ds1, ds2):
             lam = np.asarray(inter.lambda_python(1), dtype=np.float64)
             return [
                 mu,
@@ -3137,41 +3166,42 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
                 *np.asarray(inter.y(1), dtype=np.float64)[:3],
                 *lam[:3],
                 inter.number(),
-                ds,
-                ds,
+                ds1,
+                ds2,
             ]
 
-        for _name, solid, _group in self._fem_scene.solids:
-            ds = int(solid.number())
-            for c in detection.feContacts().values():
-                r = c.interaction.relation()
+        for c in detection.feContacts().values():
+            r = c.interaction.relation()
+            si, sj = bodies[c.slave].solid, bodies[c.master].solid
+            rows.append(
+                row(
+                    c.interaction,
+                    detection.nonSmoothLaw(si, sj).mu(),
+                    r.position(),
+                    r.contactPoint(),
+                    r.nc(),
+                    r.tangent1(),
+                    r.tangent2(),
+                    ids[si],
+                    ids[sj],
+                )
+            )
+        for k, (number, solid_index, nslaw) in enumerate(scene.detection_planes):
+            for inter in detection.planeContacts(k).values():
+                r = inter.relation()
                 rows.append(
                     row(
-                        c.interaction,
-                        self._fem_scene.body_nslaw.mu(),
+                        inter,
+                        nslaw.mu(),
                         r.position(),
                         r.contactPoint(),
                         r.nc(),
                         r.tangent1(),
                         r.tangent2(),
-                        ds,
+                        ids[solid_index],
+                        ids[solid_index] if number is None else number,
                     )
                 )
-            for k in range(len(self._fem_scene.planes)):
-                for inter in detection.planeContacts(k).values():
-                    r = inter.relation()
-                    rows.append(
-                        row(
-                            inter,
-                            self._fem_scene.plane_nslaws[k].mu(),
-                            r.position(),
-                            r.contactPoint(),
-                            r.nc(),
-                            r.tangent1(),
-                            r.tangent2(),
-                            ds,
-                        )
-                    )
         return np.array(rows, dtype=np.float64).reshape(-1, 25)
 
     def output_displacements(self):
