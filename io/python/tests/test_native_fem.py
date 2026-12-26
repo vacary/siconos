@@ -185,3 +185,133 @@ def test_two_objects_native_fem(tmp_path):
     uz = u["upper"][-1, 2:].reshape(-1, 3)[:, 2]
     top = coords_upper[:, 2] > 2.0
     assert -0.03 < uz[top].min() and uz[top].max() < -0.01
+
+
+def test_rigid_boxes_native_fem(tmp_path):
+    """two rigid boxes (mass, convex shape / Box primitive, no material) on a static
+    ground box, the upper one overhanging: the contacts of the native_fem detection
+    between rigid bodies (cxd broad phase, convex contact points, ContactR), four points
+    per face contact, the forces carry the weights; dynamic, velocities and cf tables."""
+    config = RunnerConfig(backend="native_fem")
+    filename = str(tmp_path / "rigid_boxes.hdf5")
+    lower = [[x, y, z] for x in (-0.5, 0.5) for y in (-0.5, 0.5) for z in (-0.25, 0.25)]
+    with MechanicsHdf5Runner(io_filename=filename, mode="w", config=config) as io:
+        io.add_convex_shape("Lower", lower)
+        io.add_primitive_shape("Upper", "Box", (0.5, 0.5, 0.5))
+        io.add_primitive_shape("Ground", "Box", (4.0, 4.0, 1.0))
+        io.add_Newton_impact_friction_nsl("contact", mu=0.5, e=0.0)
+        io.add_object("ground", [Contactor("Ground")], translation=[0.0, 0.0, -0.5])
+        io.add_object(
+            "lower", [Contactor("Lower")], translation=[0.0, 0.0, 0.251], mass=500.0
+        )
+        io.add_object(
+            "upper", [Contactor("Upper")], translation=[0.4, 0.0, 0.752], mass=125.0
+        )
+
+    solver = sn.SolverOptions(sn.solver_ids.SICONOS_GLOBAL_FRICTION_3D_NSN_AC)
+    solver.dparam[sn.params.SICONOS_DPARAM_TOL] = 1e-10
+    options = MechanicsHdf5Runner_run_options()
+    options.update(
+        T=T,
+        h=H,
+        theta=0.5,
+        osi=si.MoreauJeanGOSI,
+        solver_options=solver,
+        native_fem_options={"activation_distance": 0.01},
+        Newton_max_iter=1,
+        output_frequency=10,
+        verbose=False,
+        verbose_progress=False,
+    )
+    with MechanicsHdf5Runner(io_filename=filename, mode="r+", config=config) as io:
+        io.run(options)
+
+    with h5py.File(filename, "r") as f:
+        ids = {
+            name: int(f[f"data/input/{name}"].attrs["id"])
+            for name in ("ground", "lower", "upper")
+        }
+        dynamic = f["data/dynamic"][()]
+        velocities = f["data/velocities"][()]
+        cf = f["data/cf"][()]
+    t_end = dynamic[-1, 0]
+    last = dynamic[np.abs(dynamic[:, 0] - t_end) < 1e-9]
+    assert sorted(last[:, 1].astype(int)) == sorted([ids["lower"], ids["upper"]])
+    upper = last[last[:, 1] == ids["upper"]][0]
+    assert abs(upper[4] - 0.75) < 1e-4  # resting on the lower box
+    assert np.abs(velocities[velocities[:, 0] == t_end][:, 2:]).max() < 1e-3
+
+    times = np.unique(cf[:, 0])
+    rows = cf[np.abs(cf[:, 0] - times[-1]) < 1e-6]
+    # ds1, ds2: bodies A, B (A dynamic, the lower id if both are), normal from B to A
+    on_ground = rows[rows[:, 25] == ids["ground"]]
+    between = rows[rows[:, 25] != ids["ground"]]
+    assert len(between) == 4 and len(on_ground) == 4
+    assert np.all(rows[:, 1] == 0.5)
+    assert np.all(on_ground[:, 24] == ids["lower"])
+    pair = sorted([ids["lower"], ids["upper"]])
+    assert np.all(between[:, 24] == pair[0]) and np.all(between[:, 25] == pair[1])
+    assert np.allclose(on_ground[:, 8:11], [0.0, 0.0, 1.0], atol=1e-6)
+    # normal impulses (reaction_local[0]) / h
+    assert abs(between[:, 20].sum() / H - 125.0 * G) < 1e-3 * 125.0 * G
+    assert abs(on_ground[:, 20].sum() / H - 625.0 * G) < 1e-3 * 625.0 * G
+
+
+def test_cube_on_rigid_box_native_fem(tmp_path):
+    """a finite element cube (cube_lower.msh, [0, 1]^3) on a rigid box (mass, Box
+    primitive) lying on the static ground box: node to rigid face contacts between the
+    cube and the box, rigid contacts between the box and the ground; at rest, they carry
+    the weights."""
+    config = RunnerConfig(backend="native_fem")
+    filename = str(tmp_path / "cube_on_box.hdf5")
+    with MechanicsHdf5Runner(io_filename=filename, mode="w", config=config) as io:
+        io.add_shape_data_from_file("cube_mesh", os.path.join(DATA, "cube_lower.msh"))
+        io.add_primitive_shape("Slab", "Box", (2.0, 2.0, 0.5))
+        io.add_primitive_shape("Ground", "Box", (4.0, 4.0, 1.0))
+        io.add_Newton_impact_friction_nsl("contact", mu=0.5, e=0.0)
+        io.add_object("ground", [Contactor("Ground")], translation=[0.5, 0.5, -1.011])
+        io.add_object(
+            "slab", [Contactor("Slab")], translation=[0.5, 0.5, -0.26], mass=2000.0
+        )
+        io.add_object("cube", [Contactor("cube_mesh")], material=(RHO, 1e8, 0.3))
+
+    solver = sn.SolverOptions(sn.solver_ids.SICONOS_GLOBAL_FRICTION_3D_NSN_AC)
+    solver.dparam[sn.params.SICONOS_DPARAM_TOL] = 1e-10
+    options = MechanicsHdf5Runner_run_options()
+    options.update(
+        T=T,
+        h=H,
+        theta=1.0,
+        osi=si.MoreauJeanGOSI,
+        solver_options=solver,
+        native_fem_options={"activation_distance": 0.02, "edge_tolerance": 0.05},
+        Newton_max_iter=1,
+        output_frequency=10,
+        verbose=False,
+        verbose_progress=False,
+    )
+    with MechanicsHdf5Runner(io_filename=filename, mode="r+", config=config) as io:
+        io.run(options)
+
+    with h5py.File(filename, "r") as f:
+        ids = {
+            name: int(f[f"data/input/{name}"].attrs["id"])
+            for name in ("ground", "slab", "cube")
+        }
+        cf = f["data/cf"][()]
+        dynamic = f["data/dynamic"][()]
+    assert set(dynamic[:, 1].astype(int)) == {ids["slab"]}
+    times = np.unique(cf[:, 0])
+    last = times[times > T - 0.1 + 1e-9]
+    f_box, f_ground = [], []
+    for t in last:
+        rows = cf[np.abs(cf[:, 0] - t) < 1e-6]
+        on_box = rows[(rows[:, 24] == ids["cube"]) & (rows[:, 25] == ids["slab"])]
+        on_ground = rows[(rows[:, 24] == ids["slab"]) & (rows[:, 25] == ids["ground"])]
+        assert len(on_box) >= 4 and len(on_ground) == 4
+        assert np.allclose(on_box[:, 8:11], [0.0, 0.0, 1.0], atol=1e-6)
+        f_box.append(on_box[:, 20].sum() / H)
+        f_ground.append(on_ground[:, 20].sum() / H)
+    w_cube, w_all = RHO * G, (RHO + 2000.0) * G
+    assert abs(np.mean(f_box) - w_cube) < 1e-2 * w_cube
+    assert abs(np.mean(f_ground) - w_all) < 1e-2 * w_all

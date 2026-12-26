@@ -121,12 +121,23 @@ class NativeFEMSceneBuilder:
     the planes. The law of a contact is that of the collision groups of the two objects, or
     of the object and the static object of the plane.
 
+    Rigid objects (a mass, no material: RigidBodyDS) and static objects made of convex
+    shapes or boxes are the rigid bodies of the detection: contacts between their convex
+    pieces (cxd broad phase, separating axis and clipping: ContactR), with the laws of
+    their collision groups (none: no contact). The boundary nodes of the finite element
+    bodies touch the faces of the rigid pieces (NodePlane3DR on the rigid body), except
+    those of the static boxes, which are planes for them.
+
     options (run option native_fem_options, a dict):
       activation_distance: a contact is created when the gap is below it (default 1e-3)
       edge_tolerance: extension of the faces beyond their edges (default 1e-3)
       two_pass: each pair of bodies in both directions (default False)
       plane_candidate_distance: the nodes that may touch a plane are the boundary nodes
         within this distance of it at the start (default None: all the boundary nodes)
+      max_points: contacts between two rigid convex pieces, at most this number of points
+        per pair (the ones that span the contact area best; default 0: all the points)
+      edge_bias: a face is preferred to an edge pair as the contact normal unless the
+        edge pair separates more by this length (default 1e-6)
     """
 
     def __init__(self, options=None):
@@ -135,6 +146,8 @@ class NativeFEMSceneBuilder:
             "edge_tolerance": 1e-3,
             "two_pass": False,
             "plane_candidate_distance": None,
+            "max_points": 0,
+            "edge_bias": 1e-6,
         }
         unknown = set(options or {}) - set(self.options)
         if unknown:
@@ -143,6 +156,9 @@ class NativeFEMSceneBuilder:
         self._nslaws = {}
         self.solids = []  # (name, solid, collision group)
         self.planes = []  # (name, origin, normal, collision group, number)
+        # rigid bodies: (name, ds or None, pieces, position, orientation, group, number)
+        self.rigids = []
+        self._fe_contacts = {}
 
     def insertNonSmoothLaw(self, nslaw, gid1, gid2):
         self._nslaws[(gid1, gid2)] = nslaw
@@ -166,6 +182,19 @@ class NativeFEMSceneBuilder:
             )
         )
 
+    def add_rigid(self, name, ds, pieces, group, number=None):
+        """a rigid body (NewtonEulerDS) of convex pieces (points in its frame)"""
+        self.rigids.append((name, ds, pieces, None, None, group, number))
+
+    def add_static_convex(
+        self, name, pieces, position, orientation, group, number=None, fe_contacts=True
+    ):
+        """a fixed body of convex pieces (points in its frame), at position, orientation;
+        fe_contacts=False: not in contact with the finite element nodes (a static box is
+        a plane for them)"""
+        self.rigids.append((name, None, pieces, position, orientation, group, number))
+        self._fe_contacts[len(self.rigids) - 1] = fe_contacts
+
     def _nslaw(self, g1, g2, what):
         nslaw = self.nonSmoothLaw(g1, g2)
         if nslaw is None:
@@ -181,23 +210,49 @@ class NativeFEMSceneBuilder:
         solids and of each solid with each plane come from their collision groups"""
         from siconos.mechanics import fem
 
-        if not self.solids:
-            raise ValueError("native_fem: no finite element object (material and mesh)")
+        if not self.solids and not any(r[1] is not None for r in self.rigids):
+            raise ValueError(
+                "native_fem: no finite element object (material and mesh) and no rigid "
+                "object (mass and convex shapes)"
+            )
         o = self.options
         names = [name for name, _, _ in self.solids]
         groups = [group for _, _, group in self.solids]
         if not self._nslaws:
             raise ValueError("native_fem: no nonsmooth law")
         # the law of the constructor: replaced below for each pair of objects in contact
-        detection = fem.FEContactDetection3D(
-            self.solids[0][1],
-            next(iter(self._nslaws.values())),
-            o["activation_distance"],
-            o["edge_tolerance"],
-            o["two_pass"],
-        )
+        first_law = next(iter(self._nslaws.values()))
+        if self.solids:
+            detection = fem.FEContactDetection3D(
+                self.solids[0][1],
+                first_law,
+                o["activation_distance"],
+                o["edge_tolerance"],
+                o["two_pass"],
+            )
+        else:
+            detection = fem.FEContactDetection3D(
+                first_law, o["activation_distance"], o["edge_tolerance"], o["two_pass"]
+            )
         for _, solid, _ in self.solids[1:]:
             detection.addSolid(solid)
+        # rigid bodies: the laws of their groups (none: no contact)
+        rigid_options = detection.rigidContactOptions()
+        rigid_options.max_points = int(o["max_points"])
+        rigid_options.edge_bias = float(o["edge_bias"])
+        for (g1, g2), nslaw in self._nslaws.items():
+            detection.insertNonSmoothLaw(nslaw, g1, g2)
+        for k, (_name, ds, pieces, position, orientation, group, _number) in enumerate(
+            self.rigids
+        ):
+            if ds is not None:
+                detection.addRigidBody(ds, pieces, group)
+            else:
+                detection.addStaticBody(
+                    pieces, position, orientation, group, self._fe_contacts.get(k, True)
+                )
+        for k, group in enumerate(groups):
+            detection.setSolidGroup(k, group)
         n_bodies = [0] * len(self.solids)
         for body in detection.bodies():
             n_bodies[body.solid] += 1
@@ -2417,6 +2472,8 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
                 nodal_forces,
                 mass,
                 number=self.instances()[name].attrs["id"],
+                velocity=velocity,
+                inertia=inertia,
             )
         elif self.config.backend == "native" or self.config.backend == "vnative":
             body, flag = self.import_native_object(
@@ -2477,6 +2534,8 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
         nodal_forces,
         mass,
         number=None,
+        velocity=None,
+        inertia=None,
     ):
         """An object of the native_fem backend:
 
@@ -2486,21 +2545,68 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
           external force is the weight (body forces consistent with the mass matrix);
         - static (no mass, no material), its shape a Box primitive: the fixed plane of the
           top face of the box (normal: the z axis of the box), for the contacts with the
-          nodes of the finite element bodies.
+          nodes of the finite element bodies, and a fixed rigid body for the rigid objects;
+        - static, its shapes convex shapes or boxes: a fixed rigid body;
+        - with a mass and no material, its shapes convex shapes or boxes: a rigid body
+          (RigidBodyDS), its inertia the given one or that of its pieces of uniform density.
         """
         from siconos.mechanics import fem
 
+        if material is None:
+            pieces = [self.native_fem_piece(c) for c in contactors]
+            groups = {int(c.collision_group) for c in contactors}
+            if len(groups) != 1:
+                raise NotImplementedError(
+                    f"native_fem: object {name}: one collision group for its contactors"
+                )
+            group = groups.pop()
+            if mass is not None:
+                return self.import_native_fem_rigid(
+                    name,
+                    translation,
+                    orientation,
+                    velocity,
+                    pieces,
+                    mass,
+                    inertia,
+                    group,
+                    number,
+                )
+            # a static box: also a plane for the finite element nodes (below)
+            is_box = len(contactors) == 1 and (
+                self._shape.attributes(contactors[0].shape_name).get("primitive")
+                == "Box"
+            )
+            self._interman.add_static_convex(
+                name,
+                pieces,
+                np.asarray(translation, dtype=np.float64),
+                np.asarray(orientation, dtype=np.float64),
+                group,
+                number,
+                fe_contacts=not is_box,
+            )
         if len(contactors) != 1:
+            if material is None:  # a fixed rigid body only
+                self._static[name] = {
+                    "number": number,
+                    "origin": translation,
+                    "orientation": orientation,
+                }
+                return None, "static"
             raise ValueError(f"native_fem: object {name}, one contactor expected")
         ctor = contactors[0]
         attributes = self._shape.attributes(ctor.shape_name)
         group = int(ctor.collision_group)
         if material is None and mass is None:
             if attributes.get("primitive") != "Box":
-                raise NotImplementedError(
-                    f"native_fem: static object {name}: Box primitives only (the top face "
-                    f"is a fixed plane)"
-                )
+                # a fixed rigid body only (no plane for the finite element bodies)
+                self._static[name] = {
+                    "number": number,
+                    "origin": translation,
+                    "orientation": orientation,
+                }
+                return None, "static"
             size = np.asarray(self._shape._io.shapes()[ctor.shape_name][:][0], float)
             q = np.asarray(orientation, dtype=np.float64)
             q_box = _quaternion_product(q, np.asarray(ctor.relative_orientation, float))
@@ -2519,11 +2625,6 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
                 f"              fixed plane through {origin}, normal {normal}"
             )
             return None, "static"
-        if material is None:
-            raise NotImplementedError(
-                f"native_fem: object {name}: rigid bodies are not supported yet (give a "
-                f"material and a mesh)"
-            )
         if attributes.get("type") != "msh":
             raise ValueError(
                 f"native_fem: object {name}: a gmsh mesh (msh shape) expected"
@@ -2563,6 +2664,97 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
             f"              finite element solid: {len(solid.FEModel().nodes())} nodes"
         )
         return solid, "dynamic"
+
+    def native_fem_piece(self, contactor):
+        """native_fem: the points of a convex piece of a rigid object (a convex shape or a
+        Box primitive), in the frame of the object"""
+        attributes = self._shape.attributes(contactor.shape_name)
+        data = self._shape._io.shapes()[contactor.shape_name][:]
+        if attributes.get("primitive") == "Box":
+            a, b, c = 0.5 * np.asarray(data[0], dtype=np.float64)[:3]
+            points = np.array(
+                [[x, y, z] for x in (-a, a) for y in (-b, b) for z in (-c, c)]
+            )
+        elif attributes.get("type") == "convex":
+            points = np.asarray(data, dtype=np.float64).reshape(-1, 3)
+        else:
+            raise NotImplementedError(
+                f"native_fem: shape {contactor.shape_name} of a rigid object: convex "
+                f"shapes and Box primitives only"
+            )
+        q = np.asarray(contactor.relative_orientation, dtype=np.float64)
+        t = np.asarray(contactor.relative_translation, dtype=np.float64)
+        return [_rotate(q, p) + t for p in points]
+
+    @staticmethod
+    def convex_mass_properties(pieces):
+        """volume, centroid and inertia (unit density, about the centroid) of the union of
+        convex pieces (lists of points), from the tetrahedra of their convex hulls"""
+        from scipy.spatial import ConvexHull
+
+        volume, first, second = 0.0, np.zeros(3), np.zeros((3, 3))
+        for points in pieces:
+            P = np.asarray(points, dtype=np.float64)
+            hull = ConvexHull(P)
+            o = P[hull.vertices].mean(axis=0)
+            for simplex in hull.simplices:
+                a, b, c = P[simplex] - o
+                v = abs(np.dot(a, np.cross(b, c))) / 6.0
+                X = np.array([a, b, c]) + o  # vertices; the fourth is o
+                verts = np.vstack([X, o])
+                s = verts.sum(axis=0)
+                volume += v
+                first += v * s / 4.0
+                # second moments of the tetrahedron: v/20 (sum x_i x_i^T + s s^T)
+                second += v / 20.0 * (verts.T @ verts + np.outer(s, s))
+        centroid = first / volume
+        C = second - volume * np.outer(centroid, centroid)
+        inertia = np.trace(C) * np.eye(3) - C
+        return volume, centroid, inertia
+
+    def import_native_fem_rigid(
+        self,
+        name,
+        translation,
+        orientation,
+        velocity,
+        pieces,
+        mass,
+        inertia,
+        group,
+        number,
+    ):
+        """native_fem: a rigid object (RigidBodyDS) of convex pieces"""
+        from siconos.mechanics.collision import RigidBodyDS
+
+        if not np.isscalar(mass) or mass <= 0:
+            raise ValueError(f"native_fem: object {name}: the mass must be positive")
+        if inertia is None:
+            volume, _centroid, unit = self.convex_mass_properties(pieces)
+            inertia = mass / volume * unit
+        else:
+            inertia = np.asarray(inertia, dtype=np.float64)
+            if inertia.shape == (3,):
+                inertia = np.diag(inertia)
+        inertia = np.asfortranarray(inertia, dtype=np.float64)
+        self._q0.append(
+            np.concatenate([translation, orientation], axis=0).astype(np.float64)
+        )
+        self._v0.append(np.asarray(velocity, dtype=np.float64))
+        body = RigidBodyDS(self._q0[-1], self._v0[-1], float(mass), inertia)
+        body.setUseContactorInertia(False)
+        fext = self._format_adaptor["input"][name].attrs.get("fext", None)
+        if number is not None:
+            body.setNumber(int(number))
+        self._set_external_forces(body)
+        if fext is not None:
+            self.fext.append(np.asarray(fext, dtype=np.float64))
+            body.setConstantFext(self.fext[-1], siconos.modeling.alias_t)
+        self._nsds.insertDynamicalSystem(body)
+        self._nsds.setName(body, str(name))
+        self._interman.add_rigid(name, body, pieces, group, number)
+        self.print_verbose(f"              rigid body: {len(pieces)} convex pieces")
+        return body, "dynamic"
 
     @staticmethod
     def vnative_inertia(given_inertia):
@@ -3129,6 +3321,23 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
                     self._data.create_dataset(table, data=data)
             self._data[f"fem_coords_{ds_id}"].attrs["name"] = name
 
+    def _output_native_fem_rigid(self, table, state):
+        """native_fem: rows (time, id, state) of the rigid bodies in a table"""
+        scene = getattr(self, "_fem_scene", None)
+        if scene is None:
+            return
+        rows = [
+            [self.current_time(), float(ds.number()), *np.asarray(state(ds)).ravel()]
+            for _name, ds, *_ in scene.rigids
+            if ds is not None
+        ]
+        if not rows:
+            return
+        data = self._format_adaptor[table]
+        current_line = data.shape[0]
+        data.resize(current_line + len(rows), 0)
+        data[current_line:, :] = np.array(rows, dtype=np.float64)
+
     def output_native_fem(self):
         """native_fem: displacements and velocities of the nodes (fem_displacements_<id>,
         fem_velocities_<id>, float64)"""
@@ -3148,6 +3357,8 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
         (y(0), y(1) in the local frame), the reaction impulse in the local frame, the
         interaction number, then ds1, ds2: the ids of the objects of the node and of the
         face, or of the node and of the static object of the plane."""
+        from siconos.mechanics import fem
+
         detection = self._interman
         scene = self._fem_scene
         ids = [int(solid.number()) for _, solid, _ in scene.solids]
@@ -3202,6 +3413,52 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
                         ids[solid_index] if number is None else number,
                     )
                 )
+        # contacts between rigid bodies (ContactR): points on A (body 1), on B, the normal
+        # from B towards A, the tangents of the frame of the relation
+        rigid_ids = [
+            int(ds.number())
+            if ds is not None
+            else (number if number is not None else -1)
+            for _name, ds, _p, _x, _q, _g, number in scene.rigids
+        ]
+        # contacts between nodes and rigid faces (NodePlane3DR): the node, its projection on
+        # the face, the outward normal of the face
+        for c in detection.nodeRigidContacts():
+            r = c.interaction.relation()
+            rows.append(
+                row(
+                    c.interaction,
+                    detection.nonSmoothLaw(
+                        scene.solids[c.solid][2], scene.rigids[c.body][5]
+                    ).mu(),
+                    r.position(),
+                    r.contactPoint(),
+                    r.nc(),
+                    r.tangent1(),
+                    r.tangent2(),
+                    ids[c.solid],
+                    rigid_ids[c.body],
+                )
+            )
+        for c in detection.rigidContacts():
+            r = c.interaction.relation()
+            n = np.asarray(r.nc(), dtype=np.float64)
+            t1, t2 = fem.contactFrameTangents(n)
+            rows.append(
+                row(
+                    c.interaction,
+                    detection.nonSmoothLaw(
+                        scene.rigids[c.bodyA][5], scene.rigids[c.bodyB][5]
+                    ).mu(),
+                    r.pc1(),
+                    r.pc2(),
+                    n,
+                    np.asarray(t1),
+                    np.asarray(t2),
+                    rigid_ids[c.bodyA],
+                    rigid_ids[c.bodyB],
+                )
+            )
         return np.array(rows, dtype=np.float64).reshape(-1, 25)
 
     def output_displacements(self):
@@ -3356,7 +3613,9 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
         Outputs translations and orientations of dynamic objects.
         """
         if self.config.backend == "native_fem":
-            return  # no rigid body yet; the finite element solid: output_native_fem
+            # the rigid bodies (the finite element solids: output_native_fem)
+            self._output_native_fem_rigid("dynamic", lambda ds: ds.q())
+            return
 
         current_line = self._format_adaptor["dynamic"].shape[0]
 
@@ -3397,7 +3656,9 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
         Output velocities of dynamic objects
         """
         if self.config.backend == "native_fem":
-            return  # no rigid body yet; the finite element solid: output_native_fem
+            # the rigid bodies (the finite element solids: output_native_fem)
+            self._output_native_fem_rigid("velocities", lambda ds: ds.twist())
+            return
         current_line = self._format_adaptor["velocities"].shape[0]
 
         time = self.current_time()
