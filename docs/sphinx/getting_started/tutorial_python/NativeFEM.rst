@@ -67,8 +67,44 @@ The scene
   * between an object and a plane: the law of their groups; without one, the object does
     not touch the plane.
 
-Current limitations: no rigid bodies, planes only as static obstacles, and an object placed
-by its mesh (no translation or rotation).
+Current limitations: an object placed by its mesh (no translation or rotation), and no
+contact between a vertex of a rigid body and a face of a finite element body (the contacts
+between them are those of the finite element nodes on the rigid faces).
+
+
+Rigid objects
+`````````````
+
+An object with a mass and no material is a rigid body (``RigidBodyDS``), and a static object
+is fixed; their shapes are convex shapes (``add_convex_shape``) or ``Box`` primitives, one
+convex piece per contactor:
+
+.. code-block:: python
+
+    io.add_convex_shape("Stone", points)  # its convex hull, around the centre of mass
+    io.add_object("stone", [Contactor("Stone")], translation=[0.0, 0.0, 0.5], mass=500.0)
+    # inertia: given (inertia=...), else that of the pieces of uniform density
+
+They replace Bullet for the contact detection between rigid bodies, with a contact geometry
+that does not depend on margins:
+
+* the pairs of pieces are found by the broad phase of ``cxd`` (sweep and prune on their
+  boxes enlarged by the activation distance), filtered by a GJK test of ``cxd``;
+* the contact points of a pair come from the separating axis of the two convex pieces
+  (``siconos::collision::convex::contacts``): the clipping of the two faces in contact gives
+  the corners of the contact area, an edge against a face or an edge its end points, two
+  crossing edges their closest points; a contact keeps its interaction while the same features
+  make it;
+* the interactions are ``ContactR``, as with Bullet: point a on the first body (dynamic),
+  point b on the second, normal from the second towards the first.
+
+The nodes of the finite element bodies touch the faces of the rigid pieces (``NodePlane3DR``
+on the rigid body); a static box remains a plane for them. The laws come from the collision
+groups as above; without a law between two groups, their objects do not touch.
+
+Two options set the contact points of the rigid pairs: ``max_points`` and ``edge_bias``
+(below). The ``dynamic`` and ``velocities`` tables hold the rigid bodies, and their contacts
+are rows of ``cf`` (ids of the two objects: the first one dynamic).
 
 
 The run
@@ -113,6 +149,10 @@ option                         default meaning
 ``plane_candidate_distance``   None    the nodes that may touch a plane are the boundary nodes
                                        within this distance of it at the start (None: all the
                                        boundary nodes)
+``max_points``                 0       at most this number of contact points per pair of rigid
+                                       pieces (the ones spanning the contact area best; 0: all)
+``edge_bias``                  1e-6    the normal of a rigid pair is that of a face unless an
+                                       edge pair separates the pieces more by this length
 ============================== ======= =========================================================
 
 External forces. By default the weight is applied as body forces consistent with the mass
@@ -163,5 +203,5 @@ dataset                         content
 
 The columns of ``fem_displacements_`` and ``fem_velocities_`` follow the nodes in the order of
 ``fem_coords_``. The reaction is an impulse: divide it by the time step to get a force. The
-tables of the rigid bodies (``dynamic``, ``velocities``) and the contact work and energy
-outputs are not written for this backend.
+rigid bodies are in ``dynamic`` and ``velocities``; the contact work and energy outputs are
+not written for this backend.
