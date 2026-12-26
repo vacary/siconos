@@ -89,6 +89,136 @@ def rotate_point(x, y, alpha):
     return x_new, y_new
 
 
+def _rotate(q, v):
+    """v rotated by the unit quaternion q = (w, x, y, z)"""
+    w, u = q[0], np.asarray(q[1:4], dtype=np.float64)
+    v = np.asarray(v, dtype=np.float64)
+    return v + 2.0 * np.cross(u, np.cross(u, v) + w * v)
+
+
+def _quaternion_product(q1, q0):
+    """q1 q0, quaternions (w, x, y, z)"""
+    w1, x1, y1, z1 = q1
+    w0, x0, y0, z0 = q0
+    return np.array(
+        [
+            w1 * w0 - x1 * x0 - y1 * y0 - z1 * z0,
+            w1 * x0 + x1 * w0 + y1 * z0 - z1 * y0,
+            w1 * y0 - x1 * z0 + y1 * w0 + z1 * x0,
+            w1 * z0 + x1 * y0 - y1 * x0 + z1 * w0,
+        ]
+    )
+
+
+class NativeFEMSceneBuilder:
+    """The interaction manager of the native_fem backend while the scene is imported.
+
+    It collects the finite element solid (one FiniteElementLinearTIDS, one connected
+    component of TH4 elements per body), the fixed planes (static objects) and the
+    nonsmooth laws between the collision groups; build() then makes the
+    siconos.mechanics.fem.FEContactDetection3D that the simulation uses: node to face
+    contacts between the bodies of the solid, node to plane contacts with the planes.
+
+    options (run option native_fem_options, a dict):
+      activation_distance: a contact is created when the gap is below it (default 1e-3)
+      edge_tolerance: extension of the faces beyond their edges (default 1e-3)
+      two_pass: each pair of bodies in both directions (default False)
+      plane_candidate_distance: the nodes that may touch a plane are the boundary nodes
+        within this distance of it at the start (default None: all the boundary nodes)
+    """
+
+    def __init__(self, options=None):
+        self.options = {
+            "activation_distance": 1e-3,
+            "edge_tolerance": 1e-3,
+            "two_pass": False,
+            "plane_candidate_distance": None,
+        }
+        unknown = set(options or {}) - set(self.options)
+        if unknown:
+            raise ValueError(f"native_fem_options: unknown options {sorted(unknown)}")
+        self.options.update(options or {})
+        self._nslaws = {}
+        self.solids = []  # (name, solid, collision group)
+        self.planes = []  # (name, origin, normal, collision group)
+
+    def insertNonSmoothLaw(self, nslaw, gid1, gid2):
+        self._nslaws[(gid1, gid2)] = nslaw
+        self._nslaws[(gid2, gid1)] = nslaw
+
+    def nonSmoothLaw(self, gid1, gid2):
+        return self._nslaws.get((gid1, gid2))
+
+    def add_solid(self, name, solid, group):
+        self.solids.append((name, solid, group))
+
+    def add_plane(self, name, origin, normal, group):
+        normal = np.asarray(normal, dtype=np.float64)
+        self.planes.append(
+            (
+                name,
+                np.asarray(origin, dtype=np.float64),
+                normal / np.linalg.norm(normal),
+                group,
+            )
+        )
+
+    def _nslaw(self, g1, g2, what):
+        nslaw = self.nonSmoothLaw(g1, g2)
+        if nslaw is None:
+            raise ValueError(
+                f"native_fem: no nonsmooth law between the collision groups {g1} and {g2} "
+                f"({what}); add one with add_Newton_impact_friction_nsl(..., "
+                f"collision_group1={g1}, collision_group2={g2})"
+            )
+        return nslaw
+
+    def build(self):
+        from siconos.mechanics import fem
+
+        if len(self.solids) != 1:
+            raise NotImplementedError(
+                "native_fem: one finite element object (several bodies in its mesh), "
+                f"found {len(self.solids)}"
+            )
+        name, solid, group = self.solids[0]
+        o = self.options
+        # the laws of the contacts between the bodies and with each plane (outputs: mu)
+        self.body_nslaw = self._nslaw(group, group, f"between the bodies of {name}")
+        self.plane_nslaws = []
+        detection = fem.FEContactDetection3D(
+            solid,
+            self.body_nslaw,
+            o["activation_distance"],
+            o["edge_tolerance"],
+            o["two_pass"],
+        )
+        boundary = {}
+        for body in detection.bodies():
+            for face in body.faces:
+                for node in face:
+                    boundary.setdefault(node.global_dof_index()[0], node)
+        boundary = list(boundary.values())
+        positions = np.array([[n.x(), n.y(), n.z()] for n in boundary])
+        for plane_name, origin, normal, pgroup in self.planes:
+            candidates = boundary
+            d = o["plane_candidate_distance"]
+            if d is not None:
+                gaps = (positions - origin) @ normal
+                candidates = [n for n, g in zip(boundary, gaps) if g < d]
+            self.plane_nslaws.append(
+                self._nslaw(group, pgroup, f"between {name} and {plane_name}")
+            )
+            detection.addPlane(
+                candidates,
+                origin,
+                normal,
+                self.plane_nslaws[-1],
+                o["activation_distance"],
+            )
+        return detection
+
+
 def _relative_translation(translation, center_of_mass):
     """translation - center_of_mass, a translation of 2 values (2D contactor, kept
     as given by the writer) completed with z = 0."""
@@ -144,6 +274,8 @@ class RunnerConfig:
     - 'occ' for OpenCascade Geometry (occ)
     - 'native' for a native simulation
     - 'vnative' for a vectorized native simulation
+    - 'native_fem' for deformable 3D bodies meshed with finite elements (TH4), with the
+      native contact detection between them (FEContactDetection3D)
 
     """
 
@@ -216,6 +348,13 @@ class RunnerConfig:
             self.default_body_class = sio.Body
             self.default_bodies_class = sio.Bodies
             self.default_polytope_bodies_class = sio.PolytopeBodies
+
+        elif self.backend == "native_fem":
+            # deformable 3D bodies (FiniteElementLinearTIDS), contacts found by
+            # siconos.mechanics.fem.FEContactDetection3D, built after the scene is imported
+            self.default_manager_class = NativeFEMSceneBuilder
+            self.default_simulation_class = siconos.simulation.TimeStepping
+            self.default_body_class = None
 
         else:
             raise RuntimeError(f"Unavailable chosen backend {self.backend}")
@@ -300,6 +439,16 @@ class MechanicsHdf5Runner_run_options(dict):
             "?, optional",
             None,
             """set of options for the vnative backend""",
+        )
+
+        create_option(
+            d,
+            "native_fem_options",
+            "dict, optional",
+            None,
+            """options of the contact detection of the native_fem backend
+            (see NativeFEMSceneBuilder): activation_distance, edge_tolerance,
+            two_pass, plane_candidate_distance""",
         )
 
         create_option(
@@ -2236,6 +2385,18 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
                 birth=birth,
                 number=self.instances()[name].attrs["id"],
             )
+        elif self.config.backend == "native_fem":
+            body, flag = self.import_native_fem_object(
+                name,
+                translation,
+                orientation,
+                contactors,
+                material,
+                boundary_conditions,
+                nodal_forces,
+                mass,
+                number=self.instances()[name].attrs["id"],
+            )
         elif self.config.backend == "native" or self.config.backend == "vnative":
             body, flag = self.import_native_object(
                 name,
@@ -2283,6 +2444,104 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
                 self._deaths[time_of_death].append((name, obj, body, flag))
             else:
                 self._deaths[time_of_death] = [(name, obj, body, flag)]
+
+    def import_native_fem_object(
+        self,
+        name,
+        translation,
+        orientation,
+        contactors,
+        material,
+        boundary_conditions,
+        nodal_forces,
+        mass,
+        number=None,
+    ):
+        """An object of the native_fem backend:
+
+        - with a material (density, Young modulus, Poisson ratio) and a gmsh mesh (msh shape,
+          MSH 2, TH4 elements in the physical volume of the bulk material, one connected
+          component per body): a FiniteElementLinearTIDS, placed by its mesh; the default
+          external force is the weight (body forces consistent with the mass matrix);
+        - static (no mass, no material), its shape a Box primitive: the fixed plane of the
+          top face of the box (normal: the z axis of the box), for the contacts with the
+          nodes of the finite element bodies.
+        """
+        from siconos.mechanics import fem
+
+        if len(contactors) != 1:
+            raise ValueError(f"native_fem: object {name}, one contactor expected")
+        ctor = contactors[0]
+        attributes = self._shape.attributes(ctor.shape_name)
+        group = int(ctor.collision_group)
+        if material is None and mass is None:
+            if attributes.get("primitive") != "Box":
+                raise NotImplementedError(
+                    f"native_fem: static object {name}: Box primitives only (the top face "
+                    f"is a fixed plane)"
+                )
+            size = np.asarray(self._shape._io.shapes()[ctor.shape_name][:][0], float)
+            q = np.asarray(orientation, dtype=np.float64)
+            q_box = _quaternion_product(q, np.asarray(ctor.relative_orientation, float))
+            centre = np.asarray(translation, float) + _rotate(
+                q, ctor.relative_translation
+            )
+            normal = _rotate(q_box, [0.0, 0.0, 1.0])
+            origin = centre + 0.5 * size[2] * normal
+            self._interman.add_plane(name, origin, normal, group)
+            self._static[name] = {
+                "number": number,
+                "origin": translation,
+                "orientation": orientation,
+            }
+            self.print_verbose(
+                f"              fixed plane through {origin}, normal {normal}"
+            )
+            return None, "static"
+        if material is None:
+            raise NotImplementedError(
+                f"native_fem: object {name}: rigid bodies are not supported yet (give a "
+                f"material and a mesh)"
+            )
+        if attributes.get("type") != "msh":
+            raise ValueError(
+                f"native_fem: object {name}: a gmsh mesh (msh shape) expected"
+            )
+        if (
+            np.linalg.norm(translation) > 0
+            or np.linalg.norm(np.asarray(orientation, float) - [1.0, 0.0, 0.0, 0.0]) > 0
+        ):
+            raise NotImplementedError(
+                f"native_fem: object {name}: a finite element object is placed by its mesh "
+                f"(no translation, no orientation)"
+            )
+        mesh_data = self._shape._io.shapes()[ctor.shape_name][:][0].decode("utf-8")
+        mesh = fem.createMeshFromGMSH2(mesh_data, is_filename=False)
+        tags = fem.default_tags
+        solid = fem.FiniteElementLinearTIDS(
+            mesh,
+            {tags[fem.MeshTags.bulk_material]: fem.Material(*map(float, material[:3]))},
+        )
+        if boundary_conditions is not None:
+            solid.applyDirichletBoundaryConditions(
+                tags[fem.MeshTags.boundary_conditions], boundary_conditions
+            )
+        if nodal_forces is not None:
+            solid.applyNodalForces(tags[fem.MeshTags.applied_forces], nodal_forces)
+        if self._set_external_forces == self.apply_gravity:
+            g = scipy.constants.g / self._gravity_scale
+            self.weight.append(-g * solid.bodyForce(np.array([0.0, 0.0, 1.0])))
+            solid.setConstantFext(self.weight[-1], siconos.modeling.alias_t)
+        else:
+            self._set_external_forces(solid)
+        if number is not None:
+            solid.setNumber(int(number))
+        self._nsds.insertDynamicalSystem(solid)
+        self._interman.add_solid(name, solid, group)
+        self.print_verbose(
+            f"              finite element solid: {len(solid.FEModel().nodes())} nodes"
+        )
+        return solid, "dynamic"
 
     @staticmethod
     def vnative_inertia(given_inertia):
@@ -2798,7 +3057,7 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
                     compression="gzip",
                 )
                 dataset.attrs["dof_count"] = len(spatial_values)
-                dataset.attrs["spatial_order"] = True
+                dataset.attrs["spatial_order"] = mapping.get("spatial_order", True)
             else:
                 dataset = self._data[dataset_name]
 
@@ -2807,6 +3066,113 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
             dataset[current_line, 0] = self.current_time()
             dataset[current_line, 1] = ds_id
             dataset[current_line, 2 : 2 + len(spatial_values)] = spatial_values
+
+    def native_fem_mappings(self):
+        """native_fem: for the finite element solid, written once: fem_coords_<id> (x, y, z
+        of each node), fem_dof_indices_<id> (its 3 dofs), fem_bodies_<id> (its body in the
+        contact detection, -1 outside the TH4 elements) and fem_faces_<id> (the boundary
+        triangles of the bodies, node indices, outward); the columns of fem_displacements_
+        and fem_velocities_ follow the nodes in this order."""
+        detection = self._interman
+        for name, solid, _group in self._fem_scene.solids:
+            ds_id = int(solid.number())
+            nodes = solid.FEModel().nodes()
+            index = {n.global_dof_index()[0]: k for k, n in enumerate(nodes)}
+            coords = np.array([[n.x(), n.y(), n.z()] for n in nodes], dtype=np.float64)
+            dofs = np.array([n.global_dof_index()[:3] for n in nodes], dtype=np.int64)
+            bodies = np.full(len(nodes), -1, dtype=np.int64)
+            faces = []
+            for b, body in enumerate(detection.bodies()):
+                for n in body.nodes:
+                    bodies[index[n.global_dof_index()[0]]] = b
+                faces += [
+                    [index[n.global_dof_index()[0]] for n in f] for f in body.faces
+                ]
+            self._fem_dof_mappings[ds_id] = {
+                "dof_indices": dofs.ravel(),
+                "coords": coords,
+                "n_vertices": len(nodes),
+                "spatial_order": False,
+            }
+            for table, data in (
+                (f"fem_coords_{ds_id}", coords),
+                (f"fem_dof_indices_{ds_id}", dofs.ravel()),
+                (f"fem_bodies_{ds_id}", bodies),
+                (f"fem_faces_{ds_id}", np.array(faces, dtype=np.int64).reshape(-1, 3)),
+            ):
+                if table not in self._data:
+                    self._data.create_dataset(table, data=data)
+            self._data[f"fem_coords_{ds_id}"].attrs["name"] = name
+
+    def output_native_fem(self):
+        """native_fem: displacements and velocities of the nodes (fem_displacements_<id>,
+        fem_velocities_<id>, float64)"""
+        q, v = {}, {}
+        for _name, solid, _group in self._fem_scene.solids:
+            ds_id = int(solid.number())
+            q[ds_id] = np.asarray(solid.q())
+            v[ds_id] = np.asarray(solid.velocity())
+        self._output_fem_dofs("fem_displacements", q, dtype=np.float64)
+        self._output_fem_dofs("fem_velocities", v, dtype=np.float64)
+
+    def native_fem_contact_points(self):
+        """native_fem: the rows of the contact points (the columns of
+        MechanicsIO.contactPoints, see "cf" in format_v1.json): mu, the node (point a), its
+        projection on the face or the plane (point b), the normal (outward of the face, of
+        the plane), the reaction impulse in the world frame, the gap and relative velocity
+        (y(0), y(1) in the local frame), the reaction impulse in the local frame, the
+        interaction number, then the finite element solid twice (ds1, ds2)."""
+        detection = self._interman
+        rows = []
+
+        def row(inter, mu, a, b, n, t1, t2, ds):
+            lam = np.asarray(inter.lambda_python(1), dtype=np.float64)
+            return [
+                mu,
+                *a,
+                *b,
+                *n,
+                *(lam[0] * n + lam[1] * t1 + lam[2] * t2),
+                *np.asarray(inter.y(0), dtype=np.float64)[:3],
+                *np.asarray(inter.y(1), dtype=np.float64)[:3],
+                *lam[:3],
+                inter.number(),
+                ds,
+                ds,
+            ]
+
+        for _name, solid, _group in self._fem_scene.solids:
+            ds = int(solid.number())
+            for c in detection.feContacts().values():
+                r = c.interaction.relation()
+                rows.append(
+                    row(
+                        c.interaction,
+                        self._fem_scene.body_nslaw.mu(),
+                        r.position(),
+                        r.contactPoint(),
+                        r.nc(),
+                        r.tangent1(),
+                        r.tangent2(),
+                        ds,
+                    )
+                )
+            for k in range(len(self._fem_scene.planes)):
+                for inter in detection.planeContacts(k).values():
+                    r = inter.relation()
+                    rows.append(
+                        row(
+                            inter,
+                            self._fem_scene.plane_nslaws[k].mu(),
+                            r.position(),
+                            r.contactPoint(),
+                            r.nc(),
+                            r.tangent1(),
+                            r.tangent2(),
+                            ds,
+                        )
+                    )
+        return np.array(rows, dtype=np.float64).reshape(-1, 25)
 
     def output_displacements(self):
         """
@@ -2959,6 +3325,8 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
         """
         Outputs translations and orientations of dynamic objects.
         """
+        if self.config.backend == "native_fem":
+            return  # no rigid body yet; the finite element solid: output_native_fem
 
         current_line = self._format_adaptor["dynamic"].shape[0]
 
@@ -2998,6 +3366,8 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
         """
         Output velocities of dynamic objects
         """
+        if self.config.backend == "native_fem":
+            return  # no rigid body yet; the finite element solid: output_native_fem
         current_line = self._format_adaptor["velocities"].shape[0]
 
         time = self.current_time()
@@ -3182,9 +3552,12 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
         if self._nsds.topology().indexSetsSize() > 1:
             time = self.current_time()
 
-            contact_points = self._io.contactPoints(
-                self._nsds, self._output_contact_index_set
-            )
+            if self.config.backend == "native_fem":
+                contact_points = self.native_fem_contact_points()
+            else:
+                contact_points = self._io.contactPoints(
+                    self._nsds, self._output_contact_index_set
+                )
 
             if contact_points.shape[0] > 0:
                 times = np.empty((contact_points.shape[0], 1))
@@ -3296,6 +3669,8 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
         Outputs contact contact_work
         _output_contact_index_set default value is 1.
         """
+        if self.config.backend == "native_fem":
+            return 0  # the C++ visitors of MechanicsIO do not know the finite element relations
         if self._nsds.topology().indexSetsSize() > 1:
             time = self.current_time()
             contact_work = self._contact_contact_work(
@@ -3332,6 +3707,8 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
         Outputs contact internal variables
         _output_contact_index_set default value is 0.
         """
+        if self.config.backend == "native_fem":
+            return 0  # the C++ visitors of MechanicsIO do not know the finite element relations
         if self._nsds.topology().indexSetsSize() > 1:
             time = self.current_time()
 
@@ -3371,6 +3748,8 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
         Outputs energy_and_work
         _output_contact_index_set default value is 1.
         """
+        if self.config.backend == "native_fem":
+            return 0  # the C++ visitors of MechanicsIO do not know the finite element relations
         if self._nsds.topology().indexSetsSize() > 1:
             time = self.current_time()
 
@@ -3471,6 +3850,8 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
         """
         Outputs domains of contact points
         """
+        if self.config.backend == "native_fem":
+            return 0  # the C++ visitors of MechanicsIO do not know the finite element relations
         if self._nsds.topology().indexSetsSize() > 1:
             time = self.current_time()
             domains = self.get_io_array(self._io.domains(self._nsds))
@@ -3523,6 +3904,9 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
         self.log(self.output_static_objects, with_timer)()
 
         self.output_bodies(with_timer)
+
+        if self.config.backend == "native_fem":
+            self.log(self.output_native_fem, with_timer)()
 
         if self.config.backend == "vnative":
             self.log(self.output_displacements, with_timer)()
@@ -4240,6 +4624,10 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
             if vnative_options is None:
                 vnative_options = sio.SpaceFilterOptions()
             self._interman = interaction_manager(vnative_options)
+        elif self.config.backend == "native_fem":
+            if self._dimension != 3:
+                raise ValueError("native_fem: 3D scenes only")
+            self._interman = interaction_manager(run_options.get("native_fem_options"))
         else:
             self._interman = interaction_manager(bullet_options)
 
@@ -4262,10 +4650,20 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
 
         self.import_scene(t0, body_class, shape_class, face_class, edge_class)
 
+        if self.config.backend == "native_fem":
+            # the scene is known: the contact detection of the finite element solid
+            self._fem_scene = self._interman
+            self._interman = self._fem_scene.build()
+
         self._output_contact_index_set = run_options.get("output_contact_index_set")
 
         # (1) OneStepIntegrators
         osi = run_options.get("osi")
+        if self.config.backend == "native_fem" and osi != integrators.MoreauJeanGOSI:
+            raise ValueError(
+                "native_fem: the contacts of the finite element bodies need "
+                "osi=siconos.integrators.MoreauJeanGOSI (global formulation)"
+            )
         self._osi = osi(run_options.get("theta"))
         if run_options.get("gamma"):
             # a property in the pybind11 integrators (its setter: setGamma)
@@ -4551,8 +4949,13 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
         if self._before_next_step_iteration_hook is not None:
             self._before_next_step_iteration_hook.initialize(self)
 
-        # fem/mesh indices
+        if self.config.backend == "native_fem":
+            self.native_fem_mappings()
+
+        # fem/mesh indices (vnative, 2D)
         for name, obj in self._format_adaptor["input"].items():
+            if self.config.backend != "vnative":
+                break
             if obj.attrs.get("material") is not None:  # FEM object
                 ds_id = int(obj.attrs["id"])
                 # mapping
