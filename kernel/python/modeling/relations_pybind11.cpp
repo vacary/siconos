@@ -120,7 +120,25 @@ void wrap_relations(py::module_& m) {
   py::class_<siconos::modeling::NewtonEulerNormalVelocityR, siconos::modeling::NewtonEulerR,
              py::smart_holder>(m, "NewtonEulerNormalVelocityR")
       .def("distance", &siconos::modeling::NewtonEulerNormalVelocityR::distance,
-           "distance between contact points 1 and 2, with sign according to normal ");
+           "distance between contact points 1 and 2, with sign according to normal ")
+      .def(
+          "pc1",
+          [](const siconos::modeling::NewtonEulerNormalVelocityR& r) {
+            return siconos::algebra::SiconosVector3(r.pc1());
+          },
+          "contact point on body 1 (inertial frame)")
+      .def(
+          "pc2",
+          [](const siconos::modeling::NewtonEulerNormalVelocityR& r) {
+            return siconos::algebra::SiconosVector3(r.pc2());
+          },
+          "contact point on body 2 (inertial frame)")
+      .def(
+          "nc",
+          [](const siconos::modeling::NewtonEulerNormalVelocityR& r) {
+            return siconos::algebra::SiconosVector3(r.nc());
+          },
+          "unit normal (inertial frame), from body 2 towards body 1");
 
   auto ne3dR = py::class_<siconos::modeling::NewtonEulerVelocityR,
                           siconos::modeling::NewtonEulerNormalVelocityR, py::smart_holder>(
