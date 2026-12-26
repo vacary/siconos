@@ -12,6 +12,8 @@
 #include <pybind11/stl.h>
 #include <pybind11/stl_bind.h>
 
+#include "FEContactDetection3D.hpp"
+#include "FENode.hpp"
 #include "FemTools.hpp"
 #include "FiniteElementLinearTIDS.hpp"
 #include "FiniteElementModel.hpp"
@@ -20,11 +22,15 @@
 #include "Material.hpp"
 #include "Mesh.hpp"
 #include "MeshUtils.hpp"
+#include "NodeFace3DR.hpp"
+#include "NonSmoothLaw.hpp"
 
 namespace py = pybind11;
 
 PYBIND11_MODULE(_fem, m) {
   py::module_ modeling_module = py::module_::import("siconos.modeling");
+  // base class of FEContactDetection3D
+  py::module_ simulation_module = py::module_::import("siconos.simulation");
 
   m.doc() = "Siconos mechanics.fem module";
 
@@ -65,6 +71,10 @@ PYBIND11_MODULE(_fem, m) {
                     const std::map<int, const siconos::mechanics::fem::Material>&>(),
            py::arg("mesh"), py::arg("materials"))
       .def("FEModel", &siconos::mechanics::fem::FiniteElementLinearTIDS::FEModel)
+      .def("bodyForce", &siconos::mechanics::fem::FiniteElementLinearTIDS::bodyForce,
+           py::arg("g"),
+           "nodal forces of a uniform body force field g per unit mass (consistent with the "
+           "mass matrix): M times the nodal vector of g")
       .def("applyDirichletBoundaryConditions",
            &siconos::mechanics::fem::FiniteElementLinearTIDS::applyDirichletBoundaryConditions,
            py::arg("physical_entity_tag"), py::arg("node_dof_index"),
@@ -226,4 +236,76 @@ PYBIND11_MODULE(_fem, m) {
       .def("y", &siconos::mechanics::fem::FENode::y)
       .def("z", &siconos::mechanics::fem::FENode::z)
       .def("display", &siconos::mechanics::fem::FENode::display);
+
+  // ---- contacts between deformable 3D bodies (node to face) and with planes
+  namespace fem = siconos::mechanics::fem;
+  using Vector3 = siconos::algebra::SiconosVector3;
+
+  py::class_<fem::FEContactDetection3D, siconos::simulation::InteractionManager,
+             py::smart_holder>
+      detection(m, "FEContactDetection3D",
+                "Interaction manager of the node to face contacts between the bodies of a "
+                "FiniteElementLinearTIDS (one connected component of TH4 elements per body), "
+                "and of the node to plane contacts with fixed planes or planes of rigid "
+                "bodies");
+  py::class_<fem::FEContactDetection3D::Body>(detection, "Body")
+      .def_readonly("nodes", &fem::FEContactDetection3D::Body::nodes)
+      .def_readonly("faces", &fem::FEContactDetection3D::Body::faces);
+  py::class_<fem::FEContactDetection3D::NodeFaceContact>(detection, "NodeFaceContact")
+      .def_readonly("node", &fem::FEContactDetection3D::NodeFaceContact::node)
+      .def_readonly("interaction", &fem::FEContactDetection3D::NodeFaceContact::interaction)
+      .def_readonly("slave", &fem::FEContactDetection3D::NodeFaceContact::slave)
+      .def_readonly("master", &fem::FEContactDetection3D::NodeFaceContact::master)
+      .def_readonly("face", &fem::FEContactDetection3D::NodeFaceContact::face);
+  detection
+      .def(py::init<std::shared_ptr<fem::FiniteElementLinearTIDS>,
+                    std::shared_ptr<siconos::modeling::NonSmoothLaw>, double, double, bool>(),
+           py::arg("fesolid"), py::arg("nslaw"), py::arg("activation_distance"),
+           py::arg("edge_tolerance") = 0., py::arg("two_pass") = false)
+      .def("addPlane", &fem::FEContactDetection3D::addPlane, py::arg("candidates"),
+           py::arg("origin"), py::arg("normal"), py::arg("nslaw"),
+           py::arg("activation_distance"), py::arg("body") = nullptr,
+           "add a plane, fixed (body None: origin and normal in the world frame) or of a "
+           "rigid body (q = (x, theta) of size 6, origin and normal in its frame); returns "
+           "its index")
+      .def("bodies", &fem::FEContactDetection3D::bodies, py::return_value_policy::copy,
+           "the bodies (nodes and boundary faces), numbered bottom to top")
+      .def("bodyOf", &fem::FEContactDetection3D::bodyOf, py::arg("node"))
+      .def("feContacts", &fem::FEContactDetection3D::feContacts, py::return_value_policy::copy,
+           "current contacts between bodies: {(first dof of the node, master body): "
+           "NodeFaceContact}")
+      .def("planeContacts", &fem::FEContactDetection3D::planeContacts, py::arg("plane") = 0,
+           py::return_value_policy::copy,
+           "current contacts with a plane: {first dof of the node: Interaction}");
+
+  py::class_<fem::NodeFace3DR, siconos::modeling::LagrangianScleronomousR, py::smart_holder>(
+      m, "NodeFace3DR", "contact of a node with a triangular face of another body")
+      .def(py::init<std::shared_ptr<fem::FENode>, std::shared_ptr<fem::FENode>,
+                    std::shared_ptr<fem::FENode>, std::shared_ptr<fem::FENode>>(),
+           py::arg("node"), py::arg("a"), py::arg("b"), py::arg("c"))
+      .def("node", &fem::NodeFace3DR::node)
+      .def("face", &fem::NodeFace3DR::face)
+      .def("position", [](const fem::NodeFace3DR& r) -> Vector3 { return r.position(); })
+      .def("contactPoint",
+           [](const fem::NodeFace3DR& r) -> Vector3 { return r.contactPoint(); })
+      .def("nc", [](const fem::NodeFace3DR& r) -> Vector3 { return r.nc(); })
+      .def("tangent1", [](const fem::NodeFace3DR& r) -> Vector3 { return r.tangent1(); })
+      .def("tangent2", [](const fem::NodeFace3DR& r) -> Vector3 { return r.tangent2(); })
+      .def("gap", &fem::NodeFace3DR::gap)
+      .def("barycentric",
+           [](const fem::NodeFace3DR& r) -> Vector3 { return r.barycentric(); });
+
+  py::class_<fem::NodePlane3DR, siconos::modeling::LagrangianScleronomousR, py::smart_holder>(
+      m, "NodePlane3DR", "contact of a node with a fixed plane or a plane of a rigid body")
+      .def(py::init<std::shared_ptr<fem::FENode>, const Vector3&, const Vector3&>(),
+           py::arg("node"), py::arg("origin"), py::arg("normal"))
+      .def("node", &fem::NodePlane3DR::node)
+      .def("nc", [](const fem::NodePlane3DR& r) -> Vector3 { return r.nc(); })
+      .def("tangent1", [](const fem::NodePlane3DR& r) -> Vector3 { return r.tangent1(); })
+      .def("tangent2", [](const fem::NodePlane3DR& r) -> Vector3 { return r.tangent2(); })
+      .def("origin", [](const fem::NodePlane3DR& r) -> Vector3 { return r.origin(); })
+      .def("position", [](const fem::NodePlane3DR& r) -> Vector3 { return r.position(); })
+      .def("contactPoint",
+           [](const fem::NodePlane3DR& r) -> Vector3 { return r.contactPoint(); })
+      .def("gap", &fem::NodePlane3DR::gap);
 }
