@@ -48,7 +48,12 @@ void wrap_nonsmoothlaws(py::module_& m) {
              py::smart_holder>(m, "NewtonImpactFrictionNSL")
       .def(py::init<siconos::algebra::Index>(), py::arg("size") = 1)
       .def(py::init<double, double, double, siconos::algebra::Index>(), py::arg("en") = 0.,
-           py::arg("et") = 0., py::arg("mu") = 0., py::arg("size") = 1);
+           py::arg("et") = 0., py::arg("mu") = 0., py::arg("size") = 1)
+      .def("en", &siconos::modeling::NewtonImpactFrictionNSL::en,
+           "normal restitution coefficient")
+      .def("et", &siconos::modeling::NewtonImpactFrictionNSL::et,
+           "tangential restitution coefficient")
+      .def("mu", &siconos::modeling::NewtonImpactFrictionNSL::mu, "friction coefficient");
 
   py::class_<siconos::modeling::NewtonImpactRollingFrictionNSL,
              siconos::modeling::NonSmoothLaw, py::smart_holder>(

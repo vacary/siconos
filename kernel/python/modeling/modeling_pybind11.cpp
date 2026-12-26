@@ -67,6 +67,8 @@ PYBIND11_MODULE(modeling, m) {
            py::return_value_policy::reference_internal)
       .def("relation", &siconos::modeling::Interaction::relation,
            py::return_value_policy::reference_internal)
+      .def("number", &siconos::modeling::Interaction::number,
+           "number of the interaction (the contact id of the outputs)")
       .def_static("resetCount", &siconos::modeling::Interaction::resetCount,
                   py::arg("new_count") = 0,
                   "Resets the counter that numbers the interactions; returns its previous "
