@@ -13,6 +13,7 @@
 #include <array>
 #include <map>
 #include <memory>
+#include <set>
 #include <vector>
 
 #include "ConvexPolyhedron.hpp"
@@ -79,6 +80,19 @@ class FiniteElementLinearTIDS;
  *  of the two pieces make it. The law of a contact between rigid bodies is the law of
  *  their collision groups (insertNonSmoothLaw); without one, they do not touch.
  *
+ *  Between a finite element body and a rigid piece whose enlarged boxes overlap (cxd
+ *  broad phase; the law of the group of the solid, setSolidGroup, and of the rigid body):
+ *  - a boundary node is a contact (NodePlane3DR, the plane of a face of the piece) if the
+ *    largest signed distance of the node to the planes of the faces of the piece is below
+ *    the activation distance; that face is the contact face;
+ *  - a vertex of the piece is a contact (RigidPointFace3DR, setRigidVertexContacts) with a
+ *    boundary face of the body chosen as for a node against a face of another body: its
+ *    projection inside the face (edge tolerance), the normal of the face opposed to the
+ *    normal of the piece at the vertex (mean of the normals of its faces), among the faces
+ *    with g >= max g - activation distance the one with the most opposed normal, a vertex
+ *    in contact keeping its face while it is considered, g below the activation
+ *    distance.
+ *
  *  The activation distance must be larger than the largest gap that can close within a
  *  step (|relative normal velocity| h). The edge tolerance keeps the nodes on the edges and
  *  at the corners of a body facing a face that ends there (blocks with aligned sides).
@@ -130,6 +144,14 @@ class FEContactDetection3D : public siconos::simulation::InteractionManager {
     NodePtr node{nullptr};
     std::size_t solid{0}, body{0}, piece{0}, face{0};
   };
+  /** a contact between a vertex of a rigid piece and a boundary face of a finite element
+   *  body (RigidPointFace3DR) */
+  struct RigidVertexContact {
+    std::shared_ptr<siconos::modeling::Interaction> interaction{nullptr};
+    std::size_t body{0}, piece{0}, vertex{0};
+    /** the finite element body and its face */
+    std::size_t fe_body{0}, face{0};
+  };
   /** a contact point between two rigid bodies */
   struct RigidContact {
     std::shared_ptr<siconos::modeling::Interaction> interaction{nullptr};
@@ -179,6 +201,10 @@ class FEContactDetection3D : public siconos::simulation::InteractionManager {
   std::vector<unsigned long int> solid_groups_ = {};
   /** contacts between nodes and rigid faces, by (node key, body, piece, face) */
   std::map<std::array<std::size_t, 4>, NodeRigidContact> node_rigid_contacts_ = {};
+  /** contacts between rigid vertices and finite element faces, by (body, piece, vertex,
+   *  finite element body) */
+  std::map<std::array<std::size_t, 4>, RigidVertexContact> rigid_vertex_contacts_ = {};
+  bool rigid_vertex_contacts_on_{true};
 
   /** the rigid bodies at the current positions (defined in the .cpp) */
   struct RigidPoses;
@@ -186,10 +212,20 @@ class FEContactDetection3D : public siconos::simulation::InteractionManager {
   void updateRigidContacts(std::shared_ptr<siconos::simulation::Simulation> simulation,
                            const RigidPoses& poses);
   /** contacts between the boundary nodes of the finite element bodies and the faces of
-   *  the rigid pieces */
+   *  the rigid pieces, and between the vertices of the rigid pieces and the boundary faces
+   *  of the finite element bodies */
   void updateNodeRigidContacts(std::shared_ptr<siconos::simulation::Simulation> simulation,
                                const RigidPoses& poses,
                                const std::vector<siconos::algebra::ConstMapVectorType>& u);
+
+  /** contacts between the vertices of the rigid piece k (index in poses) and the faces of
+   *  the finite element body i */
+  void updateVertexContacts(std::shared_ptr<siconos::simulation::Simulation> simulation,
+                            const RigidPoses& poses,
+                            const std::vector<siconos::algebra::ConstMapVectorType>& u,
+                            std::size_t k, std::size_t i,
+                            std::shared_ptr<siconos::modeling::NonSmoothLaw> nslaw,
+                            std::set<std::array<std::size_t, 4>>& seen);
 
   /** the bodies of all the solids, their boundaries */
   void buildBodies();
@@ -252,6 +288,18 @@ class FEContactDetection3D : public siconos::simulation::InteractionManager {
       const {
     return node_rigid_contacts_;
   }
+
+  /** current contacts between the vertices of rigid pieces and the faces of the finite
+   *  element bodies */
+  inline const std::map<std::array<std::size_t, 4>, RigidVertexContact>& rigidVertexContacts()
+      const {
+    return rigid_vertex_contacts_;
+  }
+
+  /** contacts between the vertices of the rigid pieces and the faces of the finite element
+   *  bodies (default true; false: only the nodes of the finite element bodies on the rigid
+   *  faces) */
+  inline void setRigidVertexContacts(bool on) { rigid_vertex_contacts_on_ = on; }
 
   /** the rigid bodies */
   inline const std::vector<RigidBody>& rigidBodies() const { return rigids_; }

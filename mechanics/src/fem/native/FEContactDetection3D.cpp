@@ -114,6 +114,8 @@ struct siconos::mechanics::fem::FEContactDetection3D::RigidPoses {
   std::vector<siconos::collision::convex::Polyhedron> world = {};
   std::vector<std::pair<std::size_t, std::size_t>> owner = {};
   std::vector<std::vector<Point>> shapes = {};
+  /** outward normal of each piece at each vertex: the mean of the normals of its faces */
+  std::vector<std::vector<Vector3>> vertex_normals = {};
 
   explicit RigidPoses(const std::vector<RigidBody>& rigids)
       : x(rigids.size()), R(rigids.size()) {
@@ -133,6 +135,12 @@ struct siconos::mechanics::fem::FEContactDetection3D::RigidPoses {
         std::vector<Point> points;
         for (const auto& v : world.back().vertices) points.push_back({v.x(), v.y(), v.z()});
         shapes.push_back(std::move(points));
+        const auto& W = world.back();
+        std::vector<Vector3> normals(W.vertices.size(), Vector3::Zero());
+        for (const auto& f : W.faces)
+          for (auto v : f.vertices) normals[v] += f.normal;
+        for (auto& n : normals) n.normalize();
+        vertex_normals.push_back(std::move(normals));
       }
     }
   }
@@ -405,6 +413,118 @@ std::size_t siconos::mechanics::fem::FEContactDetection3D::nodeKey(const NodePtr
   return dof_offset_[it->second] + static_cast<std::size_t>(node->global_dof_index()[0]);
 }
 
+void siconos::mechanics::fem::FEContactDetection3D::updateVertexContacts(
+    std::shared_ptr<siconos::simulation::Simulation> simulation, const RigidPoses& poses,
+    const std::vector<siconos::algebra::ConstMapVectorType>& u, std::size_t k, std::size_t i,
+    std::shared_ptr<siconos::modeling::NonSmoothLaw> nslaw,
+    std::set<std::array<std::size_t, 4>>& seen) {
+  const auto [rb, piece] = poses.owner[k];
+  const auto& rigid = rigids_[rb];
+  const auto& W = poses.world[k];
+  const auto& body = bodies_[i];
+  const auto s = body.solid;
+  const auto& us = u[s];
+  auto position = [&us](const FENode& nd) {
+    auto dofs = nd.global_dof_index();
+    return Vector3(nd.x() + us(dofs[0]), nd.y() + us(dofs[1]), nd.z() + us(dofs[2]));
+  };
+  // box of the piece, enlarged
+  const double margin = activation_distance_ + edge_tolerance_;
+  Vector3 lo = Vector3::Constant(std::numeric_limits<double>::infinity()), hi = -lo;
+  for (const auto& v : W.vertices) {
+    lo = lo.cwiseMin(v);
+    hi = hi.cwiseMax(v);
+  }
+  lo.array() -= margin;
+  hi.array() += margin;
+  // faces of the body near the piece, their frames
+  struct FaceFrame {
+    std::size_t index;
+    std::array<Vector3, 3> vertex;
+    Vector3 n, area_normal;
+    std::array<double, 3> height;
+  };
+  std::vector<FaceFrame> near;
+  for (std::size_t f = 0; f < body.faces.size(); f++) {
+    FaceFrame fr;
+    fr.index = f;
+    for (std::size_t m = 0; m < 3; m++) fr.vertex[m] = position(*body.faces[f][m]);
+    Vector3 flo = fr.vertex[0].cwiseMin(fr.vertex[1]).cwiseMin(fr.vertex[2]);
+    Vector3 fhi = fr.vertex[0].cwiseMax(fr.vertex[1]).cwiseMax(fr.vertex[2]);
+    if ((flo.array() > hi.array()).any() || (fhi.array() < lo.array()).any()) continue;
+    fr.area_normal = (fr.vertex[1] - fr.vertex[0]).cross(fr.vertex[2] - fr.vertex[0]);
+    double area2 = fr.area_normal.norm();
+    if (!(area2 > 0.)) continue;
+    fr.n = fr.area_normal / area2;
+    for (std::size_t m = 0; m < 3; m++)
+      fr.height[m] = area2 / (fr.vertex[(m + 2) % 3] - fr.vertex[(m + 1) % 3]).norm();
+    near.push_back(fr);
+  }
+  if (near.empty()) return;
+
+  for (std::size_t v = 0; v < W.vertices.size(); v++) {
+    const Vector3& P = W.vertices[v];
+    const Vector3& nP = poses.vertex_normals[k][v];
+    std::array<std::size_t, 4> key = {rb, piece, v, i};
+    auto it = rigid_vertex_contacts_.find(key);
+    std::vector<std::tuple<std::size_t, double, double>> considered;  // face, g, n_f.n_P
+    double g_max = -std::numeric_limits<double>::infinity(), g_best = 0.;
+    bool kept = false;
+    std::size_t best = 0;
+    for (const auto& fr : near) {
+      double c = fr.n.dot(nP);
+      if (!(c < 0.)) continue;
+      double g = fr.n.dot(P - fr.vertex[0]);
+      if (!(g < margin)) continue;
+      Vector3 Q = P - g * fr.n;
+      bool inside = true;
+      for (std::size_t m = 0; m < 3 && inside; m++) {
+        const Vector3& a = fr.vertex[(m + 1) % 3];
+        const Vector3& b = fr.vertex[(m + 2) % 3];
+        double lambda =
+            (b - a).cross(Q - a).dot(fr.area_normal) / fr.area_normal.squaredNorm();
+        inside = lambda * fr.height[m] >= -edge_tolerance_;
+      }
+      if (!inside) continue;
+      if (it != rigid_vertex_contacts_.end() && it->second.face == fr.index) {
+        kept = true;
+        best = fr.index;
+        g_best = g;
+        break;
+      }
+      considered.emplace_back(fr.index, g, c);
+      g_max = std::max(g_max, g);
+    }
+    if (!kept && !considered.empty()) {
+      double c_best = std::numeric_limits<double>::infinity();
+      for (const auto& [f, g, c] : considered)
+        if (g >= g_max - activation_distance_ && c < c_best) {
+          c_best = c;
+          best = f;
+          g_best = g;
+        }
+    }
+    if (!(kept || !considered.empty()) || !(g_best < activation_distance_)) continue;
+    seen.insert(key);
+    const auto& face = body.faces[best];
+    if (it == rigid_vertex_contacts_.end()) {
+      // the point in the frame of the body, in the world frame if fixed
+      Vector3 a = rigid.ds ? rigid.pieces[piece].vertices[v] : P;
+      auto relation = std::make_shared<RigidPointFace3DR>(a, face[0], face[1], face[2]);
+      auto inter = std::make_shared<siconos::modeling::Interaction>(nslaw, relation);
+      if (rigid.ds)
+        simulation->link(inter, solids_[s], rigid.ds);
+      else
+        simulation->link(inter, solids_[s]);
+      rigid_vertex_contacts_[key] = {inter, rb, piece, v, i, best};
+    } else if (it->second.face != best) {
+      std::static_pointer_cast<RigidPointFace3DR>(it->second.interaction->relation())
+          ->setFace(face[0], face[1], face[2]);
+      it->second.face = best;
+    }
+  }
+}
+
 void siconos::mechanics::fem::FEContactDetection3D::updateNodeRigidContacts(
     std::shared_ptr<siconos::simulation::Simulation> simulation, const RigidPoses& poses,
     const std::vector<siconos::algebra::ConstMapVectorType>& u) {
@@ -431,7 +551,7 @@ void siconos::mechanics::fem::FEContactDetection3D::updateNodeRigidContacts(
   auto pairs = cxd::broad_phase_sweep<3>(shapes, 0.5 * activation_distance_);
   std::sort(pairs.begin(), pairs.end());
 
-  std::set<std::array<std::size_t, 4>> seen;
+  std::set<std::array<std::size_t, 4>> seen, seen_vertices;
   for (auto [a, b] : pairs) {
     if (a >= np || b < np) continue;  // a piece and a body
     const auto k = a, i = b - np;
@@ -469,6 +589,16 @@ void siconos::mechanics::fem::FEContactDetection3D::updateNodeRigidContacts(
       else
         simulation->link(inter, solids_[s]);
       node_rigid_contacts_[key] = {inter, node, s, rb, piece, face};
+    }
+    if (rigid_vertex_contacts_on_)
+      updateVertexContacts(simulation, poses, u, k, i, nslaw, seen_vertices);
+  }
+  for (auto it = rigid_vertex_contacts_.begin(); it != rigid_vertex_contacts_.end();) {
+    if (seen_vertices.count(it->first)) {
+      ++it;
+    } else {
+      simulation->unlink(it->second.interaction);
+      it = rigid_vertex_contacts_.erase(it);
     }
   }
   for (auto it = node_rigid_contacts_.begin(); it != node_rigid_contacts_.end();) {

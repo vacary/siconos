@@ -291,6 +291,13 @@ PYBIND11_MODULE(_fem, m) {
       .def_readonly("body", &fem::FEContactDetection3D::NodeRigidContact::body)
       .def_readonly("piece", &fem::FEContactDetection3D::NodeRigidContact::piece)
       .def_readonly("face", &fem::FEContactDetection3D::NodeRigidContact::face);
+  py::class_<fem::FEContactDetection3D::RigidVertexContact>(detection, "RigidVertexContact")
+      .def_readonly("interaction", &fem::FEContactDetection3D::RigidVertexContact::interaction)
+      .def_readonly("body", &fem::FEContactDetection3D::RigidVertexContact::body)
+      .def_readonly("piece", &fem::FEContactDetection3D::RigidVertexContact::piece)
+      .def_readonly("vertex", &fem::FEContactDetection3D::RigidVertexContact::vertex)
+      .def_readonly("fe_body", &fem::FEContactDetection3D::RigidVertexContact::fe_body)
+      .def_readonly("face", &fem::FEContactDetection3D::RigidVertexContact::face);
   py::class_<fem::FEContactDetection3D::NodeFaceContact>(detection, "NodeFaceContact")
       .def_readonly("node", &fem::FEContactDetection3D::NodeFaceContact::node)
       .def_readonly("interaction", &fem::FEContactDetection3D::NodeFaceContact::interaction)
@@ -336,6 +343,20 @@ PYBIND11_MODULE(_fem, m) {
           },
           "current contacts between the nodes of the solids and the faces of rigid bodies "
           "(NodeRigidContact: interaction (NodePlane3DR), node, solid, body, piece, face)")
+      .def(
+          "rigidVertexContacts",
+          [](const fem::FEContactDetection3D& self) {
+            std::vector<fem::FEContactDetection3D::RigidVertexContact> result;
+            for (const auto& [key, c] : self.rigidVertexContacts()) result.push_back(c);
+            return result;
+          },
+          "current contacts between the vertices of rigid pieces and the faces of the "
+          "finite element bodies (RigidVertexContact: interaction (RigidPointFace3DR), body, "
+          "piece, vertex, fe_body, face)")
+      .def("setRigidVertexContacts", &fem::FEContactDetection3D::setRigidVertexContacts,
+           py::arg("on"),
+           "contacts between the vertices of the rigid pieces and the faces of the finite "
+           "element bodies (default True)")
       .def("numberOfRigidBodies",
            [](const fem::FEContactDetection3D& self) { return self.rigidBodies().size(); })
       .def(
@@ -407,4 +428,23 @@ PYBIND11_MODULE(_fem, m) {
       .def("contactPoint",
            [](const fem::NodePlane3DR& r) -> Vector3 { return r.contactPoint(); })
       .def("gap", &fem::NodePlane3DR::gap);
+
+  py::class_<fem::RigidPointFace3DR, siconos::modeling::LagrangianScleronomousR,
+             py::smart_holder>(m, "RigidPointFace3DR",
+                               "contact of a point of a rigid body with a face of a finite "
+                               "element body")
+      .def(py::init<const Vector3&, std::shared_ptr<fem::FENode>, std::shared_ptr<fem::FENode>,
+                    std::shared_ptr<fem::FENode>>(),
+           py::arg("point"), py::arg("a"), py::arg("b"), py::arg("c"))
+      .def("point", [](const fem::RigidPointFace3DR& r) -> Vector3 { return r.point(); })
+      .def("face", &fem::RigidPointFace3DR::face)
+      .def("nc", [](const fem::RigidPointFace3DR& r) -> Vector3 { return r.nc(); })
+      .def("tangent1", [](const fem::RigidPointFace3DR& r) -> Vector3 { return r.tangent1(); })
+      .def("tangent2", [](const fem::RigidPointFace3DR& r) -> Vector3 { return r.tangent2(); })
+      .def("position", [](const fem::RigidPointFace3DR& r) -> Vector3 { return r.position(); })
+      .def("contactPoint",
+           [](const fem::RigidPointFace3DR& r) -> Vector3 { return r.contactPoint(); })
+      .def("gap", &fem::RigidPointFace3DR::gap)
+      .def("barycentric",
+           [](const fem::RigidPointFace3DR& r) -> Vector3 { return r.barycentric(); });
 }

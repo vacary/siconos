@@ -38,6 +38,8 @@ class SolidLinearTIDSTest : public CppUnit::TestFixture {
   CPPUNIT_TEST(testTwoCubesAtRest);
   CPPUNIT_TEST(testRigidBoxesAtRest);
   CPPUNIT_TEST(testCubesOnRigidBox);
+  CPPUNIT_TEST(testRigidBoxOnCubes);
+  CPPUNIT_TEST(testRigidPointFace3DRelation);
   CPPUNIT_TEST_SUITE_END();
 
   // \todo exception test
@@ -60,6 +62,8 @@ class SolidLinearTIDSTest : public CppUnit::TestFixture {
   void testTwoCubesAtRest();
   void testRigidBoxesAtRest();
   void testCubesOnRigidBox();
+  void testRigidBoxOnCubes();
+  void testRigidPointFace3DRelation();
 
   // Members
 

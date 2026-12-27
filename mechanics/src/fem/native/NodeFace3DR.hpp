@@ -222,5 +222,96 @@ class NodePlane3DR : public modeling::LagrangianScleronomousR {
 
   void display() const override;
 };
+
+/** Unilateral contact (with or without friction) between a point of a rigid body (a vertex
+ *  of one of its convex pieces) and a triangular boundary face of a 3D finite element body
+ *  (the rigid point is the slave, the deformable face the master: the corner of a rigid
+ *  block on the face of a deformable one, where no node of the face is under the block).
+ *
+ *  Dynamical systems: the finite element solid of the face (displacements u) and,
+ *  optionally, the rigid body, a NewtonEulerDS (q_b = (x_b, quaternion), the angular
+ *  velocity omega in the body frame); without a body, the point is fixed. The point is
+ *  given in the body frame (world frame without a body): \f$ P = x_b + R a \f$. The face
+ *  (A, B, C), its frame (n, t_1, t_2), the output and the barycentric coordinates
+ *  (lambda_A, lambda_B, lambda_C) of the projection Q = P - g n are those of NodeFace3DR:
+ *  \f[ y_0 = g = n \cdot (P - A), \quad y_1 = t_1 \cdot (P - A), \quad
+ *      y_2 = t_2 \cdot (P - A). \f]
+ *  H (rows w = n, t_1, t_2), stored by its nonzero columns (contactMatrixColumns): the 9
+ *  dofs of A, B, C, then the 6 dofs of the body if any,
+ *  \f[ H_w = [\, -\lambda_A w^T, -\lambda_B w^T, -\lambda_C w^T \;|\; w^T,\
+ *      (R^T (r \times w))^T \,], \f]
+ *  with r = P - x_b: H v is the velocity of the rigid point relative to the material point
+ *  of the face at Q, and H_N the exact gradient of g. The face is chosen by
+ *  FEContactDetection3D.
+ */
+class RigidPointFace3DR : public modeling::LagrangianScleronomousR {
+ public:
+  using Vector3 = siconos::algebra::SiconosVector3;
+  using NodePtr = std::shared_ptr<FENode>;
+
+ protected:
+  /** the point in the body frame (world frame without a body) */
+  Vector3 a_ = Vector3::Zero();
+  std::array<NodePtr, 3> face_ = {nullptr, nullptr, nullptr};
+  /** frame at the last evaluation */
+  Vector3 position_ = Vector3::Zero(), contactPoint_ = Vector3::Zero(),
+          leverArm_ = Vector3::Zero();
+  Vector3 nc_ = Vector3::UnitZ(), t1_ = Vector3::UnitX(), t2_ = Vector3::UnitY();
+  double gap_{0.};
+  Vector3 barycentric_ = Vector3::Constant(1. / 3.);
+  Eigen::Matrix3d rotation_ = Eigen::Matrix3d::Identity();
+  std::vector<siconos::algebra::Index> columns_ = {};
+  siconos::algebra::SiconosMatrix columnsValues_{};
+
+  void updateFrame(const siconos::algebra::BlockVector& q);
+
+ public:
+  /** constructor
+   *  @param point the point, in the body frame (world frame for a fixed point)
+   *  @param a, b, c vertices of the face, (b - a) x (c - a) along the outward normal of
+   *   the finite element body
+   */
+  RigidPointFace3DR(const Vector3& point, NodePtr a, NodePtr b, NodePtr c);
+
+  virtual ~RigidPointFace3DR() noexcept = default;
+
+  /** change the face (same conventions as the constructor) */
+  void setFace(NodePtr a, NodePtr b, NodePtr c);
+
+  void computeh(const siconos::algebra::BlockVector& q,
+                Eigen::Ref<siconos::algebra::SiconosVector> y) override;
+
+  /** sizes the column form of H: 9 columns, 15 with a rigid body */
+  void initialize(modeling::Interaction& inter) override;
+
+  void computeContactMatrix(const siconos::algebra::BlockVector& q) override;
+
+  const siconos::algebra::SiconosMatrix* contactMatrixColumns(
+      const std::vector<siconos::algebra::Index>*& columns) const override {
+    columns = &columns_;
+    return &columnsValues_;
+  }
+
+  /** the variables of the solid and of the body (NewtonEulerDS, see NodePlane3DR) */
+  void allocate_read_dynamical_systems_var_vectors(
+      std::vector<std::shared_ptr<siconos::algebra::BlockVector>>& ds_vars,
+      modeling::DynamicalSystem& ds1, modeling::DynamicalSystem& ds2) const override;
+
+  /** the point in the body frame (world frame for a fixed point) */
+  inline const Vector3& point() const { return a_; }
+  inline const std::array<NodePtr, 3>& face() const { return face_; }
+  /** position P of the point at the last evaluation */
+  inline const Vector3& position() const { return position_; }
+  /** projection Q of the point on the plane of the face at the last evaluation */
+  inline const Vector3& contactPoint() const { return contactPoint_; }
+  /** outward normal n of the face at the last evaluation */
+  inline const Vector3& nc() const { return nc_; }
+  inline const Vector3& tangent1() const { return t1_; }
+  inline const Vector3& tangent2() const { return t2_; }
+  inline double gap() const { return gap_; }
+  inline const Vector3& barycentric() const { return barycentric_; }
+
+  void display() const override;
+};
 }  // namespace siconos::mechanics::fem
 #endif  // NodeFace3DR_H

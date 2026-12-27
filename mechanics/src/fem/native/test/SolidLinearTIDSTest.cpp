@@ -1266,3 +1266,178 @@ void SolidLinearTIDSTest::testCubesOnRigidBox() {
                                                           1e-2 * (2 * w_cube + m * g));
   std::cout << "✅ Cubes on a rigid box test ended with success." << std::endl;
 }
+
+// A rigid box 0.2 x 0.2 x 0.2 (10 kg) on the top face of the upper cube of two_cubes.msh,
+// over (0.05, 0.25) x (0.35, 0.55): no node of the top face is under it, its corners stand
+// on the faces of the cube (RigidPointFace3DR). Fixed floor under the cubes (plane).
+void SolidLinearTIDSTest::testRigidBoxOnCubes() {
+  std::cout << "--> Test: rigid box on finite element cubes (rigid vertices on faces)."
+            << std::endl;
+  using namespace siconos::mechanics::fem;
+  using Vector3 = siconos::algebra::SiconosVector3;
+  const double rho = 1000., g = 9.81, h = 1e-3, T = 0.5, T_mean = 0.1, m = 10.;
+  Material soft{rho, 1e8, 0.3};
+  std::map<int, const Material> materials = {{1, soft}};
+  auto solid = std::make_shared<FiniteElementLinearTIDS>(createMeshFromGMSH2("two_cubes.msh"),
+                                                         materials);
+  siconos::algebra::SiconosVector gv(3);
+  gv << 0., 0., -g;
+  solid->applyGravity(gv);
+  std::vector<Vector3> box;
+  for (double x : {-0.1, 0.1})
+    for (double y : {-0.1, 0.1})
+      for (double z : {-0.1, 0.1}) box.emplace_back(x, y, z);
+  siconos::algebra::SiconosMatrix33 I =
+      siconos::algebra::SiconosMatrix33::Identity() * (m * 0.08 / 12.);
+  siconos::algebra::SiconosVector7 q;
+  q << 0.15, 0.45, 2.01 + 0.1 + 0.005, 1., 0., 0., 0.;
+  auto rigid = std::make_shared<siconos::modeling::NewtonEulerDS>(
+      q, siconos::algebra::SiconosVector6::Zero(), m, I, siconos::algebra::copy_t);
+  rigid->setConstantFext(Vector3(0., 0., -m * g), siconos::algebra::copy_t);
+
+  auto nsds = std::make_shared<siconos::modeling::NonSmoothDynamicalSystem>(0., T);
+  nsds->insertDynamicalSystem(solid);
+  nsds->insertDynamicalSystem(rigid);
+  auto osi = std::make_shared<siconos::integrators::MoreauJeanGOSI>(1.0);
+  auto td = std::make_shared<siconos::simulation::TimeDiscretisation>(0., h);
+  auto osnspb = std::make_shared<siconos::nonsmooth_formulations::GlobalFrictionContact>(
+      3, SICONOS_GLOBAL_FRICTION_3D_NSN_AC);
+  osnspb->numericsSolverOptions()->dparam[SICONOS_DPARAM_TOL] = 1e-10;
+  auto s = std::make_shared<siconos::simulation::TimeStepping>(nsds, td, osi, osnspb);
+  auto nslaw = std::make_shared<siconos::modeling::NewtonImpactFrictionNSL>(0., 0., 0.5, 3);
+  auto detection = std::make_shared<FEContactDetection3D>(solid, nslaw, 0.02, 0.05);
+  detection->insertNonSmoothLaw(nslaw, 0, 0);
+  detection->addRigidBody(rigid, {box});
+  std::vector<std::shared_ptr<FENode>> bottom;
+  for (const auto& nd : solid->FEModel()->nodes())
+    if (std::abs(nd->z()) < 1e-12) bottom.push_back(nd);
+  detection->addPlane(bottom, Vector3(0., 0., -0.01), Vector3::UnitZ(), nslaw, 0.02);
+  s->insertInteractionManager(detection);
+  double f_box = 0., f_cubes = 0.;
+  int n_mean = 0;
+  while (s->hasNextEvent()) {
+    s->computeOneStep();
+    if (s->nextTime() > T - T_mean + 1e-12) {
+      for (const auto& [k, c] : detection->rigidVertexContacts())
+        f_box += (*c.interaction->lambda(1))(0) / h;
+      for (const auto& [k, c] : detection->feContacts())
+        f_cubes += (*c.interaction->lambda(1))(0) / h;
+      n_mean++;
+    }
+    s->nextStep();
+  }
+  f_box /= n_mean;
+  f_cubes /= n_mean;
+  double vmax = std::max(solid->velocity()->cwiseAbs().maxCoeff(),
+                         rigid->twist()->cwiseAbs().maxCoeff());
+  double w_cube = rho * g;
+  std::cout << "rigid vertices on faces: " << detection->rigidVertexContacts().size()
+            << ", nodes on rigid faces: " << detection->nodeRigidContacts().size()
+            << ", max |v| " << vmax << "; normal forces on the box " << f_box << " (" << m * g
+            << "), between the cubes " << f_cubes << " (" << w_cube + m * g << "); box at z "
+            << (*rigid->q())(2) << std::endl;
+  CPPUNIT_ASSERT_EQUAL(std::size_t(4), detection->rigidVertexContacts().size());
+  CPPUNIT_ASSERT_EQUAL(std::size_t(0), detection->nodeRigidContacts().size());
+  CPPUNIT_ASSERT_MESSAGE("at rest", vmax < 1e-2);
+  // the box on the current top face of the cube (mean height of its nodes)
+  double top = 0.;
+  int n_top = 0;
+  for (const auto& nd : solid->FEModel()->nodes())
+    if (std::abs(nd->z() - 2.01) < 1e-12) {
+      top += nd->z() + (*solid->q())(nd->global_dof_index()[2]);
+      n_top++;
+    }
+  top /= n_top;
+  std::cout << "box bottom above the top face: " << (*rigid->q())(2) - 0.1 - top << std::endl;
+  CPPUNIT_ASSERT_MESSAGE("box on the cube", std::abs((*rigid->q())(2) - 0.1 - top) < 1e-3);
+  CPPUNIT_ASSERT_MESSAGE("weight of the box", std::abs(f_box - m * g) < 1e-2 * m * g);
+  CPPUNIT_ASSERT_MESSAGE("weight of the upper cube and the box",
+                         std::abs(f_cubes - (w_cube + m * g)) < 1e-2 * (w_cube + m * g));
+  std::cout << "✅ Rigid box on cubes test ended with success." << std::endl;
+}
+
+// RigidPointFace3DR between a point of a rotated NewtonEulerDS and the face (0, 0, 2.01),
+// (1, 0, 2.01), (0, 1, 2.01) of the upper cube of two_cubes.msh (displaced): gradient of g
+// in the dofs of the solid and the position of the body (finite differences), y, and H v
+// against the velocity of the rigid point relative to the material point of the face at Q
+// (angular velocity in the body frame).
+void SolidLinearTIDSTest::testRigidPointFace3DRelation() {
+  std::cout << "--> Test: RigidPointFace3DR." << std::endl;
+  using namespace siconos::mechanics::fem;
+  using Vector3 = siconos::algebra::SiconosVector3;
+  std::map<int, const Material> materials = {{1, mat}};
+  auto solid = std::make_shared<FiniteElementLinearTIDS>(createMeshFromGMSH2("two_cubes.msh"),
+                                                         materials);
+  auto n = solid->dimension();
+  for (siconos::algebra::Index i = 0; i < n; i++) (*solid->q())(i) = 1e-2 * std::sin(i + 1.);
+  Eigen::Quaterniond quat(Eigen::AngleAxisd(0.6, Vector3(0.3, -0.5, 0.8).normalized()));
+  siconos::algebra::SiconosVector7 qb;
+  qb << 0.3, 0.4, 2.3, quat.w(), quat.x(), quat.y(), quat.z();
+  siconos::algebra::SiconosVector6 vb;
+  vb << 0.7, -0.3, 0.2, 1.1, -0.4, 0.6;
+  auto body = std::make_shared<siconos::modeling::NewtonEulerDS>(
+      qb, vb, 2., siconos::algebra::SiconosMatrix33::Identity(), siconos::algebra::copy_t);
+  auto A = nodeAt3(*solid, 0., 0., 2.01), B = nodeAt3(*solid, 1., 0., 2.01),
+       C = nodeAt3(*solid, 0., 1., 2.01);
+  CPPUNIT_ASSERT(A && B && C);
+  const Vector3 a(0.1, -0.15, -0.2);
+  auto relation = std::make_shared<RigidPointFace3DR>(a, A, B, C);
+  auto nslaw = std::make_shared<siconos::modeling::NewtonImpactFrictionNSL>(0., 0., 0.3, 3);
+  auto inter = std::make_shared<siconos::modeling::Interaction>(nslaw, relation);
+  inter->setHas2Bodies(true);
+  inter->setDSSizes(n + 6);
+  inter->initialize_read_access_to_ds_variables(*solid, *body);
+  siconos::algebra::BlockVector q(2);
+  q.setVectorPtr(0, solid->q());
+  q.setVectorPtr(1, body->q());
+  siconos::algebra::SiconosVector y(3);
+  relation->computeh(q, y);
+  relation->computeContactMatrix(q);
+  siconos::algebra::SiconosMatrix H = denseContactMatrix(*relation, 3, n + 6);
+
+  auto& u = *solid->q();
+  auto pos = [&u](const FENode& nd) {
+    auto d = nd.global_dof_index();
+    return Vector3(nd.x() + u(d[0]), nd.y() + u(d[1]), nd.z() + u(d[2]));
+  };
+  Eigen::Matrix3d R = quat.toRotationMatrix();
+  Vector3 xb(qb(0), qb(1), qb(2)), P = xb + R * a, PA = pos(*A);
+  Vector3 nc = (pos(*B) - PA).cross(pos(*C) - PA).normalized();
+  Vector3 t1 = (pos(*B) - PA).normalized(), t2 = nc.cross(t1);
+  double err_y =
+      (Vector3(y(0), y(1), y(2)) - Vector3(nc.dot(P - PA), t1.dot(P - PA), t2.dot(P - PA)))
+          .norm();
+  // gradient of g: the dofs of the solid, the position of the body
+  double err_hn = 0., eps = 1e-6;
+  auto gap = [&](siconos::algebra::Index j, double d) {
+    auto& v = j < n ? *solid->q() : *body->q();
+    auto k = j < n ? j : j - n;
+    v(k) += d;
+    siconos::algebra::SiconosVector yy(3);
+    relation->computeh(q, yy);
+    v(k) -= d;
+    return yy(0);
+  };
+  for (siconos::algebra::Index j = 0; j < n + 3; j++)
+    err_hn = std::max(err_hn, std::abs((gap(j, eps) - gap(j, -eps)) / (2 * eps) - H(0, j)));
+  // H v: velocity of the rigid point relative to the material point of the face at Q
+  siconos::algebra::SiconosVector v(n + 6);
+  for (siconos::algebra::Index i = 0; i < n; i++) v(i) = std::cos(3. * i);
+  v.tail(6) = vb;
+  auto vel = [&v](const FENode& nd) {
+    auto d = nd.global_dof_index();
+    return Vector3(v(d[0]), v(d[1]), v(d[2]));
+  };
+  relation->computeh(q, y);  // the frame at q (the last evaluation was perturbed)
+  const Vector3& lam = relation->barycentric();
+  Vector3 vQ = lam(0) * vel(*A) + lam(1) * vel(*B) + lam(2) * vel(*C);
+  Vector3 vP = Vector3(vb(0), vb(1), vb(2)) + (R * Vector3(vb(3), vb(4), vb(5))).cross(P - xb);
+  Vector3 hv = H * v;
+  double err_hv = (hv - Vector3(nc.dot(vP - vQ), t1.dot(vP - vQ), t2.dot(vP - vQ))).norm();
+  std::cout << "errors: y " << err_y << ", H_N (finite differences) " << err_hn << ", H v "
+            << err_hv << "; gap " << relation->gap() << std::endl;
+  CPPUNIT_ASSERT_MESSAGE("RigidPointFace3DR: y", err_y < 1e-14);
+  CPPUNIT_ASSERT_MESSAGE("RigidPointFace3DR: H_N", err_hn < 1e-8);
+  CPPUNIT_ASSERT_MESSAGE("RigidPointFace3DR: H v", err_hv < 1e-13);
+  std::cout << "✅ RigidPointFace3DR test ended with success." << std::endl;
+}
