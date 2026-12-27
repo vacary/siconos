@@ -1128,7 +1128,10 @@ void SolidLinearTIDSTest::testRigidBoxesAtRest() {
   osnspb->numericsSolverOptions()->dparam[SICONOS_DPARAM_TOL] = 1e-10;
   auto s = std::make_shared<siconos::simulation::TimeStepping>(nsds, td, osi, osnspb);
   auto nslaw = std::make_shared<siconos::modeling::NewtonImpactFrictionNSL>(0., 0., 0.5, 3);
-  auto detection = std::make_shared<FEContactDetection3D>(nslaw, 0.01);
+  // the law of the groups, not the one of the constructor, is that of the rigid bodies
+  auto default_law =
+      std::make_shared<siconos::modeling::NewtonImpactFrictionNSL>(0., 0., 0.1, 3);
+  auto detection = std::make_shared<FEContactDetection3D>(default_law, 0.01);
   detection->insertNonSmoothLaw(nslaw, 0, 0);
   CPPUNIT_ASSERT_EQUAL(std::size_t(0),
                        detection->addStaticBody({box(2., 2., 0.5)}, Vector3(0., 0., -0.5)));
@@ -1166,6 +1169,8 @@ void SolidLinearTIDSTest::testRigidBoxesAtRest() {
             << " (weight " << w_upper * g << "), on the slab " << f_slab << " ("
             << (w_lower + w_upper) * g << "); upper box at z " << (*upper->q())(2)
             << std::endl;
+  for (const auto& [k, c] : detection->rigidContacts())
+    CPPUNIT_ASSERT_MESSAGE("law of the groups", c.interaction->nonSmoothLaw() == nslaw);
   CPPUNIT_ASSERT_EQUAL(std::size_t(4), n_between);
   CPPUNIT_ASSERT_EQUAL(std::size_t(4), n_slab);
   CPPUNIT_ASSERT_MESSAGE("at rest", vmax < 1e-3);
@@ -1224,7 +1229,10 @@ void SolidLinearTIDSTest::testCubesOnRigidBox() {
   auto s = std::make_shared<siconos::simulation::TimeStepping>(nsds, td, osi, osnspb);
   auto nslaw = std::make_shared<siconos::modeling::NewtonImpactFrictionNSL>(0., 0., 0.5, 3);
   auto detection = std::make_shared<FEContactDetection3D>(solid, nslaw, 0.02, 0.05);
-  detection->insertNonSmoothLaw(nslaw, 0, 0);
+  // laws of the groups for the contacts of the rigid bodies, nslaw between the cubes
+  auto group_law =
+      std::make_shared<siconos::modeling::NewtonImpactFrictionNSL>(0., 0., 0.5, 3);
+  detection->insertNonSmoothLaw(group_law, 0, 0);
   detection->addStaticBody({box(2., 2., 0.25)}, Vector3(0.5, 0.5, -0.761));
   detection->addRigidBody(rigid, {box(1., 1., 0.25)});
   s->insertInteractionManager(detection);
@@ -1255,6 +1263,10 @@ void SolidLinearTIDSTest::testCubesOnRigidBox() {
             << vmax << "; normal forces between the cubes " << f_cubes << " (" << w_cube
             << "), on the box " << f_box << " (" << 2 * w_cube << "), on the slab " << f_slab
             << " (" << 2 * w_cube + m * g << "); box at z " << (*rigid->q())(2) << std::endl;
+  for (const auto& [k, c] : detection->nodeRigidContacts())
+    CPPUNIT_ASSERT_MESSAGE("law of the groups", c.interaction->nonSmoothLaw() == group_law);
+  for (const auto& [k, c] : detection->feContacts())
+    CPPUNIT_ASSERT_MESSAGE("law of the solids", c.interaction->nonSmoothLaw() == nslaw);
   CPPUNIT_ASSERT(detection->nodeRigidContacts().size() >= 4);
   CPPUNIT_ASSERT_EQUAL(std::size_t(4), detection->rigidContacts().size());
   CPPUNIT_ASSERT_MESSAGE("at rest", vmax < 1e-2);

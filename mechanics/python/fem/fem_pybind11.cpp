@@ -377,7 +377,7 @@ PYBIND11_MODULE(_fem, m) {
       .def("setNonSmoothLaw", &fem::FEContactDetection3D::setNonSmoothLaw, py::arg("i"),
            py::arg("j"), py::arg("nslaw"),
            "nonsmooth law of the contacts between the bodies of solids i and j")
-      .def("nonSmoothLaw", &fem::FEContactDetection3D::nonSmoothLaw, py::arg("i"),
+      .def("nonSmoothLaw", &fem::FEContactDetection3D::solidNonSmoothLaw, py::arg("i"),
            py::arg("j"))
       .def("solidOf", &fem::FEContactDetection3D::solidOf, py::arg("node"))
       .def("nodeKey", &fem::FEContactDetection3D::nodeKey, py::arg("node"),

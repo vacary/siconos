@@ -260,8 +260,8 @@ void siconos::mechanics::fem::FEContactDetection3D::setNonSmoothLaw(
 }
 
 std::shared_ptr<siconos::modeling::NonSmoothLaw>
-siconos::mechanics::fem::FEContactDetection3D::nonSmoothLaw(std::size_t i,
-                                                            std::size_t j) const {
+siconos::mechanics::fem::FEContactDetection3D::solidNonSmoothLaw(std::size_t i,
+                                                                 std::size_t j) const {
   auto it = pair_nslaws_.find({std::min(i, j), std::max(i, j)});
   return it == pair_nslaws_.end() ? nslaw_ : it->second;
 }
@@ -800,7 +800,7 @@ void siconos::mechanics::fem::FEContactDetection3D::updateInteractions(
         if (it == fe_contacts_.end()) {
           auto relation = std::make_shared<NodeFace3DR>(node, face[0], face[1], face[2]);
           auto inter = std::make_shared<siconos::modeling::Interaction>(
-              nonSmoothLaw(slave.solid, master.solid), relation);
+              solidNonSmoothLaw(slave.solid, master.solid), relation);
           if (slave.solid == master.solid)
             simulation->link(inter, solids_[slave.solid]);
           else  // the node in the first block of q, the face in the second

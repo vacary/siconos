@@ -331,9 +331,10 @@ class FEContactDetection3D : public siconos::simulation::InteractionManager {
   void setNonSmoothLaw(std::size_t i, std::size_t j,
                        std::shared_ptr<siconos::modeling::NonSmoothLaw> nslaw);
 
-  /** nonsmooth law of the contacts between the bodies of solids i and j */
-  std::shared_ptr<siconos::modeling::NonSmoothLaw> nonSmoothLaw(std::size_t i,
-                                                                std::size_t j) const;
+  /** nonsmooth law of the contacts between the bodies of solids i and j. The law of two
+   *  collision groups (rigid bodies) is InteractionManager::nonSmoothLaw(group1, group2) */
+  std::shared_ptr<siconos::modeling::NonSmoothLaw> solidNonSmoothLaw(std::size_t i,
+                                                                     std::size_t j) const;
 
   /** index of the solid of a node (std::size_t(-1) if the node is in none) */
   std::size_t solidOf(const NodePtr& node) const;
