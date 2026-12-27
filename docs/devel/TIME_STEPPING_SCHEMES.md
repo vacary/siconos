@@ -5,8 +5,133 @@ elastoplastic scheme is in [FEM_PLASTICITY_SCHEME.md](FEM_PLASTICITY_SCHEME.md).
 
 Contents:
 
+- [operators: who owns what (DS, OSI, OSNS)](#operators)
 - [projected Moreau–Jean schemes](#projection)
 - [Schatzman–Paoli scheme](#schatzman-paoli)
+
+<a id="operators"></a>
+
+## Operators: who owns what
+
+The scheme owns its coefficients, the dynamical system (DS) its operators and their storage,
+and the one-step nonsmooth problem (OSNS) only combines what the integrator (OSI) gives it.
+Two interfaces separate them; neither side tests the type of the other.
+
+<a id="osi-operators"></a>
+
+### Operators given by the OSI to the OSNS (`OneStepIntegrator`)
+
+The discretised dynamics is `W v_{k+1} = q + H p_{k+1}`. The reduced problems need
+`Hᵀ W⁻¹ H`, the global ones `W`, `q` and `H`.
+
+| function | role | default |
+|---|---|---|
+| `applyInverseIterationMatrix(ds, X, osnsp)` | `X ← W⁻¹ X` | LU saved in the graph; throws if there is none |
+| `discretizeInputBlock(inter, prop, ds, B, osnsp)` | first-order systems: `B ← W⁻¹ B`, returns the coefficient of the input (`h`) | `W⁻¹ B`, `h` |
+| `applyCompliance(inter, block)` | compliant relations: `block ← θ block + D/h`, once per interaction | nothing |
+| `inverseIterationMatrix(ds)` | `W⁻¹` as a matrix | throws |
+| `theta()` | θ of the scheme | throws |
+| `globalRhs(ds, q)`, `setGlobalVelocity(ds, v)` | right-hand side and solution of the global problem | throws |
+| `NonSmoothLawContributionToOutput(inter, osnsp)`, `osnsp_rhs_position(vd, indexSet)` | terms of the right-hand side | throws |
+
+`osnsp` is an argument because the matrix may depend on the problem being solved: with
+`NewMarkAlphaOSI`, `W` is the mass matrix for the acceleration problem of the event-driven
+scheme. Overrides: `CvodeOSI`, `D1MinusLinearOSI` (mass matrix), `NewMarkAlphaOSI`,
+`ZeroOrderHoldOSI` (`B_d`, coefficient 1), `EulerMoreauOSI` (γ), `MoreauJeanBilbaoOSI`
+(diagonal), `MoreauJeanOSI`, `MoreauJeanGOSI` and the two `fem` integrators.
+
+An integrator without the requested operator throws. Before, a missing LU factorization was
+silently replaced by the identity.
+
+<a id="ds-operators"></a>
+
+### Operators given by the DS to the OSI (`SecondOrderDS`)
+
+With `C = −∂F/∂v` and `K = −∂F/∂q` (`−∂F/∂q T(q)` for a `NewtonEulerDS`):
+
+| function | role |
+|---|---|
+| `velocity()`, `velocityMemory()` | `q̇` or the twist |
+| `updateMass()`, `addMassTimes(v, out)` | `out += M v` |
+| `addDampingTimes(v, c, out)`, `addStiffnessTimes(q, c, out)`, `addExternalForces(t, c, out)` | linear systems (`isLinear()`) |
+| `computeForces(v, q, t)`, `addForces(c, out)`, `hasForces()` | `out += c F(v, q, t)` |
+| `computePosition(a, v, b, q)` | `q = q_k ⊕ (a v + b v_k)`: a sum, or a composition of rigid motions |
+| `assembleIterationMatrix(t, cM, cC, cK, W)` | `W = cM M + cC C + cK K`, dense or sparse (`hasSparseIterationMatrix()`) |
+| `hasDiagonalOperators()` | `W` is inverted term by term |
+
+`MoreauJeanOSI` uses `W = M + hθ C + h²θ² K`, that is `(cM, cC, cK) = (1, hθ, h²θ²)`, and two
+residuals only:
+
+- **linear system**: `r = h C v_k + h²θ K v_k + h K q_k − h F_ext,θ`, `v_free = v_k − W⁻¹ r`;
+  `W` is computed once, and the Newton loop needs one iteration (norm 0);
+- **other systems**: `r = M(q)(v − v_k) − hθ F(v, q(v), t) − h(1−θ) F(v_k, q_k, t_k)`,
+  `v_free = v − W⁻¹ r`, `W` recomputed at each iteration.
+
+The boundary conditions are applied to `W` before its factorization.
+
+The FEM solid (`SolidLinearTIDS`) is a linear system with the unknown `x = [v; σ]`:
+`M = diag(M, S)`, `C = [0 Bᵀ; −B 0]`, `K = 0`. `assembleIterationMatrix` then gives
+`W = [M hθBᵀ; −hθB S]`, without any special case in the assembly
+([FEM_PLASTICITY_SCHEME.md](FEM_PLASTICITY_SCHEME.md)). What remains specific in
+`fem::integrators` is the split of `x` between the velocity and the stress (work vectors, state,
+plastic rate).
+
+To add a second-order DS, implement these functions; `MoreauJeanOSI` and `MoreauJeanGOSI` need
+no change. Two branches on `NewtonEulerDS` remain in `MoreauJeanOSI`, for its kinematics (first
+value of `q̇`, `T(q)` in `prepareNewtonIteration`).
+
+Validation (2026-12-27): 42 of the 44 reference trajectories of `TimeSteppingSchemesTest` are
+bitwise unchanged, the other two (double pendulum) differ by 6e-16; the outputs of
+`bernoulliBeam`, `ballAgainstBernoulliBeam`, `plasticBernoulliBeam` and `T3-GOSI` are bitwise
+unchanged. The tests `diagonalSystemMoreauJean`, `clampedNonlinearSystemMoreauJean`,
+`movingBoundaryMoreauJean`, `nonlinearSystemMoreauJeanGOSI` and
+`compliantContactMoreauJean` compare descriptions of the
+same system (diagonal, dense, sparse, nonlinear; one or two DSs).
+
+<a id="operators-fixes"></a>
+
+### Defects fixed, and open ones
+
+Fixed by the common code:
+
+- `LagrangianLinearDiagonalDS` with `MoreauJeanOSI` diverged in the presence of contacts
+  (`v_free = r − W⁻¹ r + v_k`, input overwritten by `v_free`), and lost the contribution of the
+  first DS of an interaction between two such systems; its total forces were accumulated from one
+  call to the next.
+- `LagrangianCompliantLinearTIR`: `θ` and `D/h` were applied once per DS, hence twice for an
+  interaction between two systems.
+- `MoreauJeanGOSI` with a nonlinear `LagrangianDS` or `LagrangianSparseDS`: null pointer.
+- Nonlinear systems with boundary conditions: `W` was factorized before the boundary conditions
+  were applied.
+- `MoreauJeanOSI::applyBoundaryConditions`, prescribed velocities that vary (`HarmonicBC`): the
+  increment solves `W Δv = −r`, so the known terms are `r += W_:j Δv_j`, with
+  `Δv_j = g_j(t_{k+1}) − v_j`; they were subtracted. The rows `r_j = −W_jj Δv_j` are now set in a
+  second loop: with several coupled prescribed dofs, the column of one modified the row already
+  set for another. No effect if `Δv_j = 0` (clamped dofs) or if `W` does not couple `j`. The
+  results of the linear systems change: 1e-3 relative on the position for a chain of 3 masses,
+  which now agrees with the scheme written by hand (test `movingBoundaryMoreauJean`).
+- <a id="gosi-rhs"></a>`MoreauJeanGOSI`, nonlinear systems: the Newton iteration
+  `W (v − v^α) = −r(v^α) + H p`, with `r(v) = M (v − v_k) − h F_θ(v)`, gives the global problem
+  `W v = q + H p` with `q = W v^α − M (v^α − v_k) + h F_θ(v^α)`. The code used
+  `q = W v_k + h F_θ(v^α)`, so its converged solution satisfied the scheme with `W` instead of
+  `M`. Both agree if `W = M` (no gyroscopic term, stiffness or damping). The residual of the
+  Newton loop had the same error. `q` is now computed in `computeFreeState`, after the update of
+  `W`: before, it used the matrix of the previous iteration, so that the results were also wrong
+  with a single Newton iteration (`v^α = v_k`). The results change for a `NewtonEulerDS` whose moments of inertia differ:
+  4e-4 relative on a position after 0.24 s for a box thrown at 20 rad/s. The global and the reduced
+  formulations now agree to 4e-14 (tests `gyroscopicBodyMoreauJeanGOSI`,
+  `nonlinearSystemMoreauJeanGOSI`).
+
+Open (scheme changes, not done):
+
+- `fem::MoreauJeanOSI` (non-global) is unusable: NaN before (factor `h` missing on `F_ext`,
+  `W` factorized before the boundary conditions), wrong solution now (`bernoulliBeam`). Use
+  `fem::MoreauJeanGOSI`.
+- The relative convergence criterion always holds with `MoreauJeanOSI` and `MoreauJeanGOSI`: the
+  positions are no longer updated in `computeIteration`.
+- `EulerMoreauOSI`: γ is applied to the diagonal blocks only.
+
+---
 
 <a id="projection"></a>
 
@@ -45,7 +170,7 @@ G(q) v⁺ = −e G(q) v⁻   if g(q) = 0         (impact law)
 | `g(q)` | gaps (constraints `g ≥ 0`) | interaction output `y(0)` |
 | `G(q) = ∇g(q)ᵀ` | Jacobian of the constraints | `LagrangianR::contactMatrix()` (computed by `computeJach`) |
 | `ġ = G v` | relative velocity | output `y(1)`; at the beginning of the step: memory `y_k(1)` |
-| `W` | iteration matrix `M + hθC + h²θ²K` | `MoreauJeanOSI` (`getOSIMatrix`) |
+| `W` | iteration matrix `M + hθC + h²θ²K` | `MoreauJeanOSI` (graph property `iterationMatrix`) |
 | `θ` | θ-method parameter | `MoreauJeanOSI(theta)` |
 | `γ` | forecast parameter of the activation rule | `MoreauJeanOSI::setGamma()`, default 1/2 |
 | `e` | restitution coefficient | `NewtonImpactNSL` |

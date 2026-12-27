@@ -1034,3 +1034,38 @@ void siconos::modeling::newton_euler::computeJacobianFOver_q_byFD(
     qeps(j) -= epsilonFD;
   }
 }
+
+// --- Operators of the one-step integrators ---
+void siconos::modeling::NewtonEulerDS::addMassTimes(
+    const Eigen::Ref<const siconos::algebra::SiconosVector>& v,
+    Eigen::Ref<siconos::algebra::SiconosVector> out) const {
+  out += *totalInertiaMatrix_ * v.head<6>();
+}
+
+void siconos::modeling::NewtonEulerDS::addForces(
+    double coef, Eigen::Ref<siconos::algebra::SiconosVector> out) const {
+  out += coef * *wrench_;
+}
+
+void siconos::modeling::NewtonEulerDS::computePosition(
+    double a, const Eigen::Ref<const siconos::algebra::SiconosVector>& v, double b,
+    siconos::algebra::SiconosVector& q) {
+  siconos::algebra::SiconosVector6 increment = a * v + b * twistMemory_.getSiconosVector(0);
+  q.head(3) = increment.head(3);
+  siconos::geometry::quaternionFromTwistVector(increment, q);
+  siconos::geometry::compositionLawLieGroup(qMemory_.getSiconosVector(0), q);
+}
+
+void siconos::modeling::NewtonEulerDS::assembleIterationMatrix(
+    double time, double cM, double cC, double cK, siconos::algebra::SiconosDenseMatrix& W) {
+  W = cM * *totalInertiaMatrix_;
+  if (hasJacobianWrenchOver_twist()) {
+    computeJacobianWrenchOver_twist(twist_read(), q_read(), time);
+    W -= cC * jacobianWrenchOver_twist();
+  }
+  if (hasJacobianWrenchOver_q()) {
+    // the variation of q is T(q) times the twist
+    computeJacobianWrenchOver_q(twist_read(), q_read(), time);
+    W -= cK * (jacobianWrenchOver_q() * T());
+  }
+}

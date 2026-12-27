@@ -136,6 +136,23 @@ class ZeroOrderHoldOSI : public OneStepIntegrator {
   void computeFreeOutput(siconos::graphs::InteractionsGraph::VDescriptor& vertex_inter,
                          siconos::nonsmooth_formulations::OneStepNSProblem* osnsp) override;
 
+  /** see OneStepIntegrator::applyInverseIterationMatrix
+   *  throws: no iteration matrix, the input is integrated exactly (Bd)
+   */
+  void applyInverseIterationMatrix(
+      std::shared_ptr<siconos::modeling::DynamicalSystem> ds,
+      siconos::algebra::SiconosMatrix& X,
+      const siconos::nonsmooth_formulations::OneStepNSProblem& osnsp) override;
+
+  /** see OneStepIntegrator::discretizeInputBlock
+   *  control relations: the exact integral Bd of the input, coefficient 1
+   */
+  double discretizeInputBlock(
+      siconos::modeling::Interaction& inter, siconos::graphs::InteractionProperties& interProp,
+      std::shared_ptr<siconos::modeling::DynamicalSystem> ds,
+      siconos::algebra::SiconosMatrix& B,
+      const siconos::nonsmooth_formulations::OneStepNSProblem& osnsp) override;
+
   /** return the workVector corresponding to the right hand side of the OneStepNonsmooth
    * problem
    */

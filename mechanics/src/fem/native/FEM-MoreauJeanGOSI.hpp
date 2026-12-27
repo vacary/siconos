@@ -21,6 +21,11 @@ class MoreauJeanGOSI : public MoreauJeanOSI {
  protected:
   ACCEPT_SERIALIZATION(MoreauJeanGOSI);
 
+  /** W is solved by the one-step problem (GlobalFrictionContact, Plasticity): sparse, no LU */
+  bool useSparseIterationMatrix(const siconos::modeling::SecondOrderDS&) const override {
+    return true;
+  }
+
  public:
   using MoreauJeanOSI::MoreauJeanOSI;
 
@@ -45,9 +50,6 @@ class MoreauJeanGOSI : public MoreauJeanOSI {
    */
   void computeFreeState() override {};
 
-  /** W is solved by the one-step problem (GlobalFrictionContact, Plasticity): no LU */
-  bool needsIterationMatrixLU() const override { return false; }
-
   /** integrate the system, between tinit and tend (->iout=true), with possible
    *  stop at tout (->iout=false)
    *
@@ -62,6 +64,14 @@ class MoreauJeanGOSI : public MoreauJeanOSI {
    */
   void computeIteration() override;
 
+  /** q = [q_v; q_sigma], see computeResidu and OneStepIntegrator::globalRhs */
+  void globalRhs(std::shared_ptr<siconos::modeling::DynamicalSystem> ds,
+                 Eigen::Ref<siconos::algebra::SiconosVector> q) override;
+
+  /** v = [velocity; stress], see OneStepIntegrator::setGlobalVelocity */
+  void setGlobalVelocity(std::shared_ptr<siconos::modeling::DynamicalSystem> ds,
+                         const Eigen::Ref<const siconos::algebra::SiconosVector>& v) override;
+
   /** Compute the nonsmooth law contribution to the output
    *
    *  \param inter the interaction (for y_k)
@@ -69,7 +79,7 @@ class MoreauJeanGOSI : public MoreauJeanOSI {
    */
   void NonSmoothLawContributionToOutput(
       std::shared_ptr<siconos::modeling::Interaction> inter,
-      siconos::nonsmooth_formulations::OneStepNSProblem& osnsp);
+      siconos::nonsmooth_formulations::OneStepNSProblem& osnsp) override;
 };
 }  // namespace siconos::mechanics::fem::integrators
 #endif  // MoreauJeanGOSI_H

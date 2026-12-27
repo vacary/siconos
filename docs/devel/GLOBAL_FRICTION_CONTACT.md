@@ -3409,7 +3409,7 @@ impact law with μ = 1, e = 0.01). Three features of the script show in the anal
 - **Rocks are small and light** (mass 0.046 kg, inertia ~1e-5 kg m²): the rotational part
   dominates σ = ‖M^{-1/2} H P‖, so η_rel is small for every Chute problem (≤ 7e-4 even at μ = 0.5).
 - **M is nonsymmetric in the rotational blocks only** (up to 1.7 % of a block): MoreauJeanGOSI, through MoreauJeanOSI,
-  builds W = I − hθ ∂(wrench)/∂(twist) (`computeIterationMatrix_NewtonEuler`), and the Jacobian
+  builds W = I − hθ ∂(wrench)/∂(twist) (`NewtonEulerDS::assembleIterationMatrix`), and the Jacobian
   of the gyroscopic term ω × Iω is not symmetric. All Chute problems need b (τ > 0), which
   holds the restitution term e u_N; it raises the margin only slightly (Chute-3278:
   η_rel 2.0e-4 with b = 0, 2.4e-4 with b).

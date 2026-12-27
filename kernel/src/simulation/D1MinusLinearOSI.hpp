@@ -290,6 +290,14 @@ class D1MinusLinearOSI : public OneStepIntegrator {
   void computeFreeOutput(siconos::graphs::InteractionsGraph::VDescriptor& vertex_inter,
                          siconos::nonsmooth_formulations::OneStepNSProblem* osnsp) override;
 
+  /** see OneStepIntegrator::applyInverseIterationMatrix
+   *  W is the mass matrix, dense or sparse (identity if the system has none)
+   */
+  void applyInverseIterationMatrix(
+      std::shared_ptr<siconos::modeling::DynamicalSystem> ds,
+      siconos::algebra::SiconosMatrix& X,
+      const siconos::nonsmooth_formulations::OneStepNSProblem& osnsp) override;
+
   /** return the workVector corresponding to the right hand side of the OneStepNonsmooth
    * problem
    */

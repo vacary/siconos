@@ -18,6 +18,7 @@
 
 #include "BoundaryCondition.hpp"
 #include "FirstOrderType2R.hpp"
+#include "HarmonicBC.hpp"
 #include "LagrangianSparseLinearTIDS.hpp"
 #include "NumericsMatrix.h"
 #include "OSNSMatrixProjectOnConstraints.hpp"
@@ -127,6 +128,26 @@ SiconosDenseMatrix run(Case& c, int nsteps, const std::string& name = "") {
   return samples;
 }
 
+/* Compare two sets of samples, column by column (see `tolerance`). */
+void compare(const std::string& name, const SiconosDenseMatrix& samples,
+             const SiconosDenseMatrix& ref) {
+  CPPUNIT_ASSERT_EQUAL_MESSAGE(name + ": number of samples", ref.rows(), samples.rows());
+  CPPUNIT_ASSERT_EQUAL_MESSAGE(name + ": number of columns", ref.cols(), samples.cols());
+  for (Eigen::Index j = 0; j < ref.cols(); ++j) {
+    double scale = 1.0 + ref.col(j).cwiseAbs().maxCoeff();
+    Eigen::Index i;
+    double err = (samples.col(j) - ref.col(j)).cwiseAbs().maxCoeff(&i) / scale;
+    if (!(err <= tolerance)) {
+      std::ostringstream msg;
+      msg.precision(16);
+      msg << name << ": column " << j << ", sample " << i << " (t = " << samples(i, 0)
+          << "): " << samples(i, j) << " instead of " << ref(i, j) << " (relative error "
+          << err << " > " << tolerance << ")";
+      CPPUNIT_FAIL(msg.str());
+    }
+  }
+}
+
 /* Compare the samples with <name>.ref (copied in the working directory of the test), or
    (re)generate the reference in the source directory if SICONOS_REGENERATE_TEST_REFS is
    set. */
@@ -143,22 +164,7 @@ void check(const std::string& name, const SiconosDenseMatrix& samples) {
   if (!std::filesystem::exists(file))
     CPPUNIT_FAIL(name + ": no reference file " + file +
                  " (run the test with SICONOS_REGENERATE_TEST_REFS=1 to create it)");
-  auto ref = siconos::algebra::io::readDenseMatrix(file);
-  CPPUNIT_ASSERT_EQUAL_MESSAGE(name + ": number of samples", ref.rows(), samples.rows());
-  CPPUNIT_ASSERT_EQUAL_MESSAGE(name + ": number of columns", ref.cols(), samples.cols());
-  for (Eigen::Index j = 0; j < ref.cols(); ++j) {
-    double scale = 1.0 + ref.col(j).cwiseAbs().maxCoeff();
-    Eigen::Index i;
-    double err = (samples.col(j) - ref.col(j)).cwiseAbs().maxCoeff(&i) / scale;
-    if (!(err <= tolerance)) {
-      std::ostringstream msg;
-      msg.precision(16);
-      msg << name << ": column " << j << ", sample " << i << " (t = " << samples(i, 0)
-          << "): " << samples(i, j) << " instead of " << ref(i, j) << " (relative error "
-          << err << " > " << tolerance << ")";
-      CPPUNIT_FAIL(msg.str());
-    }
-  }
+  compare(name, samples, siconos::algebra::io::readDenseMatrix(file));
 }
 
 void setTolerance(osns::OneStepNSProblem& pb, double tol, int maxiter = 0) {
@@ -411,6 +417,168 @@ Case springChain(bool clamped, bool dense = false) {
   return c;
 }
 
+/* Descriptions of the same linear system M v' + C v + K q = f by different classes. */
+enum class Model { diagonal, dense, sparse, nonlinear, nonlinear_sparse };
+
+std::shared_ptr<mod::SecondOrderDS> linearSystem(
+    Model model, const SiconosVector& q, const SiconosVector& v, const SiconosDenseMatrix& M,
+    const SiconosDenseMatrix& C, const SiconosDenseMatrix& K, const SiconosVector& f) {
+  const auto copy = siconos::algebra::copy_t;
+  auto fint = [C, K](const auto& velocity, const auto& position, double, auto&& result) {
+    result = C * velocity + K * position;
+  };
+  siconos::algebra::SiconosSparseMatrix Ms = M.sparseView(), Cs = C.sparseView(),
+                                        Ks = K.sparseView();
+  switch (model) {
+    case Model::diagonal: {
+      auto ds = std::make_shared<mod::LagrangianLinearDiagonalDS>(
+          q, v, SiconosVector(K.diagonal()), copy);
+      ds->setMassMatrix(SiconosVector(M.diagonal()), copy);
+      ds->setDampingMatrix(SiconosVector(C.diagonal()), copy);
+      ds->setConstantFext(f, copy);
+      return ds;
+    }
+    case Model::dense: {
+      auto ds = std::make_shared<mod::LagrangianLinearTIDS>(q, v, M, copy);
+      ds->setStiffnessMatrix(K, copy);
+      ds->setDampingMatrix(C, copy);
+      ds->setConstantFext(f, copy);
+      return ds;
+    }
+    case Model::sparse: {
+      auto ds = std::make_shared<mod::LagrangianSparseLinearTIDS>(q, v, Ms, copy);
+      ds->setStiffnessMatrix(Ks, copy);
+      ds->setDampingMatrix(Cs, copy);
+      ds->setConstantFext(f, copy);
+      return ds;
+    }
+    case Model::nonlinear: {
+      auto ds = std::make_shared<mod::LagrangianDS>(q, v, copy);
+      ds->setConstantMass(M, copy);
+      ds->setComputeFintFunction(fint);
+      ds->setConstantJacobianFintOver_q(K, copy);
+      ds->setConstantJacobianFintOver_velocity(C, copy);
+      ds->setConstantFext(f, copy);
+      return ds;
+    }
+    case Model::nonlinear_sparse: {
+      auto ds = std::make_shared<mod::LagrangianSparseDS>(q, v, copy);
+      ds->setConstantMass(Ms, copy);
+      ds->setComputeFintFunction(fint);
+      ds->setConstantJacobianFintOver_q(Ks, copy);
+      ds->setConstantJacobianFintOver_velocity(Cs, copy);
+      ds->setConstantFext(f, copy);
+      return ds;
+    }
+  }
+  return nullptr;
+}
+
+/* Unilateral contact y = H q + b >= 0 (restitution 0.6). */
+void addContact(Case& c, const SiconosDenseMatrix& H0, double b0,
+                std::shared_ptr<mod::DynamicalSystem> ds1,
+                std::shared_ptr<mod::DynamicalSystem> ds2 = nullptr) {
+  auto& H = c.matrices.emplace_back(H0);
+  auto& b = c.vectors.emplace_back(1);
+  b << b0;
+  auto inter = std::make_shared<Interaction>(std::make_shared<mod::NewtonImpactNSL>(0.6),
+                                             std::make_shared<mod::LagrangianLinearTIR>(H, b));
+  if (ds2)
+    c.nsds->link(inter, ds1, ds2);
+  else
+    c.nsds->link(inter, ds1);
+  c.interactions.push_back(inter);
+}
+
+/* Two bodies with diagonal matrices, on springs, thrown against each other; body 1 also
+   hits a wall: diagonal and extra-diagonal blocks, interaction with two systems. */
+Case twoOscillators(Model model1, Model model2) {
+  Case c;
+  c.nsds = std::make_shared<NonSmoothDynamicalSystem>(0.0, 1.0);
+  auto diag = [](double a, double b) {
+    SiconosDenseMatrix D = SiconosDenseMatrix::Zero(2, 2);
+    D.diagonal() << a, b;
+    return D;
+  };
+  SiconosVector q1{2}, v1{2}, q2{2}, v2{2}, f1{2}, f2{2};
+  q1 << -0.1, 0.1;
+  v1 << 1.0, 0.5;
+  f1 << 1.0, -2.0;
+  q2 << 0.2, 0.0;
+  v2 << -2.0, 1.0;
+  f2 << -3.0, 0.0;
+  c.dss.push_back(
+      linearSystem(model1, q1, v1, diag(1.0, 2.0), diag(0.1, 0.3), diag(100.0, 50.0), f1));
+  c.dss.push_back(
+      linearSystem(model2, q2, v2, diag(3.0, 0.5), diag(0.2, 0.0), diag(80.0, 20.0), f2));
+  for (auto& ds : c.dss) c.nsds->insertDynamicalSystem(ds);
+  SiconosDenseMatrix H12(1, 4), H1(1, 2);
+  H12 << -1.0, -0.5, 1.0, 0.2;
+  H1 << 1.0, 0.3;
+  addContact(c, H12, 0.0, c.dss[0], c.dss[1]);
+  addContact(c, H1, 0.15, c.dss[0]);
+  return c;
+}
+
+/* Chain of 3 masses, the first one clamped by a boundary condition, against a wall. */
+Case clampedChain(Model model) {
+  Case c;
+  c.nsds = std::make_shared<NonSmoothDynamicalSystem>(0.0, 1.0);
+  SiconosDenseMatrix K(3, 3), M = SiconosDenseMatrix::Identity(3, 3);
+  K << 100.0, -100.0, 0.0,    //
+      -100.0, 200.0, -100.0,  //
+      0.0, -100.0, 100.0;
+  SiconosVector q = SiconosVector::Zero(3), v{3}, f = SiconosVector::Zero(3);
+  v << 0.0, 1.0, 1.0;
+  auto ds = linearSystem(model, q, v, M, 0.01 * K, K, f);
+  ds->setBoundaryConditions(
+      std::make_shared<mod::BoundaryCondition>(mod::BoundaryCondition::Indices{0}));
+  c.nsds->insertDynamicalSystem(ds);
+  c.dss.push_back(ds);
+  SiconosDenseMatrix H(1, 3);
+  H << 0.0, 0.0, -1.0;
+  addContact(c, H, 0.05, ds);
+  return c;
+}
+
+/* Two masses on springs pushed together through a compliant contact: one system with two
+   degrees of freedom, or two systems. */
+Case compliantContact(bool two_systems) {
+  Case c;
+  c.nsds = std::make_shared<NonSmoothDynamicalSystem>(0.0, 1.0);
+  SiconosVector q{2}, v{2}, f{2}, k{2};
+  q << 0.0, 0.1;
+  v << 1.0, -1.0;
+  f << 5.0, -5.0;
+  k << 10.0, 20.0;
+  auto& H = c.matrices.emplace_back(1, 2);
+  H << -1.0, 1.0;
+  auto& D = c.matrices.emplace_back(1, 1);
+  D << 1e-3;
+  auto inter =
+      std::make_shared<Interaction>(std::make_shared<mod::NewtonImpactNSL>(0.0),
+                                    std::make_shared<mod::LagrangianCompliantLinearTIR>(H, D));
+  auto body = [&](Eigen::Index first, Eigen::Index n) {
+    SiconosDenseMatrix Z = SiconosDenseMatrix::Zero(n, n),
+                       I = SiconosDenseMatrix::Identity(n, n), K = Z;
+    K.diagonal() = k.segment(first, n);
+    auto ds = linearSystem(Model::dense, q.segment(first, n), v.segment(first, n), I, Z, K,
+                           f.segment(first, n));
+    c.nsds->insertDynamicalSystem(ds);
+    c.dss.push_back(ds);
+  };
+  if (two_systems) {
+    body(0, 1);
+    body(1, 1);
+    c.nsds->link(inter, c.dss[0], c.dss[1]);
+  } else {
+    body(0, 2);
+    c.nsds->link(inter, c.dss[0]);
+  }
+  c.interactions.push_back(inter);
+  return c;
+}
+
 /* Two independent linear oscillators (diagonal stiffness) hitting obstacles. */
 Case oscillators() {
   Case c;
@@ -441,7 +609,7 @@ Case oscillators() {
 
 /* Disk (z, x, theta) thrown with a horizontal velocity onto the ground, Coulomb friction
    in 2D: bounces, sliding, then rolling without sliding. */
-Case disk2D() {
+Case disk2D(Model model = Model::dense, double k = 0.0) {
   Case c;
   c.nsds = std::make_shared<NonSmoothDynamicalSystem>(0.0, 1.0);
   const double R = 0.1, m = 1.0;
@@ -453,8 +621,10 @@ Case disk2D() {
   M(0, 0) = m;
   M(1, 1) = m;
   M(2, 2) = 0.5 * m * R * R;
-  auto ds = std::make_shared<mod::LagrangianLinearTIDS>(q, v, M, siconos::algebra::copy_t);
-  ds->setConstantFext(f, siconos::algebra::copy_t);
+  // springs of stiffness k and dampers on z and x
+  SiconosDenseMatrix K = SiconosDenseMatrix::Zero(3, 3);
+  K(0, 0) = K(1, 1) = k;
+  auto ds = linearSystem(model, q, v, M, 0.01 * K, K, f);
   c.nsds->insertDynamicalSystem(ds);
   c.dss.push_back(ds);
   // normal: z - R, tangent: velocity of the contact point x' + R theta'
@@ -700,7 +870,7 @@ class PointOnPlaneR : public Base {
 /* Cube (side 0.2) dropped with a tilt, a horizontal velocity and a spin onto the plane
    z = 0: impacts of one or several corners, rocking, sliding/sticking, rest. One
    contact per corner (8 interactions). */
-Case cube(bool friction, bool linked = true) {
+Case cube(bool friction, bool linked = true, bool gyroscopic = false) {
   Case c;
   c.record_lambda = false;  // 4 contacts at rest on a rigid face: not unique
   c.nsds = std::make_shared<NonSmoothDynamicalSystem>(0.0, 1.0);
@@ -712,6 +882,11 @@ Case cube(bool friction, bool linked = true) {
   v << 0.5, 0.0, 0.0, 0.0, 2.0, 1.0;
   siconos::algebra::SiconosMatrix33 I =
       (m * a * a / 6.0) * siconos::algebra::SiconosMatrix33::Identity();
+  if (gyroscopic) {  // three different moments of inertia, fast rotation
+    I(1, 1) *= 1.5;
+    I(2, 2) *= 2.0;
+    v.tail(3) << 3.0, 20.0, 10.0;
+  }
   auto ds = std::make_shared<mod::NewtonEulerDS>(q, v, m, I, siconos::algebra::copy_t);
   siconos::algebra::SiconosVector3 weight(0.0, 0.0, -m * g);
   ds->setConstantFext(weight, siconos::algebra::copy_t);
@@ -921,8 +1096,9 @@ void setupFrictionSimulation(Case& c, int dim, bool global, double h, double the
   std::shared_ptr<osns::OneStepNSProblem> pb;
   std::shared_ptr<integ::OneStepIntegrator> osi;
   if (global) {
-    pb =
-        std::make_shared<osns::GlobalFrictionContact>(dim, SICONOS_GLOBAL_FRICTION_3D_NSGS_WR);
+    pb = std::make_shared<osns::GlobalFrictionContact>(
+        dim,
+        dim == 2 ? SICONOS_GLOBAL_FRICTION_2D_NSGS_WR : SICONOS_GLOBAL_FRICTION_3D_NSGS_WR);
     osi = std::make_shared<integ::MoreauJeanGOSI>(theta);
   } else {
     pb = std::make_shared<osns::FrictionContact>(
@@ -1554,4 +1730,124 @@ void TimeSteppingSchemesTest::stackDirectProjection() {
   auto c = stack(false);
   setupSimulation(c, Scheme::direct_projection, 4e-3);
   check("stackDirectProjection", run(c, 200, "stackDirectProjection"));
+}
+
+// The tests below have no reference file: they compare the trajectories given by two
+// descriptions of the same system.
+
+void TimeSteppingSchemesTest::diagonalSystemMoreauJean() {
+  // LagrangianLinearDiagonalDS, alone or in contact with another type of system
+  auto trajectory = [](Model model1, Model model2, const std::string& name) {
+    auto c = twoOscillators(model1, model2);
+    setupSimulation(c, Scheme::moreau_jean, 2e-3);
+    auto samples = run(c, 400, name);
+    CPPUNIT_ASSERT_MESSAGE(name + ": NaN in the trajectory", samples.allFinite());
+    return samples;
+  };
+  auto ref = trajectory(Model::dense, Model::dense, "twoOscillatorsDense");
+  compare("twoOscillatorsSparse",
+          trajectory(Model::sparse, Model::sparse, "twoOscillatorsSparse"), ref);
+  compare("twoOscillatorsMixed",
+          trajectory(Model::diagonal, Model::sparse, "twoOscillatorsMixed"), ref);
+  compare("twoOscillatorsDiagonal",
+          trajectory(Model::diagonal, Model::diagonal, "twoOscillatorsDiagonal"), ref);
+}
+
+void TimeSteppingSchemesTest::clampedNonlinearSystemMoreauJean() {
+  // boundary conditions on the systems whose iteration matrix is updated
+  auto trajectory = [](Model model, const std::string& name) {
+    auto c = clampedChain(model);
+    setupSimulation(c, Scheme::moreau_jean, 2e-3);
+    return run(c, 400, name);
+  };
+  auto ref = trajectory(Model::dense, "clampedChainDense");
+  compare("clampedChainNonlinear", trajectory(Model::nonlinear, "clampedChainNonlinear"), ref);
+  compare("clampedChainNonlinearSparse",
+          trajectory(Model::nonlinear_sparse, "clampedChainNonlinearSparse"), ref);
+}
+
+void TimeSteppingSchemesTest::movingBoundaryMoreauJean() {
+  // velocities prescribed on one dof, or on two coupled dofs: linear systems (one solve)
+  // against the nonlinear description (Newton iterations on the residual)
+  const double h = 2e-3;
+  for (int n = 1; n <= 2; ++n) {
+    // the mean velocity pushes the chain against the wall
+    const SiconosVector a = SiconosVector::Constant(n, 0.3), phi = SiconosVector::Zero(n);
+    const SiconosVector b = SiconosVector::LinSpaced(2, 0.5, 0.3).head(n);
+    const SiconosVector omega = SiconosVector::LinSpaced(2, 20.0, 35.0).head(n);
+    auto trajectory = [&](Model model, const std::string& name) {
+      auto c = clampedChain(model);
+      mod::BoundaryCondition::Indices dofs;
+      for (int i = 0; i < n; ++i) dofs.push_back(i);
+      std::static_pointer_cast<mod::SecondOrderDS>(c.dss[0])->setBoundaryConditions(
+          std::make_shared<mod::HarmonicBC>(dofs, a, b, omega, phi));
+      setupSimulation(c, Scheme::moreau_jean, h);
+      return run(c, 400, name + std::to_string(n));
+    };
+    auto ref = trajectory(Model::nonlinear, "movingBoundaryNonlinear");
+    // the impacts fall between the samples: the driven mass passes the wall (0.05) and the
+    // last one is held by it (columns t, q, v, gap, impulse)
+    CPPUNIT_ASSERT_MESSAGE("no contact",
+                           ref.col(1).maxCoeff() > 0.15 && ref.col(7).minCoeff() > -0.01);
+    for (Model model : {Model::dense, Model::sparse}) {
+      const std::string name =
+          model == Model::dense ? "movingBoundaryDense" : "movingBoundarySparse";
+      auto samples = trajectory(model, name);
+      // columns t, q, v: the prescribed velocities are reached
+      for (Eigen::Index k = 1; k < samples.rows(); ++k)
+        for (int i = 0; i < n; ++i)
+          CPPUNIT_ASSERT_DOUBLES_EQUAL(a(i) + b(i) * std::cos(omega(i) * samples(k, 0)),
+                                       samples(k, 4 + i), 1e-10);
+      compare(name + std::to_string(n), samples, ref);
+    }
+  }
+}
+
+void TimeSteppingSchemesTest::nonlinearSystemMoreauJeanGOSI() {
+  // the global formulation gives the solution of the reduced one, also when the iteration
+  // matrix is not the mass matrix (springs and dampers)
+  for (double k : {0.0, 200.0}) {
+    const std::string suffix = k > 0.0 ? "Springs" : "";
+    auto trajectory = [&](Model model, bool global, const std::string& name) {
+      auto c = disk2D(model, k);
+      setupFrictionSimulation(c, 2, global, 5e-3);
+      return run(c, 200, name + suffix);
+    };
+    auto ref = trajectory(Model::dense, false, "disk2DOSIDense");
+    const std::vector<std::pair<Model, std::string>> models{
+        {Model::dense, "disk2DGOSIDense"},
+        {Model::diagonal, "disk2DGOSIDiagonal"},
+        {Model::sparse, "disk2DGOSISparse"},
+        {Model::nonlinear, "disk2DGOSINonlinear"},
+        {Model::nonlinear_sparse, "disk2DGOSINonlinearSparse"}};
+    for (const auto& model : models)
+      compare(model.second + suffix, trajectory(model.first, true, model.second), ref);
+  }
+}
+
+void TimeSteppingSchemesTest::gyroscopicBodyMoreauJeanGOSI() {
+  // rigid body with three different moments of inertia: the iteration matrix contains the
+  // Jacobian of the gyroscopic moment. Same solution as the reduced formulation.
+  auto trajectory = [](bool global, const std::string& name) {
+    auto c = cube(true, true, true);
+    setupFrictionSimulation(c, 3, global, 4e-3);
+    return run(c, 60, name);
+  };
+  auto ref = trajectory(false, "gyroscopicBodyOSI");
+  compare("gyroscopicBodyGOSI", trajectory(true, "gyroscopicBodyGOSI"), ref);
+}
+
+void TimeSteppingSchemesTest::compliantContactMoreauJean() {
+  // compliant contact between two systems, or in one system with all the degrees of freedom:
+  // the columns (q1, q2, v1, v2) and (q1, v1, q2, v2) are ordered in the same way
+  auto trajectory = [](bool two_systems, const std::string& name) {
+    auto c = compliantContact(two_systems);
+    setupSimulation(c, Scheme::moreau_jean, 2e-3);
+    return run(c, 400, name);
+  };
+  auto ref = trajectory(false, "compliantContactOneSystem");
+  auto samples = trajectory(true, "compliantContactTwoSystems");
+  samples.col(2).swap(samples.col(3));
+  CPPUNIT_ASSERT_MESSAGE("no contact", ref.rightCols(1).maxCoeff() > 0.0);
+  compare("compliantContactTwoSystems", samples, ref);
 }

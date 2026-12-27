@@ -15,11 +15,8 @@
 
 #include "BoundaryCondition.hpp"
 #include "DynamicalSystem.hpp"
-#include "EulerMoreauOSI.hpp"
 #include "Interaction.hpp"
-#include "LagrangianCompliantLinearTIR.hpp"
-#include "LagrangianLinearDiagonalDS.hpp"
-#include "MoreauJeanOSI.hpp"
+#include "NonSmoothLaw.hpp"
 #include "NumericsMatrix.h"  // NM_scal
 #include "OSNSMatrix.hpp"
 #include "OneStepIntegrator.hpp"
@@ -30,7 +27,6 @@
 #include "SiconosMatrix.hpp"
 #include "SiconosVector.hpp"
 #include "Simulation.hpp"
-#include "ZeroOrderHoldOSI.hpp"
 
 // #define DEBUG_NOCOLOR
 // #define DEBUG_STDOUT
@@ -367,8 +363,6 @@ void siconos::nonsmooth_formulations::LinearOSNS::computeDiagonalInteractionBloc
   std::shared_ptr<siconos::algebra::SiconosMatrix> leftInteractionBlock, rightInteractionBlock;
 
   auto relationType = inter->relation()->getType();
-  auto relationSubType = inter->relation()->getSubType();
-  double h = simulation()->currentTimeStep();
 
   // General form of the interactionBlock is : interactionBlock =
   // a*extraInteractionBlock + b * leftInteractionBlock * centralInteractionBlocks
@@ -389,7 +383,6 @@ void siconos::nonsmooth_formulations::LinearOSNS::computeDiagonalInteractionBloc
     endl = (ds == ds2);
 
     auto osi = DSG0.properties(DSG0.descriptor(ds)).osi();
-    auto osiType = osi->getType();
     auto sizeDS = ds->real_size();
 
     // get _interactionBlocks corresponding to the current DS
@@ -400,37 +393,10 @@ void siconos::nonsmooth_formulations::LinearOSNS::computeDiagonalInteractionBloc
     if (relationType == siconos::modeling::RelationType::FirstOrder) {
       rightInteractionBlock = inter->getRightInteractionBlockForDS(pos, sizeDS, nslawSize);
 
-      if (osiType == siconos::integrators::IntegratorType::EULERMOREAUOSI) {
-        if ((std::dynamic_pointer_cast<siconos::integrators::EulerMoreauOSI>(osi))
-                ->useGamma() ||
-            (std::dynamic_pointer_cast<siconos::integrators::EulerMoreauOSI>(osi))
-                ->useGammaForRelation()) {
-          *rightInteractionBlock *=
-              (std::dynamic_pointer_cast<siconos::integrators::EulerMoreauOSI>(osi))->gamma();
-        }
-      }
-      // for ZOH, we have a different formula ...
-      if ((osiType == siconos::integrators::IntegratorType::ZOHOSI) &&
-          indexSet->properties(vd).forControl) {
-        *rightInteractionBlock =
-            std::dynamic_pointer_cast<siconos::integrators::ZeroOrderHoldOSI>(osi)->Bd(ds);
-        *currentInteractionBlock += *leftInteractionBlock * *rightInteractionBlock;
-      } else {
-        // centralInteractionBlock contains a lu-factorized matrix and we solve
-        // centralInteractionBlock * X = rightInteractionBlock with PLU
-        auto centralInteractionBlock = getOSIMatrix(*osi, ds);
-        *rightInteractionBlock = centralInteractionBlock->solve(*rightInteractionBlock);
-        auto& workMInter = *indexSet->properties(vd).workMatrices;
-        std::dynamic_pointer_cast<siconos::integrators::EulerMoreauOSI>(osi)->computeKhat(
-            *inter, *rightInteractionBlock, workMInter, h);
-
-        //      integration of r with theta method removed
-        //      *currentInteractionBlock += h *Theta[*itDS]* *leftInteractionBlock *
-        // (*rightInteractionBlock);  // left = C, right = W.B
-        // gemm(h,*leftInteractionBlock,*rightInteractionBlock,1.0,*currentInteractionBlock);
-        *currentInteractionBlock += h * *leftInteractionBlock * *rightInteractionBlock;
-        // left = C, right = inv(W).B
-      }
+      // right <- discretised input, W^{-1} B for the theta-schemes
+      auto coeff = osi->discretizeInputBlock(*inter, indexSet->properties(vd), ds,
+                                             *rightInteractionBlock, *this);
+      *currentInteractionBlock += coeff * *leftInteractionBlock * *rightInteractionBlock;
     } else if (relationType == siconos::modeling::RelationType::Lagrangian ||
                relationType == siconos::modeling::RelationType::NewtonEuler) {
       // Applying boundary conditions
@@ -442,55 +408,11 @@ void siconos::nonsmooth_formulations::LinearOSNS::computeDiagonalInteractionBloc
         }
       }
 
-      if (osiType == siconos::integrators::IntegratorType::MOREAUJEANBILBAOOSI ||
-          std::dynamic_pointer_cast<siconos::modeling::LagrangianLinearDiagonalDS>(ds)) {
-        auto work = std::make_shared<siconos::algebra::SiconosMatrix>(
-            leftInteractionBlock->rows(), leftInteractionBlock->cols());
-
-        // Get inverse of the iteration matrix
-        auto inv_iteration_matrix = osi->iterationMatrix(ds);
-        // work = HW (remind that W contains the inverse of the iteration matrix)
-        work->noalias() = *leftInteractionBlock * *inv_iteration_matrix;
-        leftInteractionBlock->transposeInPlace();
-        *currentInteractionBlock = *work * *leftInteractionBlock;
-        if (relationSubType == siconos::modeling::RelationSubType::CompliantLinearTIR) {
-          if (osiType == siconos::integrators::IntegratorType::MOREAUJEANOSI) {
-            *currentInteractionBlock *=
-                (std::dynamic_pointer_cast<siconos::integrators::MoreauJeanOSI>(osi))->theta();
-            *currentInteractionBlock +=
-                std::static_pointer_cast<siconos::modeling::LagrangianCompliantLinearTIR>(
-                    inter->relation())
-                    ->D() /
-                simulation()->timeStep();
-          }
-        }
-      } else {
-        DEBUG_PRINT("leftInteractionBlock after application of boundary conditions\n");
-        DEBUG_EXPR(siconos::algebra::print(*leftInteractionBlock););
-        // (inter1 == inter2)
-        auto work = std::make_shared<siconos::algebra::SiconosMatrix>(*leftInteractionBlock);
-        work->transposeInPlace();
-        // work <- W^{-1} work (unchanged if W = identity)
-        solveWithOSIMatrix(*osi, ds, *work);
-        //*currentInteractionBlock +=  *leftInteractionBlock ** work;
-        DEBUG_EXPR(siconos::algebra::print(*work););
-        *currentInteractionBlock += *leftInteractionBlock * *work;
-        //      gemm(CblasNoTrans,CblasNoTrans,1.0,*leftInteractionBlock,*work,1.0,*currentInteractionBlock);
-        //*currentInteractionBlock *=h;
-        DEBUG_EXPR(siconos::algebra::print(*currentInteractionBlock););
-        // assert(currentInteractionBlock->isSymmetric(1e-10));
-        if (relationSubType == siconos::modeling::RelationSubType::CompliantLinearTIR) {
-          if (osiType == siconos::integrators::IntegratorType::MOREAUJEANOSI) {
-            *currentInteractionBlock *=
-                (std::dynamic_pointer_cast<siconos::integrators::MoreauJeanOSI>(osi))->theta();
-            *currentInteractionBlock +=
-                std::static_pointer_cast<siconos::modeling::LagrangianCompliantLinearTIR>(
-                    inter->relation())
-                    ->D() /
-                simulation()->timeStep();
-          }
-        }
-      }
+      auto work = std::make_shared<siconos::algebra::SiconosMatrix>(*leftInteractionBlock);
+      work->transposeInPlace();
+      // work <- W^{-1} H^T
+      osi->applyInverseIterationMatrix(ds, *work, *this);
+      *currentInteractionBlock += *leftInteractionBlock * *work;
     } else
       THROW_EXCEPTION(
           "siconos::nonsmooth_formulations::LinearOSNS::computeDiagonalInteractionBlock not "
@@ -502,6 +424,10 @@ void siconos::nonsmooth_formulations::LinearOSNS::computeDiagonalInteractionBloc
     // Set pos for next loop.
     pos = pos2;
   }
+  // Compliance of the relation, once the contributions of all the ds are summed
+  DSG0.properties(DSG0.descriptor(ds1))
+      .osi()
+      ->applyCompliance(*inter, *currentInteractionBlock);
   DEBUG_END(
       "siconos::nonsmooth_formulations::LinearOSNS::computeDiagonalInteractionBlock(const "
       "siconos::graphs::InteractionsGraph::VDescriptor& vd) ends \n");
@@ -531,7 +457,6 @@ void siconos::nonsmooth_formulations::LinearOSNS::computeInteractionBlock(
   // auto Osi = indexSet->properties(indexSet->source(ed)).osi();
   auto& DSG0 = *simulation()->nonSmoothDynamicalSystem()->dynamicalSystems();
   auto osi = DSG0.properties(DSG0.descriptor(ds)).osi();
-  auto osiType = osi->getType();
 
   // For the edge 'ds', we need to find relative position of this ds
   // in inter1 and inter2 relation matrices (--> pos1 and pos2 below)
@@ -611,10 +536,8 @@ void siconos::nonsmooth_formulations::LinearOSNS::computeInteractionBlock(
   if (relationType1 == siconos::modeling::RelationType::FirstOrder &&
       relationType2 == siconos::modeling::RelationType::FirstOrder) {
     rightInteractionBlock = inter2->getRightInteractionBlockForDS(pos2, sizeDS, nslawSize2);
-    // centralInteractionBlock contains a lu-factorized matrix and we solve
-    // centralInteractionBlock * X = rightInteractionBlock with PLU
-    auto centralInteractionBlock = getOSIMatrix(*osi, ds);
-    *rightInteractionBlock = centralInteractionBlock->solve(*rightInteractionBlock);
+    // rightInteractionBlock <- W^{-1} rightInteractionBlock
+    osi->applyInverseIterationMatrix(ds, *rightInteractionBlock, *this);
     //      integration of r with theta method removed
     //      *currentInteractionBlock += h *Theta[*itDS]* *leftInteractionBlock *
     //      (*rightInteractionBlock); //left = C, right = W.B
@@ -641,37 +564,13 @@ void siconos::nonsmooth_formulations::LinearOSNS::computeInteractionBlock(
       }
     }
 
-    auto dsType = siconos::types::type_value(*ds);
-
-    if (osiType == siconos::integrators::IntegratorType::MOREAUJEANBILBAOOSI ||
-        dsType == siconos::modeling::Type::LagrangianLinearDiagonalDS) {
-      // Rightinteractionblock used first as buffer to save left * W-1
-      rightInteractionBlock =
-          std::make_shared<siconos::algebra::SiconosMatrix>(nslawSize2, sizeDS);
-      // auto work(new SiconosMatrix(*leftInteractionBlock));
-      //  Get inverse of the iteration matrix
-      auto inv_iteration_matrix = osi->iterationMatrix(ds);
-      // remind that W contains the inverse of the iteration matrix
-      *rightInteractionBlock = *leftInteractionBlock * *inv_iteration_matrix;
-      // Then save block corresponding to the 'right' interaction into leftInteractionBlock
-      leftInteractionBlock = inter2->getLeftInteractionBlockForDS(pos2, nslawSize1, sizeDS);
-      leftInteractionBlock->transposeInPlace();
-      // and compute LW-1R == rightInteractionBlock * leftInteractionBlock into
-      // currentInteractionBlock
-      *currentInteractionBlock += *rightInteractionBlock * *leftInteractionBlock;
-    } else {
-      // inter1 != inter2
-      rightInteractionBlock = inter2->getLeftInteractionBlockForDS(pos2, nslawSize2, sizeDS);
-      rightInteractionBlock->transposeInPlace();
-      // Warning: we use getLeft for Right interactionBlock
-      // because right = transpose(left) and because of
-      // size checking inside the getBlock function, a
-      // getRight call will fail.
-      // rightInteractionBlock <- W^{-1} rightInteractionBlock (unchanged if W = identity)
-      solveWithOSIMatrix(*osi, ds, *rightInteractionBlock);
-      //*currentInteractionBlock +=  *leftInteractionBlock ** work;
-      *currentInteractionBlock += *leftInteractionBlock * *rightInteractionBlock;
-    }
+    rightInteractionBlock = inter2->getLeftInteractionBlockForDS(pos2, nslawSize2, sizeDS);
+    rightInteractionBlock->transposeInPlace();
+    // Warning: we use getLeft for Right interactionBlock because right = transpose(left) and
+    // because of size checking inside the getBlock function, a getRight call will fail.
+    // rightInteractionBlock <- W^{-1} rightInteractionBlock
+    osi->applyInverseIterationMatrix(ds, *rightInteractionBlock, *this);
+    *currentInteractionBlock += *leftInteractionBlock * *rightInteractionBlock;
   } else
     THROW_EXCEPTION(
         "siconos::nonsmooth_formulations::LinearOSNS::computeInteractionBlock not yet "
@@ -783,8 +682,7 @@ void siconos::nonsmooth_formulations::LinearOSNS::computeM() {
         siconos::modeling::Type::FremondImpactFrictionNSL) {
       auto ds1 = indexSet.properties(*vs).source;
       auto& osi = *DSG0->properties(DSG0->descriptor(ds1)).osi();
-      double theta = (static_cast<siconos::integrators::MoreauJeanOSI&>(osi)).theta();
-      NM_scal(theta, &*_M->numericsMatrix());
+      NM_scal(osi.theta(), &*_M->numericsMatrix());
     }
   }
   DEBUG_EXPR(_M->display(););

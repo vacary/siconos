@@ -20,7 +20,6 @@
 #endif
 #include "Interaction.hpp"
 #include "MohrCoulombPlasticityNSL.hpp"
-#include "MoreauJeanGOSI.hpp"  // Numerics Header
 #include "NewtonImpactFrictionNSL.hpp"
 #include "NonSmoothDrivers.h"
 #include "OSNSMatrix.hpp"
@@ -161,22 +160,8 @@ void siconos::nonsmooth_formulations::GlobalFrictionContact::compute_q() {
   auto& DSG0 = *simulation()->nonSmoothDynamicalSystem()->dynamicalSystems();
   for (std::tie(dsi, dsend) = DSG0.vertices(); dsi != dsend; ++dsi) {
     auto ds = DSG0.bundle(*dsi);
-    auto ds_size = ds->dimension();
-
-    auto mjgosi = std::dynamic_pointer_cast<siconos::integrators::MoreauJeanGOSI>(
-        DSG0.properties(DSG0.descriptor(ds)).osi());
-    if (mjgosi) {
-      auto& ds_work_vectors = *DSG0.properties(DSG0.descriptor(ds)).workVectors;
-      if ((std::dynamic_pointer_cast<siconos::modeling::SecondOrderDS>(ds))) {
-        auto& vfree = *ds_work_vectors[tools::enum_to_index(
-            siconos::integrators::MoreauJeanGOSI::wk_ds::vfree)];
-        _q->segment(offset, ds_size) = vfree.head(ds_size);
-      }
-    } else
-      THROW_EXCEPTION(
-          "siconos::mechanics::fem::nonsmooth_formulations::GlobalFrictionContact::"
-          "computeq: only implemented for a MoreauJeanGOSI integrator.");
-
+    auto ds_size = ds->real_size();
+    DSG0.properties(*dsi).osi()->globalRhs(ds, _q->segment(offset, ds_size));
     offset += ds_size;
   }
 }
@@ -196,27 +181,13 @@ void siconos::nonsmooth_formulations::GlobalFrictionContact::compute_nslaw_contr
                  inter->nonSmoothLaw()))
       _mu->push_back(0.0);  // phi not used yet, see updateMu
 
-    // -- Dynamical systems of the current interaction
-    auto ds1 = indexSet.properties(*ui).source;
-    auto ds2 = indexSet.properties(*ui).target;
-
-    // We need to be sure that the integrators of these DS are MoreauJeanGOSI
+    // Both ds of the interaction must be integrated by a global integrator (compute_q has
+    // already checked it: globalRhs throws otherwise)
     auto& DSG0 = *simulation()->nonSmoothDynamicalSystem()->dynamicalSystems();
-    auto osi1 = DSG0.properties(DSG0.descriptor(ds1)).osi();
-    auto osi2 = std::dynamic_pointer_cast<siconos::integrators::MoreauJeanGOSI>(
-        DSG0.properties(DSG0.descriptor(ds2)).osi());
-
-    if (auto mjgosi1 = std::dynamic_pointer_cast<siconos::integrators::MoreauJeanGOSI>(osi1)) {
-      assert(osi2);
-      mjgosi1->NonSmoothLawContributionToOutput(inter, *this);
-    } else {
-      THROW_EXCEPTION(
-          "siconos::nonsmooth_formulations::GlobalFrictionContact::compute_nslaw_"
-          "contribution:"
-          "only implemented for MoreauJeanGOSI integrators.")
-    }
-    auto& osnsp_rhs = *(*indexSet.properties(*ui).workVectors)[tools::enum_to_index(
-        siconos::integrators::MoreauJeanGOSI::wk_inter::osnsp_rhs)];
+    auto osi = DSG0.properties(DSG0.descriptor(indexSet.properties(*ui).source)).osi();
+    osi->NonSmoothLawContributionToOutput(inter, *this);
+    auto vd = *ui;
+    auto& osnsp_rhs = osi->osnsp_rhs(vd, indexSet);
     auto pos = indexSet.properties(*ui).absolute_position;
     auto sizeY = inter->dimension();
     _b->segment(pos, sizeY) = osnsp_rhs.head(sizeY);
@@ -454,15 +425,9 @@ void siconos::nonsmooth_formulations::GlobalFrictionContact::update_dynamicalsys
   for (std::tie(dsi, dsend) = DSG0.vertices(); dsi != dsend; ++dsi) {
     auto ds = DSG0.bundle(*dsi);
 
-    auto osi = std::dynamic_pointer_cast<siconos::integrators::MoreauJeanGOSI>(
-        DSG0.properties(*dsi).osi());
-    auto& ds_work_vectors = *DSG0.properties(*dsi).workVectors;
-    auto& v_iter = osi->get_v_iter(ds_work_vectors);
-    auto lds = std::dynamic_pointer_cast<siconos::modeling::SecondOrderDS>(ds);
-    assert(lds);
-    auto sizeDS = lds->dimension();
     auto pos = DSG0.properties(*dsi).absolute_position;
-    v_iter = _globalVelocities->segment(pos, sizeDS);
+    DSG0.properties(*dsi).osi()->setGlobalVelocity(
+        ds, _globalVelocities->segment(pos, ds->real_size()));
   }
 }
 

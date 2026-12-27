@@ -780,3 +780,14 @@ void CvodeOSI::display() const { OneStepIntegrator::display(); }
 #endif
 
 }  // namespace siconos::integrators
+
+void siconos::integrators::CvodeOSI::applyInverseIterationMatrix(
+    std::shared_ptr<siconos::modeling::DynamicalSystem> ds, siconos::algebra::SiconosMatrix& X,
+    const siconos::nonsmooth_formulations::OneStepNSProblem&) {
+  auto lds = std::dynamic_pointer_cast<siconos::modeling::LagrangianDS>(ds);
+  if (!lds)
+    THROW_EXCEPTION(
+        "siconos::integrators::CvodeOSI::applyInverseIterationMatrix is implemented only for "
+        "LagrangianDS systems.");
+  if (auto lumass = lds->LUMass()) X = lumass->solve(X);  // else identity mass
+}

@@ -29,6 +29,9 @@ class MoreauJeanOSI : public siconos::integrators::MoreauJeanOSI {
  protected:
   ACCEPT_SERIALIZATION(MoreauJeanOSI);
 
+  /** \return \f$ [v_k; \sigma_k] \f$, from the memory of the system */
+  static siconos::algebra::SiconosVector previousState(SolidLinearTIDS& solid);
+
  public:
   using siconos::integrators::MoreauJeanOSI::MoreauJeanOSI;
 
@@ -71,47 +74,6 @@ class MoreauJeanOSI : public siconos::integrators::MoreauJeanOSI {
   virtual void initializeWorkVectorsForInteraction(
       siconos::modeling::Interaction& inter, siconos::graphs::InteractionProperties& interProp,
       siconos::graphs::DynamicalSystemsGraph& DSG) override;
-
-  /** initialize iteration matrix W MoreauJeanOSI matrix at time t
-   *
-   *  For a SolidLinearTIDS (unknowns \f$ x = [v; \sigma] \f$, compliance S, strain operator B)
-   *  \f[ W = \begin{bmatrix} M & h\theta B^T \\ -h\theta B & S \end{bmatrix} \f]
-   *  whose second row is the discretised constitutive law
-   *  \f$ S\sigma_{k+1} - h\theta Bv_{k+1} = S\sigma_k + h(1-\theta)Bv_k - h\dot\epsilon_p \f$.
-   *  W is not symmetric but its symmetric part diag(M, S) is positive definite, so the
-   *  Delassus operator of the stress interactions is positive (with the symmetric
-   *  indefinite form [M, h theta B^T; h theta B, -S] it is negative and the plasticity
-   *  problem has no physical solution). See docs/devel/FEM_PLASTICITY_SCHEME.md.
-   *
-   *  @param time
-   *  @param ds a pointer to DynamicalSystem
-   */
-  /** \return true if the LU factorization of the iteration matrix is needed (computeFreeState,
-   *  integrate and computeIteration solve with it); false for the global integrator, where
-   *  the one-step problem holds W */
-  virtual bool needsIterationMatrixLU() const { return true; }
-
-  /** W = [M hθBᵀ; −hθB S] assembled sparse into the iterationMatrixSparse property of the
-   *  graph (no dense W, no LU), with the boundary conditions applied (columns of the
-   *  prescribed velocities in iterationMatrixBoundaryConditions); used when
-   *  needsIterationMatrixLU() is false (global integrator)
-   *  \param solid the dynamical system
-   *  \param dsv its descriptor in the graph
-   */
-  void initializeSparseIterationMatrix(
-      const siconos::mechanics::fem::SolidLinearTIDS& solid,
-      const siconos::graphs::DynamicalSystemsGraph::VDescriptor& dsv) const;
-
-  virtual void initializeIterationMatrix(
-      double time, std::shared_ptr<siconos::modeling::SecondOrderDS> ds) const override;
-
-  /** @return the inverse of the iteration matrix
-   *  @param ds the concerned dynamical system
-   *  @param LUW the LU-factorisation of W
-   */
-  std::shared_ptr<siconos::algebra::SiconosMatrix> iterationMatrixInverse(
-      std::shared_ptr<siconos::modeling::SecondOrderDS> ds,
-      const siconos::algebra::SiconosDenseLUMatrix& LUW);
 
   /** compute the initial state of the Newton loop */
   virtual void computeInitialNewtonState() override;

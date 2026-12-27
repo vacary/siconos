@@ -98,8 +98,10 @@ void siconos::modeling::LagrangianLinearDiagonalDS::computeTotalForces(
   if (!totalForces_) {
     totalForces_ = std::make_shared<siconos::algebra::SiconosVector>(ndof_);
   }
+  totalForces_->setZero();
 
-  use_stiffnessMatrix([&](auto const& K) { *totalForces_ -= K.cwiseProduct(q); });
+  if (hasStiffnessMatrix())
+    use_stiffnessMatrix([&](auto const& K) { *totalForces_ -= K.cwiseProduct(q); });
   if (hasDampingMatrix())
     use_dampingMatrix([&](auto const& C) { *totalForces_ -= C.cwiseProduct(velocity); });
 
@@ -130,4 +132,58 @@ void siconos::modeling::LagrangianLinearDiagonalDS::display(bool brief) const {
   }
 
   std::cout << "=========================================================== \n";
+}
+
+// --- Operators of the one-step integrators ---
+void siconos::modeling::LagrangianLinearDiagonalDS::addDampingTimes(
+    const Eigen::Ref<const siconos::algebra::SiconosVector>& v, double coef,
+    Eigen::Ref<siconos::algebra::SiconosVector> out) const {
+  if (hasDampingMatrix())
+    use_dampingMatrix([&](const auto& C) { out += coef * C.cwiseProduct(v); });
+}
+
+void siconos::modeling::LagrangianLinearDiagonalDS::addStiffnessTimes(
+    const Eigen::Ref<const siconos::algebra::SiconosVector>& q, double coef,
+    Eigen::Ref<siconos::algebra::SiconosVector> out) const {
+  if (hasStiffnessMatrix())
+    use_stiffnessMatrix([&](const auto& K) { out += coef * K.cwiseProduct(q); });
+}
+
+void siconos::modeling::LagrangianLinearDiagonalDS::addExternalForces(
+    double time, double coef, Eigen::Ref<siconos::algebra::SiconosVector> out) {
+  if (!hasFext_) return;
+  computeFext(time);
+  use_fext([&](const auto& fext) { out += coef * fext; });
+}
+
+void siconos::modeling::LagrangianLinearDiagonalDS::addMassTimes(
+    const Eigen::Ref<const siconos::algebra::SiconosVector>& v,
+    Eigen::Ref<siconos::algebra::SiconosVector> out) const {
+  if (hasMassMatrix())
+    use_massMatrix([&](const auto& M) { out += M.cwiseProduct(v); });
+  else
+    out += v;
+}
+
+siconos::algebra::SiconosVector
+siconos::modeling::LagrangianLinearDiagonalDS::iterationMatrixDiagonal(double cM, double cC,
+                                                                       double cK) const {
+  siconos::algebra::SiconosVector W = siconos::algebra::SiconosVector::Constant(ndof_, cM);
+  if (hasMassMatrix()) use_massMatrix([&](const auto& M) { W = cM * M; });
+  if (hasDampingMatrix()) use_dampingMatrix([&](const auto& C) { W += cC * C; });
+  if (hasStiffnessMatrix()) use_stiffnessMatrix([&](const auto& K) { W += cK * K; });
+  return W;
+}
+
+void siconos::modeling::LagrangianLinearDiagonalDS::assembleIterationMatrix(
+    double, double cM, double cC, double cK, siconos::algebra::SiconosDenseMatrix& W) {
+  W.setZero(ndof_, ndof_);
+  W.diagonal() = iterationMatrixDiagonal(cM, cC, cK);
+}
+
+void siconos::modeling::LagrangianLinearDiagonalDS::assembleIterationMatrix(
+    double, double cM, double cC, double cK, siconos::algebra::SiconosSparseMatrix& W) {
+  W.resize(ndof_, ndof_);
+  W.setIdentity();
+  W.diagonal() = iterationMatrixDiagonal(cM, cC, cK);
 }

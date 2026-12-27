@@ -96,6 +96,14 @@ class TimeSteppingSchemesTest : public CppUnit::TestFixture {
   CPPUNIT_TEST(stackMoreauJeanSymmetricGraph);
   CPPUNIT_TEST(springChainSchatzmanPaoli);
 
+  // Same trajectory from different descriptions of a system
+  CPPUNIT_TEST(diagonalSystemMoreauJean);
+  CPPUNIT_TEST(clampedNonlinearSystemMoreauJean);
+  CPPUNIT_TEST(movingBoundaryMoreauJean);
+  CPPUNIT_TEST(nonlinearSystemMoreauJeanGOSI);
+  CPPUNIT_TEST(gyroscopicBodyMoreauJeanGOSI);
+  CPPUNIT_TEST(compliantContactMoreauJean);
+
   CPPUNIT_TEST_SUITE_END();
 
  public:
@@ -150,6 +158,12 @@ class TimeSteppingSchemesTest : public CppUnit::TestFixture {
   void stackDirectProjection();
   void stackMoreauJeanSymmetricGraph();
   void springChainSchatzmanPaoli();
+  void diagonalSystemMoreauJean();
+  void clampedNonlinearSystemMoreauJean();
+  void movingBoundaryMoreauJean();
+  void nonlinearSystemMoreauJeanGOSI();
+  void gyroscopicBodyMoreauJeanGOSI();
+  void compliantContactMoreauJean();
 };
 
 #endif

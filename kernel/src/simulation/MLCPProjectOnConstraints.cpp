@@ -16,6 +16,7 @@
 #include "NewtonEulerDS.hpp"
 #include "NewtonEulerR.hpp"
 #include "OSNSMatrixProjectOnConstraints.hpp"
+#include "OneStepIntegrator.hpp"
 #include "Relation.hpp"
 #include "SiconosMatrix.hpp"
 #include "SiconosVector.hpp"
@@ -475,8 +476,7 @@ void siconos::nonsmooth_formulations::MLCPProjectOnConstraints::
       //        siconos::algebra::print(*leftInteractionBlock);
 
       if (_useMassNormalization) {
-        auto centralInteractionBlock = getOSIMatrix(*osi1, ds);
-        *work = centralInteractionBlock->solve(*work);
+        osi1->applyInverseIterationMatrix(ds, *work, *this);
         *currentInteractionBlock += *leftInteractionBlock * *work;
         //      gemm(CblasNoTrans,CblasNoTrans,1.0,*leftInteractionBlock,*work,1.0,*currentInteractionBlock);
       } else {
@@ -762,18 +762,10 @@ void siconos::nonsmooth_formulations::MLCPProjectOnConstraints::computeInteracti
     // because right = transpose(left) and because of
     // size checking inside the getBlock function, a
     // getRight call will fail.
-    auto centralInteractionBlock = getOSIMatrix(*Osi, ds);
-#ifdef MLCPPROJ_DEBUG
-    std::cout << "siconos::nonsmooth_formulations::MLCPProjectOnConstraints::"
-                 "computeInteractionBlock "
-                 ": centralInteractionBlocks "
-              << "\n";
-    siconos::algebra::print(*centralInteractionBlock);
-#endif
     rightInteractionBlock->transposeInPlace();
 
     if (_useMassNormalization) {
-      *rightInteractionBlock = centralInteractionBlock->solve(*rightInteractionBlock);
+      Osi->applyInverseIterationMatrix(ds, *rightInteractionBlock, *this);
       //*currentInteractionBlock +=  *leftInteractionBlock ** work;
       *currentInteractionBlock += *leftInteractionBlock * *rightInteractionBlock;
     } else {

@@ -35,6 +35,11 @@ class MoreauJeanGOSI : public MoreauJeanOSI {
  protected:
   ACCEPT_SERIALIZATION(MoreauJeanGOSI);
 
+  /** W is kept sparse, without LU factorization (the global problem uses W itself), for the
+   *  linear systems with sparse operators and without boundary conditions; the other systems
+   *  as MoreauJeanOSI */
+  bool useSparseIterationMatrix(const siconos::modeling::SecondOrderDS& ds) const override;
+
  public:
   using MoreauJeanOSI::MoreauJeanOSI;
 
@@ -46,19 +51,19 @@ class MoreauJeanGOSI : public MoreauJeanOSI {
     return *ds_works[tools::enum_to_index(wk_ds::v_iter)];
   };
 
-  /** \return the maximum of all norms for the "MoreauJeanGOSI-discretized" residus of DS
+  /** Compute the residuals of the dynamical systems and, for the linear ones, the right-hand
+   *  side q of the global problem \f$ W v = q + H r \f$.
+   *
+   *  \return the maximum of the norms of the residuals
+   *  \f$ M (v - v_k) - h F_\theta - p \f$ (0 for the linear systems)
    */
   virtual double computeResidu() override;
 
-  /** iteration matrix W = M + h theta C + h^2 theta^2 K: for a LagrangianSparseLinearTIDS
-   *  (without boundary conditions), W is kept sparse (iterationMatrixSparse, no dense W and
-   *  no LU factorization: the global problem uses W itself); the other systems as
-   *  MoreauJeanOSI */
-  void initializeIterationMatrix(
-      double time, std::shared_ptr<siconos::modeling::SecondOrderDS> ds) const override;
-
-  /** Perform the integration of the dynamical systems linked to this integrator
-   *  without taking into account the nonsmooth input (_r or _p)
+  /** Right-hand side q of the global problem for the nonlinear systems, from the current
+   *  iterate \f$ v^\alpha \f$ and the updated iteration matrix:
+   *  \f$ q = W v^\alpha - M (v^\alpha - v_k) + h F_\theta(v^\alpha) \f$. At convergence the
+   *  solution satisfies \f$ M (v - v_k) = h F_\theta(v) + H r \f$, as with MoreauJeanOSI. See
+   *  docs/devel/TIME_STEPPING_SCHEMES.md#gosi-rhs
    */
   void computeFreeState() override;
 
@@ -76,6 +81,14 @@ class MoreauJeanGOSI : public MoreauJeanOSI {
    */
   void computeIteration() override;
 
+  /** see OneStepIntegrator::globalRhs */
+  void globalRhs(std::shared_ptr<siconos::modeling::DynamicalSystem> ds,
+                 Eigen::Ref<siconos::algebra::SiconosVector> q) override;
+
+  /** see OneStepIntegrator::setGlobalVelocity */
+  void setGlobalVelocity(std::shared_ptr<siconos::modeling::DynamicalSystem> ds,
+                         const Eigen::Ref<const siconos::algebra::SiconosVector>& v) override;
+
   /** Compute the nonsmooth law contribution to the output
    *
    *  \param inter the interaction (for y_k)
@@ -83,7 +96,7 @@ class MoreauJeanGOSI : public MoreauJeanOSI {
    */
   void NonSmoothLawContributionToOutput(
       std::shared_ptr<siconos::modeling::Interaction> inter,
-      siconos::nonsmooth_formulations::OneStepNSProblem& osnsp);
+      siconos::nonsmooth_formulations::OneStepNSProblem& osnsp) override;
 
   /** Displays the data of the MoreauJeanGOSI's integrator
    */

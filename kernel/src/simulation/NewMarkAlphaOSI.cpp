@@ -874,3 +874,18 @@ void siconos::integrators::newmark_alpha::computeIterationMatrix_Lagrangian(
   siconos::algebra::print(*W);
 #endif
 }
+
+void siconos::integrators::NewMarkAlphaOSI::applyInverseIterationMatrix(
+    std::shared_ptr<siconos::modeling::DynamicalSystem> ds, siconos::algebra::SiconosMatrix& X,
+    const siconos::nonsmooth_formulations::OneStepNSProblem& osnsp) {
+  auto lds = std::dynamic_pointer_cast<siconos::modeling::LagrangianDS>(ds);
+  if (!lds)
+    THROW_EXCEPTION(
+        "siconos::integrators::NewMarkAlphaOSI::applyInverseIterationMatrix is implemented "
+        "only for LagrangianDS systems.");
+  auto allOSNS = simulation()->oneStepNSProblems();
+  auto is_acceleration_level =
+      (*allOSNS)[siconos::simulation::SICONOS_OSNSP_ED_SMOOTH_ACC].get() == &osnsp;
+  auto lu = is_acceleration_level ? lds->LUMass() : LUiterationMatrix(ds);
+  if (lu) X = lu->solve(X);  // else identity mass
+}

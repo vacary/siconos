@@ -398,6 +398,9 @@ class NewtonEulerDS : public SecondOrderDS {
    * (pointer link) */
   std::shared_ptr<siconos::algebra::SiconosVector> twist() const { return twist_; }
 
+  /** \return the twist (pointer link), see SecondOrderDS::velocity */
+  std::shared_ptr<siconos::algebra::SiconosVector> velocity() const override { return twist_; }
+
   // Only for pybind11
   inline siconos::algebra::SiconosVector& twist_python() const { return *(twist_); }
 
@@ -492,6 +495,9 @@ class NewtonEulerDS : public SecondOrderDS {
   /** \return last saved (memory) values of the twist*/
   inline const siconos::algebra::SiconosMemory& twistMemory() { return twistMemory_; }
 
+  /** \return the stored twists, see SecondOrderDS::velocityMemory */
+  const siconos::algebra::SiconosMemory& velocityMemory() override { return twistMemory_; }
+
   /** \return last saved (memory) values of the wrench*/
   inline const siconos::algebra::SiconosMemory& forcesMemory() override {
     return wrenchMemory_;
@@ -546,6 +552,31 @@ class NewtonEulerDS : public SecondOrderDS {
       Useful for some integrators with system inversion involving the mass
   */
   void init_lu_mass() override;
+
+  /** see SecondOrderDS::addMassTimes */
+  void addMassTimes(const Eigen::Ref<const siconos::algebra::SiconosVector>& v,
+                    Eigen::Ref<siconos::algebra::SiconosVector> out) const override;
+
+  bool hasForces() const override { return true; }
+
+  /** see SecondOrderDS::computeForces (computeWrench()) */
+  void computeForces(const Eigen::Ref<const siconos::algebra::SiconosVector>& v,
+                     const Eigen::Ref<const siconos::algebra::SiconosVector>& q,
+                     double time) override {
+    computeWrench(v, q, time);
+  }
+
+  /** see SecondOrderDS::addForces */
+  void addForces(double coef, Eigen::Ref<siconos::algebra::SiconosVector> out) const override;
+
+  /** see SecondOrderDS::computePosition */
+  void computePosition(double a, const Eigen::Ref<const siconos::algebra::SiconosVector>& v,
+                       double b, siconos::algebra::SiconosVector& q) override;
+
+  /** see SecondOrderDS::assembleIterationMatrix */
+  void assembleIterationMatrix(double time, double cM, double cC, double cK,
+                               siconos::algebra::SiconosDenseMatrix& W) override;
+  using SecondOrderDS::assembleIterationMatrix;
 
   /** @brief set a constant external forces vector
    *

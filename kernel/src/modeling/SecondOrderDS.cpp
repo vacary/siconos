@@ -10,6 +10,7 @@
 #include <iostream>
 
 #include "BoundaryCondition.hpp"
+#include "SiconosException.hpp"
 #include "SiconosMatrix.hpp"
 #include "SiconosVector.hpp"
 
@@ -23,3 +24,34 @@ void siconos::modeling::SecondOrderDS::setBoundaryConditions(
   reactionToBoundaryConditions_ =
       std::make_shared<siconos::algebra::SiconosVector>(boundaryConditions_->size());
 };
+
+void siconos::modeling::SecondOrderDS::addDampingTimes(
+    const Eigen::Ref<const siconos::algebra::SiconosVector>&, double,
+    Eigen::Ref<siconos::algebra::SiconosVector>) const {
+  THROW_EXCEPTION(
+      "siconos::modeling::SecondOrderDS::addDampingTimes: not available for this type of "
+      "dynamical system");
+}
+
+void siconos::modeling::SecondOrderDS::addStiffnessTimes(
+    const Eigen::Ref<const siconos::algebra::SiconosVector>&, double,
+    Eigen::Ref<siconos::algebra::SiconosVector>) const {
+  THROW_EXCEPTION(
+      "siconos::modeling::SecondOrderDS::addStiffnessTimes: not available for this type of "
+      "dynamical system");
+}
+
+void siconos::modeling::SecondOrderDS::addExternalForces(
+    double, double, Eigen::Ref<siconos::algebra::SiconosVector>) {
+  THROW_EXCEPTION(
+      "siconos::modeling::SecondOrderDS::addExternalForces: not available for this type of "
+      "dynamical system");
+}
+
+void siconos::modeling::SecondOrderDS::assembleIterationMatrix(
+    double, double, double, double, siconos::algebra::SiconosSparseMatrix&) {
+  THROW_EXCEPTION(
+      "siconos::modeling::SecondOrderDS::assembleIterationMatrix: not available for this type "
+      "of "
+      "dynamical system");
+}

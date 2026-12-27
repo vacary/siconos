@@ -213,3 +213,33 @@ void siconos::modeling::LagrangianLinearTIDS::computeTotalForces(
   if (hasStiffnessMatrix()) useStiffness([&](auto const& K) { *totalForces_ -= K * q; });
   if (hasDampingMatrix()) useDamping([&](auto const& C) { *totalForces_ -= C * velocity; });
 }
+
+// --- Operators of the one-step integrators ---
+void siconos::modeling::LagrangianLinearTIDS::addDampingTimes(
+    const Eigen::Ref<const siconos::algebra::SiconosVector>& v, double coef,
+    Eigen::Ref<siconos::algebra::SiconosVector> out) const {
+  if (hasDampingMatrix()) useDamping([&](const auto& C) { out += coef * C * v; });
+}
+
+void siconos::modeling::LagrangianLinearTIDS::addStiffnessTimes(
+    const Eigen::Ref<const siconos::algebra::SiconosVector>& q, double coef,
+    Eigen::Ref<siconos::algebra::SiconosVector> out) const {
+  if (hasStiffnessMatrix()) useStiffness([&](const auto& K) { out += coef * K * q; });
+}
+
+void siconos::modeling::LagrangianLinearTIDS::addExternalForces(
+    double time, double coef, Eigen::Ref<siconos::algebra::SiconosVector> out) {
+  if (!hasFext_) return;
+  computeFext(time);
+  use_fext([&](const auto& fext) { out += coef * fext; });
+}
+
+void siconos::modeling::LagrangianLinearTIDS::assembleIterationMatrix(
+    double, double cM, double cC, double cK, siconos::algebra::SiconosDenseMatrix& W) {
+  if (hasMass())
+    use_mass([&](const auto& M) { W = cM * M; });
+  else
+    W = cM * siconos::algebra::SiconosDenseMatrix::Identity(ndof_, ndof_);
+  if (hasDampingMatrix()) useDamping([&](const auto& C) { W += cC * C; });
+  if (hasStiffnessMatrix()) useStiffness([&](const auto& K) { W += cK * K; });
+}

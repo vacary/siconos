@@ -10,12 +10,12 @@
 #include "Interaction.hpp"
 #include "LagrangianDS.hpp"
 #include "LagrangianSparseDS.hpp"
-#include "MoreauJeanGOSI.hpp"  // Numerics Header
 #include "NewtonEulerDS.hpp"
 #include "NewtonImpactRollingFrictionNSL.hpp"
 #include "NonSmoothDrivers.h"
 #include "NumericsSolversNamespace.h"  // IWYU pragma: keep -  solver_options stuff
 #include "OSNSMatrix.hpp"
+#include "OneStepIntegrator.hpp"
 #include "Simulation.hpp"
 
 //  #define DEBUG_NOCOLOR
@@ -172,27 +172,7 @@ bool siconos::nonsmooth_formulations::GlobalRollingFrictionContact::preCompute(d
       auto dss = ds->dimension();
       DEBUG_PRINTF("offset = %lu \n", offset);
 
-      auto Osi = DSG0.properties(DSG0.descriptor(ds)).osi();
-
-      if (std::dynamic_pointer_cast<siconos::integrators::MoreauJeanGOSI>(Osi)) {
-        auto& ds_work_vectors = *DSG0.properties(DSG0.descriptor(ds)).workVectors;
-
-        if (std::dynamic_pointer_cast<siconos::modeling::LagrangianDS>(ds) ||
-            std::dynamic_pointer_cast<siconos::modeling::LagrangianSparseDS>(ds)) {
-          auto& vfree = *ds_work_vectors[tools::enum_to_index(
-              siconos::integrators::MoreauJeanGOSI::wk_ds::vfree)];
-          _q->segment(offset, dss) = vfree;
-        } else if (std::dynamic_pointer_cast<siconos::modeling::NewtonEulerDS>(ds)) {
-          auto& vfree = *ds_work_vectors[tools::enum_to_index(
-              siconos::integrators::MoreauJeanGOSI::wk_ds::vfree)];
-          _q->segment(offset, dss) = vfree;
-        }
-      } else {
-        THROW_EXCEPTION(
-            "siconos::nonsmooth_formulations::GlobalRollingFrictionContact::computeq. Only  "
-            "implemented "
-            "for MoreauJeanGOSI integrator.");
-      }
+      DSG0.properties(*dsi).osi()->globalRhs(ds, _q->segment(offset, dss));
       offset += dss;
     }
     DEBUG_EXPR(siconos::algebra::print(*_q););
@@ -224,22 +204,10 @@ bool siconos::nonsmooth_formulations::GlobalRollingFrictionContact::preCompute(d
               inter->nonSmoothLaw())
               ->muR());
 
-      auto ds1 = indexSet.properties(*ui).source;
-      auto ds2 = indexSet.properties(*ui).target;
-      auto mjgosi1 = std::dynamic_pointer_cast<siconos::integrators::MoreauJeanGOSI>(
-          DSG0.properties(DSG0.descriptor(ds1)).osi());
-
-      if (mjgosi1 and std::dynamic_pointer_cast<siconos::integrators::MoreauJeanGOSI>(
-                          DSG0.properties(DSG0.descriptor(ds2)).osi())) {
-        mjgosi1->NonSmoothLawContributionToOutput(inter, *this);
-      } else {
-        THROW_EXCEPTION(
-            "siconos::nonsmooth_formulations::GlobalRollingFrictionContact::computeq. Only  "
-            "implemented "
-            "for MoreauJeanGOSI integrator.");
-      }
-      auto& osnsp_rhs = *(*indexSet.properties(*ui).workVectors)[tools::enum_to_index(
-          siconos::integrators::MoreauJeanGOSI::wk_inter::osnsp_rhs)];
+      auto osi = DSG0.properties(DSG0.descriptor(indexSet.properties(*ui).source)).osi();
+      osi->NonSmoothLawContributionToOutput(inter, *this);
+      auto vd = *ui;
+      auto& osnsp_rhs = osi->osnsp_rhs(vd, indexSet);
       auto pos = indexSet.properties(*ui).absolute_position;
       auto sizeY = inter->dimension();
       _b->segment(pos, sizeY) = osnsp_rhs;

@@ -212,6 +212,15 @@ class NewMarkAlphaOSI : public OneStepIntegrator {
   void computeFreeOutput(siconos::graphs::InteractionsGraph::VDescriptor& vertex_inter,
                          siconos::nonsmooth_formulations::OneStepNSProblem* osnsp) override;
 
+  /** see OneStepIntegrator::applyInverseIterationMatrix
+   *  W is the mass matrix for the acceleration-level problem (SICONOS_OSNSP_ED_SMOOTH_ACC),
+   *  the iteration matrix of the scheme otherwise (LagrangianDS only)
+   */
+  void applyInverseIterationMatrix(
+      std::shared_ptr<siconos::modeling::DynamicalSystem> ds,
+      siconos::algebra::SiconosMatrix& X,
+      const siconos::nonsmooth_formulations::OneStepNSProblem& osnsp) override;
+
   /** return the workVector corresponding to the right hand side of the OneStepNonsmooth
    * problem
    */

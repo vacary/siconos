@@ -15,8 +15,9 @@
 #include "BoundaryCondition.hpp"  // IWYU pragma: keep
 #include "Interaction.hpp"
 #include "LagrangianR.hpp"
-#include "MoreauJeanOSI.hpp"
+#include "NonSmoothLaw.hpp"
 #include "NumericsMatrix.h"
+#include "OneStepIntegrator.hpp"
 #include "Relation.hpp"
 #include "SecondOrderDS.hpp"
 #include "SiconosAlgebraAddons.hpp"
@@ -491,28 +492,11 @@ void siconos::nonsmooth_formulations::OSNSMatrix::fillWinverse(
         // Loop over the DS for filling M
         siconos::graphs::DynamicalSystemsGraph::VIterator dsi, dsend;
         for (std::tie(dsi, dsend) = DSG.vertices(); dsi != dsend; ++dsi) {
-          std::shared_ptr<siconos::algebra::SiconosMatrix> iterationMatrixInverse;
-
-          auto osi = DSG.properties(*dsi).osi();
-          std::shared_ptr<siconos::modeling::DynamicalSystem> ds = DSG.bundle(*dsi);
-          auto sods = std::dynamic_pointer_cast<siconos::modeling::SecondOrderDS>(ds);
-          assert(sods);
-          // if (auto mosi =
-          // dynamic_pointer_cast<siconos::integrators::MoreauJeanGOSI>(osi)) {
-          //   iterationMatrixInverse = mosi->iterationMatrixInverse(sods, true);
-          //} else
-          if (auto mosi = dynamic_pointer_cast<siconos::integrators::MoreauJeanOSI>(osi)) {
-            auto iterationMatrixInverse =
-                mosi->iterationMatrixInverse(sods, *mosi->LUiterationMatrix(ds));
-
-            pos = DSG.properties(*dsi).absolute_position;
-            siconos::algebra::fillTriplet(*iterationMatrixInverse, Mtriplet, pos, pos);
-            DEBUG_PRINTF("pos = %u \n", pos);
-          } else
-            THROW_EXCEPTION(
-                "siconos:simulation::OSNSMatrix::fillWinverse not yet implemented for this "
-                "type of OSI  ");
-
+          auto iterationMatrixInverse =
+              DSG.properties(*dsi).osi()->inverseIterationMatrix(DSG.bundle(*dsi));
+          pos = DSG.properties(*dsi).absolute_position;
+          siconos::algebra::fillTriplet(*iterationMatrixInverse, Mtriplet, pos, pos);
+          DEBUG_PRINTF("pos = %u \n", pos);
           // siconos::algebra::print(*W);
         }
 

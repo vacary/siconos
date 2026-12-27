@@ -37,12 +37,12 @@
 #include "CohesiveFrictionContactProblem.h"
 #include "Interaction.hpp"
 #include "LinearOSNS.hpp"
-#include "MoreauJeanOSI.hpp"
 #include "NewtonImpactFrictionNSL.hpp"
 #include "NonSmoothDrivers.h"
 #include "NonSmoothDynamicalSystem.hpp"
 #include "NumericsMatrix.h"
 #include "OSNSMatrix.hpp"
+#include "OneStepIntegrator.hpp"
 #include "Question.hpp"
 #include "Simulation.hpp"
 
@@ -256,10 +256,6 @@ void CohesiveFrictionContact::compute_q_cohesion_block(
   auto indexSet = simulation()->indexSet(0);
 
   auto& osi1 = *indexSet->properties(vertex_inter).osi1;
-  auto& osi2 = *indexSet->properties(vertex_inter).osi2;
-
-  auto osi1_type = osi1.getType();
-  auto osi2_type = osi2.getType();
 
   auto inter = indexSet->bundle(vertex_inter);
   auto nslaw = inter->nonSmoothLaw();
@@ -270,31 +266,11 @@ void CohesiveFrictionContact::compute_q_cohesion_block(
       std::dynamic_pointer_cast<siconos::modeling::CohesiveZoneModelNIFNSL>(nslaw);
 
   if (cohesive_nslaw) {
-    // Only supported for MoreauJeanOSI currently
-    using siconos::integrators::IntegratorType;
-    if ((osi1_type == IntegratorType::MOREAUJEANOSI &&
-         osi2_type == IntegratorType::MOREAUJEANOSI)) {
-      // Compute free output contribution from cohesion
-      osi1.computeFreeOutputPosition(vertex_inter, this);
-
-      // Get the work vector containing the cohesion contribution
-      auto& work_vecs = indexSet->properties(vertex_inter).workVectors;
-      // Note: OSNSP_RHS_COHESION index needs to be defined in MoreauJeanOSI
-      // For now, use OSNSP_RHS as a placeholder
-      if (work_vecs && (*work_vecs).size() > 0) {
-        // Use first work vector as placeholder for cohesion
-        auto& osnsp_rhs_position = *(*work_vecs)[tools::enum_to_index(
-            siconos::integrators::MoreauJeanOSI::wk_inter::osnsp_rhs_position)];
-        // Copy to _q_cohesion at position pos
-        _q_cohesion->segment(pos, nslaw_size) = osnsp_rhs_position.segment(0, nslaw_size);
-      }
-    } else {
-      THROW_EXCEPTION(
-          "CohesiveFrictionContact::compute_q_cohesion_block not yet implemented for OSI "
-          "types " +
-          std::to_string(static_cast<int>(osi1_type)) + " and " +
-          std::to_string(static_cast<int>(osi2_type)));
-    }
+    // Free output contribution from cohesion (osnsp_rhs_position throws if the integrator
+    // does not support the cohesive laws)
+    osi1.computeFreeOutputPosition(vertex_inter, this);
+    _q_cohesion->segment(pos, nslaw_size) =
+        osi1.osnsp_rhs_position(vertex_inter, *indexSet).segment(0, nslaw_size);
   }
 
   DEBUG_EXPR(siconos::algebra::print(*_q_cohesion););
@@ -404,13 +380,7 @@ bool CohesiveFrictionContact::preCompute(double time) {
   siconos::graphs::InteractionsGraph& indexSet0 = *simulation()->indexSet(0);
   double theta = 0.0;
   auto [ui, uiend] = indexSet0.vertices();
-  if (ui != uiend) {
-    using siconos::integrators::IntegratorType;
-    auto osi1 = indexSet0.properties(*ui).osi1;
-    if (osi1->getType() == IntegratorType::MOREAUJEANOSI) {
-      theta = std::dynamic_pointer_cast<siconos::integrators::MoreauJeanOSI>(osi1)->theta();
-    }
-  }
+  if (ui != uiend) theta = indexSet0.properties(*ui).osi1->theta();
   if (_scaling_as_percussion) {
     NM_scal(theta, &*(_U->numericsMatrix()));
     NM_scal(theta, &*(_X->numericsMatrix()));

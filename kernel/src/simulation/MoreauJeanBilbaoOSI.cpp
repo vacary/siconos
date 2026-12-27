@@ -475,3 +475,9 @@ bool siconos::integrators::MoreauJeanBilbaoOSI::removeInteractionFromIndexSet(
     siconos::graphs::InteractionsGraph::size_type i) {
   return !(addInteractionInIndexSet(inter, i));
 }
+
+void siconos::integrators::MoreauJeanBilbaoOSI::applyInverseIterationMatrix(
+    std::shared_ptr<siconos::modeling::DynamicalSystem> ds, siconos::algebra::SiconosMatrix& X,
+    const siconos::nonsmooth_formulations::OneStepNSProblem&) {
+  X = iterationMatrix(ds)->diagonal().asDiagonal() * X;  // iterationMatrix holds W^{-1}
+}

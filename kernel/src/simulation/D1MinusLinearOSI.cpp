@@ -527,3 +527,22 @@ bool siconos::integrators::D1MinusLinearOSI::removeInteractionFromIndexSet(
   }
   return 0;
 }
+
+void siconos::integrators::D1MinusLinearOSI::applyInverseIterationMatrix(
+    std::shared_ptr<siconos::modeling::DynamicalSystem> ds, siconos::algebra::SiconosMatrix& X,
+    const siconos::nonsmooth_formulations::OneStepNSProblem&) {
+  /** \warning V.A. 30/052013 for implicit D1Minus it will not be the mass matrix for all
+  OSNSP*/
+  if (auto lds = std::dynamic_pointer_cast<siconos::modeling::LagrangianDS>(ds)) {
+    if (lds->hasLUMass() && lds->LUMass()) X = lds->LUMass()->solve(X);
+  } else if (auto lsds =
+                 std::dynamic_pointer_cast<siconos::modeling::LagrangianSparseDS>(ds)) {
+    if (lsds->hasMass()) lsds->init_lu_mass();  // factorize if not up to date
+    if (lsds->LUMass()) X = lsds->LUMass()->solve(X);
+  } else if (auto neds = std::dynamic_pointer_cast<siconos::modeling::NewtonEulerDS>(ds)) {
+    if (neds->hasLUMass()) X = neds->LUMass()->solve(X);
+  } else
+    THROW_EXCEPTION(
+        "siconos::integrators::D1MinusLinearOSI::applyInverseIterationMatrix is implemented "
+        "only for LagrangianDS, LagrangianSparseDS or NewtonEulerDS systems.");
+}

@@ -134,7 +134,7 @@ class SchatzmanPaoliOSI : public OneStepIntegrator {
    *
    *  \return a double
    */
-  inline double theta() { return _theta; };
+  inline double theta() const override { return _theta; };
 
   /** set the value of theta
    *

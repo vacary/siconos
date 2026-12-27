@@ -201,14 +201,39 @@ class MoreauJeanOSI : public OneStepIntegrator {
     void visit(const siconos::modeling::CohesiveZoneModelNIFNSL& nslaw) override;
   };
 
-  /** initialize iteration matrix IterationMatrixBoundaryConditionsMap[ds] MoreauJeanOSI
-   *
-   *  @param ds a pointer to DynamicalSystem
-   *  @param dsv a descriptor of the ds on the graph (redundant)
-   */
-  virtual void initializeIterationMatrixBoundaryConditions(
-      const siconos::modeling::SecondOrderDS& ds,
-      const siconos::graphs::DynamicalSystemsGraph::VDescriptor& dsv) const;
+  /** \return true if W is assembled sparse (iterationMatrixSparse in the graph) and not
+   *  factorized: global formulations, where the one-step problem solves with W
+   *  \param ds the dynamical system */
+  virtual bool useSparseIterationMatrix(
+      [[maybe_unused]] const siconos::modeling::SecondOrderDS& ds) const {
+    return false;
+  }
+
+  /** compute the dense iteration matrix \f$ W = M + h\theta C + h^2\theta^2 K \f$ for the
+   *  current state of the system, apply its boundary conditions and factorize it
+   *  \param time time
+   *  \param ds the dynamical system
+   *  \param props its properties in the graph */
+  void updateIterationMatrix(double time, siconos::modeling::SecondOrderDS& ds,
+                             siconos::graphs::DynamicalSystemProperties& props) const;
+
+  /** \f$ x \leftarrow W^{-1} x \f$, with the factorized dense iteration matrix
+   *  \param ds the dynamical system
+   *  \param props its properties in the graph
+   *  \param[in,out] x vector */
+  void solveIterationMatrix(const siconos::modeling::SecondOrderDS& ds,
+                            const siconos::graphs::DynamicalSystemProperties& props,
+                            siconos::algebra::SiconosVector& x) const;
+
+  /** \f$ out \mathrel{+}= \pm h ((1-\theta) F_{ext}(t_k) + \theta F_{ext}(t_{k+1})) \f$
+   *  (linear systems)
+   *  \param ds the dynamical system
+   *  \param told beginning of the step
+   *  \param t end of the step
+   *  \param sign 1 or -1
+   *  \param[in,out] out result */
+  void addExternalImpulse(siconos::modeling::SecondOrderDS& ds, double told, double t,
+                          double sign, Eigen::Ref<siconos::algebra::SiconosVector> out) const;
 
   /** compute IterationMatrixBoundaryConditionsMap[ds] MoreauJeanOSI matrix at time t
    *
@@ -220,6 +245,16 @@ class MoreauJeanOSI : public OneStepIntegrator {
       const siconos::modeling::SecondOrderDS& ds,
       siconos::algebra::SiconosDenseMatrix& IterationMatrixBoundaryConditions,
       siconos::algebra::SiconosDenseMatrix& iteration_matrix) const;
+
+  /** same computation for a sparse iteration matrix
+   *  @param[in] ds a pointer to DynamicalSystem
+   *  @param[in,out] IterationMatrixBoundaryConditions columns of the prescribed velocities
+   *  @param[in,out] iteration_matrix their rows and columns are removed, except the diagonal
+   */
+  void computeIterationMatrixBoundaryConditions(
+      const siconos::modeling::SecondOrderDS& ds,
+      siconos::algebra::SiconosDenseMatrix& IterationMatrixBoundaryConditions,
+      siconos::algebra::SiconosSparseMatrix& iteration_matrix) const;
 
  public:
   /** This enum is used to get access to work vectors relared to DS
@@ -260,7 +295,7 @@ class MoreauJeanOSI : public OneStepIntegrator {
   inline void setIsWSymmetricDefinitePositive(bool b) { _isWSymmetricDefinitePositive = b; };
 
   /** \return theta parameter of the osi */
-  inline double theta() { return _theta; };
+  inline double theta() const override { return _theta; };
 
   /** set the value of theta
    *
@@ -389,13 +424,33 @@ class MoreauJeanOSI : public OneStepIntegrator {
    */
   unsigned int numberOfIndexSets() const override { return 2; };
 
-  /** initialize iteration matrix W MoreauJeanOSI matrix at time t
+  /** allocate the iteration matrix W (dense or sparse, see useSparseIterationMatrix) in the
+   *  graph, and compute it at time t with the operators of the system
+   *  (SecondOrderDS::assembleIterationMatrix)
    *
    *  @param time
    *  @param ds a pointer to DynamicalSystem
    */
   virtual void initializeIterationMatrix(
       double time, std::shared_ptr<siconos::modeling::SecondOrderDS> ds) const;
+
+  /** see OneStepIntegrator::applyInverseIterationMatrix
+   *  W is diagonal for a LagrangianLinearDiagonalDS (its inverse is saved in the graph)
+   */
+  void applyInverseIterationMatrix(
+      std::shared_ptr<siconos::modeling::DynamicalSystem> ds,
+      siconos::algebra::SiconosMatrix& X,
+      const siconos::nonsmooth_formulations::OneStepNSProblem& osnsp) override;
+
+  /** CompliantLinearTIR relations: block <- theta block + D / h
+   *  \param inter the interaction
+   *  \param[in,out] block its diagonal block
+   */
+  void applyCompliance(const siconos::modeling::Interaction& inter,
+                       siconos::algebra::SiconosMatrix& block) const override;
+
+  std::shared_ptr<siconos::algebra::SiconosMatrix> inverseIterationMatrix(
+      std::shared_ptr<siconos::modeling::DynamicalSystem> ds) override;
 
   /** \return the inverse of the iteration matrix
    *  @param ds the concerned dynamical system
@@ -405,6 +460,15 @@ class MoreauJeanOSI : public OneStepIntegrator {
       std::shared_ptr<siconos::modeling::SecondOrderDS> ds,
       const siconos::algebra::SiconosDenseLUMatrix& LUW);
 
+  /** apply the prescribed velocities \f$ v_j = g_j(t) \f$ to the residual r of the increment
+   *  form \f$ W \Delta v = -r \f$: \f$ r \mathrel{+}= \sum_j W_{:j} (g_j - v_j) \f$, then
+   *  \f$ r_j = -W_{jj} (g_j - v_j) \f$
+   *  @param d the dynamical system
+   *  @param[in,out] residu the residual r
+   *  @param dsi its iterator in the graph
+   *  @param t end of the time step
+   *  @param v the velocity from which the increment is taken
+   */
   virtual void applyBoundaryConditions(const siconos::modeling::SecondOrderDS& d,
                                        siconos::algebra::SiconosVector& residu,
                                        siconos::graphs::DynamicalSystemsGraph::VIterator dsi,
@@ -464,6 +528,13 @@ class MoreauJeanOSI : public OneStepIntegrator {
       siconos::graphs::InteractionsGraph& indexSet) override {
     return *(*indexSet.properties(vertex_inter)
                   .workVectors)[tools::enum_to_index(wk_inter::osnsp_rhs)];
+  };
+
+  siconos::algebra::SiconosVector& osnsp_rhs_position(
+      siconos::graphs::InteractionsGraph::VDescriptor& vertex_inter,
+      siconos::graphs::InteractionsGraph& indexSet) override {
+    return *(*indexSet.properties(vertex_inter)
+                  .workVectors)[tools::enum_to_index(wk_inter::osnsp_rhs_position)];
   };
 
   /** Apply the rule to one Interaction to know if it should be included in the
@@ -526,38 +597,5 @@ class MoreauJeanOSI : public OneStepIntegrator {
   void display() const override;
 };
 
-/////// Free Functions ///////
-namespace moreau_jean {
-
-/** compute Moreau-Jean W iteration matrix for Newton-Euler systems
- *
- *  @param time current time
- *  @param h current time-step
- *  @param theta theta parameter of the integrator
- *  @param ds a Lagrangian dynamical system
- *  @param[in,out] W the result in W
- *  @param[in,out] LUW the LU factorisation of W (updated)
- */
-void computeIterationMatrix_NewtonEuler(
-    double time, double h, double theta, siconos::modeling::NewtonEulerDS& ds,
-    Eigen::Ref<siconos::algebra::SiconosMatrix66> W,
-    std::shared_ptr<siconos::algebra::SiconosDenseLUMatrix>& LUW);
-
-/** Update the state vector of a given dynamical system
- *  @param time_step current time step
- *  @param theta integrator theta parameter
- *  @param ds the dynamical system to update
- */
-void updatePosition(double time_step, double theta, siconos::modeling::DynamicalSystem& ds);
-
-/** Update the state vector of a given dynamical system
- *  \param time_step current time step
- *  \param theta integrator theta parameter
- *  \param ds the dynamical system to update
- */
-void updateVelocity(double time_step, double theta, siconos::modeling::DynamicalSystem& ds,
-                    const siconos::algebra::SiconosVector& v_iter);
-
-}  // namespace moreau_jean
 }  // namespace siconos::integrators
 #endif  // MoreauJeanOSI_H

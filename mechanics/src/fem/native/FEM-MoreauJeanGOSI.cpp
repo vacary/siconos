@@ -57,34 +57,19 @@ double siconos::mechanics::fem::integrators::MoreauJeanGOSI::computeResidu() {
     DEBUG_PRINT(
         "siconos::mechanics::fem::integrators::MoreauJeanGOSI::computeResidu(), dsType == "
         "Type::SolidLinearTIDS\n");
-    auto& residusigmafree = *ds_work_vectors[tools::enum_to_index(wk_ds::residu_sigma_free)];
-    const auto& vold = solid->velocityMemory().getSiconosVector(0);    // vi
-    const auto& sigmaold = solid->stressMemory().getSiconosVector(0);  // sigmai
 
-    // Right-hand side q of W x = q + H r, x = [v_{k+1}; sigma_{k+1}],
-    // W = [M h theta B^T; -h theta B S] (unconstrained blocks):
-    //   q_v     = M v_i - h (1-theta) B^T sigma_i + h F_ext,theta
-    //   q_sigma = S sigma_i + h (1-theta) B v_i
+    // Right-hand side q of W x = q + H r, x = [v_{k+1}; sigma_{k+1}], with the operators of
+    // the system (SolidLinearTIDS) and W = M + h theta C (unconstrained):
+    //   q = M x_k - h (1-theta) C x_k + h [F_ext,theta; 0], that is
+    //   q_v     = M v_k - h (1-theta) B^T sigma_k + h F_ext,theta
+    //   q_sigma = S sigma_k + h (1-theta) B v_k
     // (the plastic term -h epsdot_p is the reaction H r of the stress interactions).
-    auto& free_rhs = *ds_work_vectors[tools::enum_to_index(wk_ds::vfree)];
-    solid->use_mass([&](const auto& M) { free_rhs.noalias() = M * vold; });
-    residusigmafree.noalias() = solid->elasticityMatrix() * sigmaold;
-    if (solid->hasBMatrix()) {
-      free_rhs.noalias() -= time_step * (1 - _theta) * solid->BMatrix().transpose() * sigmaold;
-      residusigmafree.noalias() += time_step * (1 - _theta) * solid->BMatrix() * vold;
-    }
-    if (solid->hasExternalForces()) {
-      // computes Fext(ti)
-      solid->computeFext(told);
-      auto coeff = time_step * (1 - _theta);
-      // free_rhs += time_step*(1-_theta) * fext(ti)
-      free_rhs.noalias() += coeff * solid->fext();
-      // computes Fext(ti+1)
-      solid->computeFext(tend);
-      coeff = time_step * _theta;
-      // free_rhs += time_step*_theta * fext(ti+1)
-      free_rhs.noalias() += coeff * solid->fext();
-    }
+    auto& q = *ds_work_vectors[tools::enum_to_index(wk_ds::q_sigma_free)];
+    const auto xold = previousState(*solid);
+    q.setZero();
+    solid->addMassTimes(xold, q);
+    solid->addDampingTimes(xold, -time_step * (1 - _theta), q);
+    addExternalImpulse(*solid, told, tend, 1., q);
 
     // Prescribed velocities v_j = g_j (t_{k+1}): the rows and columns j of W have been
     // zeroed (diagonal kept) and the original columns stored in
@@ -98,28 +83,42 @@ double siconos::mechanics::fem::integrators::MoreauJeanGOSI::computeResidu() {
       auto g = bc.prescribedVelocity();
       const auto& Wbc =
           *_dynamicalSystemsGraph->properties(*dsi).iterationMatrixBoundaryConditions;
-      auto ndof = solid->dimension();
-      auto nsigma = solid->stressDimension();
       siconos::algebra::Index j = 0;
       for ([[maybe_unused]] auto idx : bc.velocityIndices()) {
-        free_rhs.noalias() -= g(j) * Wbc.col(j).head(ndof);
-        residusigmafree.noalias() -= g(j) * Wbc.col(j).segment(ndof, nsigma);
+        q.noalias() -= g(j) * Wbc.col(j);
         j++;
       }
       j = 0;
       for (auto idx : bc.velocityIndices()) {
-        free_rhs(idx) = Wbc(idx, j) * g(j);
+        q(idx) = Wbc(idx, j) * g(j);
         j++;
       }
     }
 
-    auto& full_free_rhs = *ds_work_vectors[tools::enum_to_index(wk_ds::q_sigma_free)];
-    full_free_rhs.head(solid->dimension()) = free_rhs;
-    full_free_rhs.tail(solid->stressDimension()) = residusigmafree;
-
-    DEBUG_EXPR(free_rhs.display());
+    *ds_work_vectors[tools::enum_to_index(wk_ds::vfree)] = q.head(solid->dimension());
+    *ds_work_vectors[tools::enum_to_index(wk_ds::residu_sigma_free)] =
+        q.tail(solid->stressDimension());
   }
   return 0.;  // maxResidu;
+}
+
+void siconos::mechanics::fem::integrators::MoreauJeanGOSI::globalRhs(
+    std::shared_ptr<siconos::modeling::DynamicalSystem> ds,
+    Eigen::Ref<siconos::algebra::SiconosVector> q) {
+  auto& DSG = *_dynamicalSystemsGraph;
+  q = *(*DSG.properties(DSG.descriptor(ds))
+             .workVectors)[tools::enum_to_index(wk_ds::q_sigma_free)];
+}
+
+void siconos::mechanics::fem::integrators::MoreauJeanGOSI::setGlobalVelocity(
+    std::shared_ptr<siconos::modeling::DynamicalSystem> ds,
+    const Eigen::Ref<const siconos::algebra::SiconosVector>& v) {
+  auto& DSG = *_dynamicalSystemsGraph;
+  auto& works = *DSG.properties(DSG.descriptor(ds)).workVectors;
+  auto& v_iter = get_v_iter(works);
+  auto& sigma_iter = get_sigma_iter(works);
+  v_iter = v.head(v_iter.size());
+  sigma_iter = v.tail(sigma_iter.size());
 }
 
 void siconos::mechanics::fem::integrators::MoreauJeanGOSI::NonSmoothLawContributionToOutput(

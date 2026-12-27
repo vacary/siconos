@@ -261,6 +261,24 @@ class LagrangianLinearTIDS : public LagrangianDS {
    */
   bool isLinear() const override { return true; }
 
+  /** see SecondOrderDS::addDampingTimes */
+  void addDampingTimes(const Eigen::Ref<const siconos::algebra::SiconosVector>& v, double coef,
+                       Eigen::Ref<siconos::algebra::SiconosVector> out) const override;
+
+  /** see SecondOrderDS::addStiffnessTimes */
+  void addStiffnessTimes(const Eigen::Ref<const siconos::algebra::SiconosVector>& q,
+                         double coef,
+                         Eigen::Ref<siconos::algebra::SiconosVector> out) const override;
+
+  /** see SecondOrderDS::addExternalForces */
+  void addExternalForces(double time, double coef,
+                         Eigen::Ref<siconos::algebra::SiconosVector> out) override;
+
+  /** see SecondOrderDS::assembleIterationMatrix */
+  void assembleIterationMatrix(double time, double cM, double cC, double cK,
+                               siconos::algebra::SiconosDenseMatrix& W) override;
+  using SecondOrderDS::assembleIterationMatrix;
+
   /** print the data onto the screen
    */
   void display(bool brief = true) const override;

@@ -551,3 +551,21 @@ void siconos::integrators::ZeroOrderHoldOSI::display() const {
   }
   std::cout << "================================" << std::endl;
 }
+
+void siconos::integrators::ZeroOrderHoldOSI::applyInverseIterationMatrix(
+    std::shared_ptr<siconos::modeling::DynamicalSystem>, siconos::algebra::SiconosMatrix&,
+    const siconos::nonsmooth_formulations::OneStepNSProblem&) {
+  THROW_EXCEPTION(
+      "siconos::integrators::ZeroOrderHoldOSI::applyInverseIterationMatrix: no iteration "
+      "matrix for this integrator (only control relations are allowed).");
+}
+
+double siconos::integrators::ZeroOrderHoldOSI::discretizeInputBlock(
+    siconos::modeling::Interaction& inter, siconos::graphs::InteractionProperties& interProp,
+    std::shared_ptr<siconos::modeling::DynamicalSystem> ds, siconos::algebra::SiconosMatrix& B,
+    const siconos::nonsmooth_formulations::OneStepNSProblem& osnsp) {
+  if (!interProp.forControl)
+    return OneStepIntegrator::discretizeInputBlock(inter, interProp, ds, B, osnsp);
+  B = Bd(ds);
+  return 1.;
+}

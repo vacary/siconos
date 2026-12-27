@@ -55,6 +55,10 @@ class LagrangianLinearDiagonalDS : public LagrangianDS {
   /** mass  */
   siconos::algebra::DenseVectorStorage massMatrix_storage_{std::monostate{}};
 
+  /** \return the diagonal of cM M + cC C + cK K */
+  siconos::algebra::SiconosVector iterationMatrixDiagonal(double cM, double cC,
+                                                          double cK) const;
+
   /** default constructor */
   LagrangianLinearDiagonalDS() = delete;
   template <typename F>
@@ -297,6 +301,38 @@ class LagrangianLinearDiagonalDS : public LagrangianDS {
 
   /**\return true if the Dynamical system is linear. */
   bool isLinear() const override { return true; }
+
+  /** see SecondOrderDS::addDampingTimes */
+  void addDampingTimes(const Eigen::Ref<const siconos::algebra::SiconosVector>& v, double coef,
+                       Eigen::Ref<siconos::algebra::SiconosVector> out) const override;
+
+  /** see SecondOrderDS::addStiffnessTimes */
+  void addStiffnessTimes(const Eigen::Ref<const siconos::algebra::SiconosVector>& q,
+                         double coef,
+                         Eigen::Ref<siconos::algebra::SiconosVector> out) const override;
+
+  /** see SecondOrderDS::addExternalForces */
+  void addExternalForces(double time, double coef,
+                         Eigen::Ref<siconos::algebra::SiconosVector> out) override;
+
+  /** see SecondOrderDS::assembleIterationMatrix */
+  void assembleIterationMatrix(double time, double cM, double cC, double cK,
+                               siconos::algebra::SiconosDenseMatrix& W) override;
+
+  /** see SecondOrderDS::assembleIterationMatrix */
+  void assembleIterationMatrix(double time, double cM, double cC, double cK,
+                               siconos::algebra::SiconosSparseMatrix& W) override;
+
+  bool hasSparseIterationMatrix() const override { return true; }
+
+  /** see SecondOrderDS::addMassTimes */
+  void addMassTimes(const Eigen::Ref<const siconos::algebra::SiconosVector>& v,
+                    Eigen::Ref<siconos::algebra::SiconosVector> out) const override;
+
+  /** nothing: the mass is constant */
+  void updateMass() override {}
+
+  bool hasDiagonalOperators() const override { return true; }
 
   /** print the data of the dynamical system on the standard output
    */

@@ -240,6 +240,14 @@ class CvodeOSI : public OneStepIntegrator {
   void computeFreeOutput(siconos::graphs::InteractionsGraph::VDescriptor& vertex_descr,
                          siconos::nonsmooth_formulations::OneStepNSProblem* osnsp) override;
 
+  /** see OneStepIntegrator::applyInverseIterationMatrix
+   *  W is the mass matrix (LagrangianDS only)
+   */
+  void applyInverseIterationMatrix(
+      std::shared_ptr<siconos::modeling::DynamicalSystem> ds,
+      siconos::algebra::SiconosMatrix& X,
+      const siconos::nonsmooth_formulations::OneStepNSProblem& osnsp) override;
+
   /** return the workVector corresponding to the right hand side of the OneStepNonsmooth
    * problem */
   siconos::algebra::SiconosVector& osnsp_rhs(

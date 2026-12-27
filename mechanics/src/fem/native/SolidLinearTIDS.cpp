@@ -132,3 +132,57 @@ siconos::mechanics::fem::SolidLinearTIDS::elementStressSelection(size_t element)
   for (siconos::algebra::Index i = 0; i < 3; i++) C(i, e + i) = 1.0 / s;
   return C;
 }
+
+// --- Operators of the one-step integrators, x = [v; sigma] ---
+void siconos::mechanics::fem::SolidLinearTIDS::addMassTimes(
+    const Eigen::Ref<const siconos::algebra::SiconosVector>& x,
+    Eigen::Ref<siconos::algebra::SiconosVector> out) const {
+  FiniteElementLinearTIDS::addMassTimes(x.head(ndof_), out.head(ndof_));
+  out.tail(dimStress_) += elasticityMatrix() * x.tail(dimStress_);
+}
+
+void siconos::mechanics::fem::SolidLinearTIDS::addDampingTimes(
+    const Eigen::Ref<const siconos::algebra::SiconosVector>& x, double coef,
+    Eigen::Ref<siconos::algebra::SiconosVector> out) const {
+  if (!hasBMatrix()) return;
+  out.head(ndof_) += coef * BMatrix().transpose() * x.tail(dimStress_);
+  out.tail(dimStress_) -= coef * BMatrix() * x.head(ndof_);
+}
+
+void siconos::mechanics::fem::SolidLinearTIDS::addExternalForces(
+    double time, double coef, Eigen::Ref<siconos::algebra::SiconosVector> out) {
+  FiniteElementLinearTIDS::addExternalForces(time, coef, out.head(ndof_));
+}
+
+void siconos::mechanics::fem::SolidLinearTIDS::assembleIterationMatrix(
+    double time, double cM, double cC, double cK, siconos::algebra::SiconosDenseMatrix& W) {
+  siconos::algebra::SiconosSparseMatrix sparse;
+  assembleIterationMatrix(time, cM, cC, cK, sparse);
+  W = sparse;
+}
+
+void siconos::mechanics::fem::SolidLinearTIDS::assembleIterationMatrix(
+    double, double cM, double cC, double, siconos::algebra::SiconosSparseMatrix& W) {
+  using SpMat = siconos::algebra::SiconosSparseMatrix;
+  std::vector<Eigen::Triplet<double>> triplets;
+  auto add = [&triplets](const SpMat& A, siconos::algebra::Index row_off,
+                         siconos::algebra::Index col_off, double coef, bool transpose) {
+    for (int k = 0; k < A.outerSize(); ++k)
+      for (SpMat::InnerIterator it(A, k); it; ++it) {
+        auto r = static_cast<siconos::algebra::Index>(it.row());
+        auto c = static_cast<siconos::algebra::Index>(it.col());
+        if (transpose) std::swap(r, c);
+        triplets.emplace_back(row_off + r, col_off + c, coef * it.value());
+      }
+  };
+  SpMat M = mass(), B = BMatrix(), S = elasticityMatrix();
+  triplets.reserve(static_cast<size_t>(M.nonZeros() + 2 * B.nonZeros() + S.nonZeros()));
+  add(M, 0, 0, cM, false);
+  add(B, 0, ndof_, cC, true);
+  add(B, ndof_, 0, -cC, false);
+  add(S, ndof_, ndof_, cM, false);
+  W.resize(real_size(), real_size());
+  W.setFromTriplets(triplets.begin(), triplets.end());
+  W.prune(0.0);
+  W.makeCompressed();
+}

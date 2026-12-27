@@ -14,28 +14,20 @@
 
 #include "GlobalFrictionContact.hpp"
 
-namespace siconos::nonsmooth_formulations {
-class GlobalFrictionContact;
-}
-
 namespace siconos::mechanics::fem::nonsmooth_formulations {
 
 /**
    Formalization and Resolution of a Friction-Contact Problem
-   when SolidLinearTIDS are used in the NSDS
+   when SolidLinearTIDS are used in the NSDS.
 
-   See details in GlobalFrictionContact base class
+   Nothing differs from the base class: the unknowns [velocity; stress] of a SolidLinearTIDS
+   are handled by its integrator (OneStepIntegrator::globalRhs and setGlobalVelocity,
+   implemented in fem::integrators::MoreauJeanGOSI). The class is kept for the existing
+   codes; siconos::nonsmooth_formulations::GlobalFrictionContact can be used as well.
 */
 class GlobalFrictionContact : public siconos::nonsmooth_formulations::GlobalFrictionContact {
  protected:
   ACCEPT_SERIALIZATION(GlobalFrictionContact);
-
-  /** update the rhs of the ns problem with nonsmooth laws contributions
-   *
-   *  @param indexSet set of active interactions
-   */
-  virtual void compute_nslaw_contribution(
-      siconos::graphs::InteractionsGraph& indexSet) override;
 
  public:
   using siconos::nonsmooth_formulations::GlobalFrictionContact::GlobalFrictionContact;
@@ -43,12 +35,6 @@ class GlobalFrictionContact : public siconos::nonsmooth_formulations::GlobalFric
   /** destructor
    */
   virtual ~GlobalFrictionContact() noexcept = default;
-
-  /** compute vector q */
-  virtual void compute_q() override;
-
-  /** update dynamical systems state with the current global velocity values */
-  virtual void update_dynamicalsystems_state() override;
 };
 }  // namespace siconos::mechanics::fem::nonsmooth_formulations
 

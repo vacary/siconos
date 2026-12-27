@@ -1161,3 +1161,13 @@ double siconos::integrators::EulerMoreauOSI::computeResiduInput(
   }
   return residu;
 }
+
+double siconos::integrators::EulerMoreauOSI::discretizeInputBlock(
+    siconos::modeling::Interaction& inter, siconos::graphs::InteractionProperties& interProp,
+    std::shared_ptr<siconos::modeling::DynamicalSystem> ds, siconos::algebra::SiconosMatrix& B,
+    const siconos::nonsmooth_formulations::OneStepNSProblem& osnsp) {
+  if (_useGamma || _useGammaForRelation) B *= _gamma;
+  double h = OneStepIntegrator::discretizeInputBlock(inter, interProp, ds, B, osnsp);
+  computeKhat(inter, B, *interProp.workMatrices, h);
+  return h;
+}

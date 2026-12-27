@@ -17,12 +17,7 @@
 #include "FremondImpactFrictionNSL.hpp"
 #include "Interaction.hpp"
 #include "LagrangianCompliantLinearTIR.hpp"
-#include "LagrangianDS.hpp"
-#include "LagrangianLinearDiagonalDS.hpp"
-#include "LagrangianLinearTIDS.hpp"
 #include "LagrangianRheonomousR.hpp"
-#include "LagrangianSparseDS.hpp"
-#include "LagrangianSparseLinearTIDS.hpp"
 #include "MohrCoulombPlasticityNSL.hpp"
 #include "NewtonEulerDS.hpp"
 #include "NewtonEulerR.hpp"
@@ -31,7 +26,6 @@
 #include "NewtonImpactRollingFrictionNSL.hpp"  // for nslaw visitor
 #include "OneStepNSProblem.hpp"
 #include "Relation.hpp"
-#include "RotationQuaternion.hpp"  // for quaternionFromTwistVector and compositionLawLieGroup
 #include "SecondOrderDS.hpp"
 #include "SiconosAlgebraAddons.hpp"
 #include "SiconosException.hpp"
@@ -159,48 +153,6 @@ void siconos::integrators::MoreauJeanOSI::_NSLEffectOnFreeOutput::visit(
   // }
 }
 
-namespace siconos::integrators::moreau_jean {
-template <typename MatrixType, typename LUMatrixType, typename LagrangianType>
-void computeIterationMatrix_Lagrangian_T(double time, double time_step, double theta,
-                                         LagrangianType& lds, MatrixType& iterationMatrix,
-                                         std::shared_ptr<LUMatrixType>& luw) {
-  if (lds.isLinear()) return;
-
-  auto ndof = lds.dimension();
-  if (lds.hasMass()) {
-    lds.computeMass(lds.q_read());
-    iterationMatrix = lds.mass();  // copy
-  } else {
-    if constexpr (std::is_base_of_v<Eigen::SparseMatrixBase<MatrixType>, MatrixType>) {
-      iterationMatrix.resize(ndof, ndof);
-      for (auto i = 0; i < ndof; ++i) iterationMatrix.insert(i, i) = 1.0;
-      iterationMatrix.makeCompressed();
-    } else {
-      iterationMatrix.setIdentity();
-    }
-  }
-
-  lds.computeJacobianTotalForcesOver_velocity(lds.velocity_read(), lds.q_read(), time);
-  if (lds.hasJacobianTotalForcesOver_velocity()) {
-    iterationMatrix -= time_step * theta * lds.jacobianTotalForcesOver_velocity();
-  }
-
-  lds.computeJacobianTotalForcesOver_q(lds.velocity_read(), lds.q_read(), time);
-  if (lds.hasJacobianTotalForcesOver_q()) {
-    iterationMatrix -= time_step * time_step * theta * theta * lds.jacobianTotalForcesOver_q();
-  }
-
-  // LU factorization
-  luw = std::make_shared<LUMatrixType>();
-  if constexpr (std::is_same_v<LUMatrixType, Eigen::SparseLU<MatrixType>>) {
-    luw->analyzePattern(iterationMatrix);
-    luw->factorize(iterationMatrix);
-  } else {
-    *luw = LUMatrixType(iterationMatrix);
-  }
-}
-}  // namespace siconos::integrators::moreau_jean
-
 // --- constructor from a set of data ---
 siconos::integrators::MoreauJeanOSI::MoreauJeanOSI(double theta, double gamma)
     : OneStepIntegrator(IntegratorType::MOREAUJEANOSI, 1, 0, 1, 1, 1) {
@@ -216,60 +168,38 @@ siconos::integrators::MoreauJeanOSI::MoreauJeanOSI(double theta, double gamma)
 
 void siconos::integrators::MoreauJeanOSI::initializeWorkVectorsForDS(
     double t, std::shared_ptr<siconos::modeling::DynamicalSystem> ds) {
-  DEBUG_BEGIN("siconos::integrators::MoreauJeanOSI::initializeWorkVectorsForDS(...)\n");
-
-  // Compute W (iteration matrix)
   auto sods = std::dynamic_pointer_cast<siconos::modeling::SecondOrderDS>(ds);
-
-  // Ensure the DS is a second-order.
-  assert(sods);
+  if (!sods || sods->real_size() != sods->dimension())
+    THROW_EXCEPTION(
+        "siconos::integrators::MoreauJeanOSI::initializeWorkVectorsForDS - not implemented "
+        "for "
+        "Dynamical system of type: " +
+        siconos::types::type_name(*ds));
 
   // Compute W (iteration matrix)
   initializeIterationMatrix(t, sods);
+
   // Initialize work vectors (buffers saved in the graph)
   auto& ds_work_vectors = *_initializeDSWorkVectors(sods);
   ds_work_vectors.resize(tools::enum_to_index(wk_ds::size));
-  ds_work_vectors[tools::enum_to_index(wk_ds::residu_free)] =
-      std::make_shared<siconos::algebra::SiconosVector>(sods->dimension());
-  ds_work_vectors[tools::enum_to_index(wk_ds::residu_free)]->setZero();
-  ds_work_vectors[tools::enum_to_index(wk_ds::vfree)] =
-      std::make_shared<siconos::algebra::SiconosVector>(sods->dimension());
-  ds_work_vectors[tools::enum_to_index(wk_ds::vfree)]->setZero();
-  // Check dynamical system type
-  if (auto lds = std::dynamic_pointer_cast<siconos::modeling::LagrangianDS>(ds)) {
-    ds_work_vectors[tools::enum_to_index(wk_ds::buffer)] =
-        std::make_shared<siconos::algebra::SiconosVector>(lds->dimension());
-    ds_work_vectors[tools::enum_to_index(wk_ds::buffer)]->setZero();
-    ds_work_vectors[tools::enum_to_index(wk_ds::v_iter)] =
-        std::make_shared<siconos::algebra::SiconosVector>(lds->dimension());
-    ds_work_vectors[tools::enum_to_index(wk_ds::v_iter)]->setZero();
-    // Update dynamical system components (for memory swap).
-    lds->computeTotalForces(lds->velocity_read(), lds->q_read(), t);
-  } else if (auto lsds =
-                 std::dynamic_pointer_cast<siconos::modeling::LagrangianSparseDS>(ds)) {
-    ds_work_vectors[tools::enum_to_index(wk_ds::buffer)] =
-        std::make_shared<siconos::algebra::SiconosVector>(lsds->dimension());
-    ds_work_vectors[tools::enum_to_index(wk_ds::buffer)]->setZero();
-    ds_work_vectors[tools::enum_to_index(wk_ds::v_iter)] =
-        std::make_shared<siconos::algebra::SiconosVector>(lsds->dimension());
-    ds_work_vectors[tools::enum_to_index(wk_ds::v_iter)]->setZero();
-    // Update dynamical system components (for memory swap).
-    lsds->computeTotalForces(lsds->velocity_read(), lsds->q_read(), t);
-  } else if (auto neds = std::dynamic_pointer_cast<siconos::modeling::NewtonEulerDS>(ds)) {
-    // Compute a first value of the dotq  to store it in  _dotqMemory
-    ds_work_vectors[tools::enum_to_index(wk_ds::v_iter)] =
-        std::make_shared<siconos::algebra::SiconosVector>(6);
-    ds_work_vectors[tools::enum_to_index(wk_ds::v_iter)]->setZero();
-    // Compute a first value of  dotq  to store it in  memory
+  auto allocate = [&ds_work_vectors](wk_ds id, siconos::algebra::Index size) {
+    auto& work = ds_work_vectors[tools::enum_to_index(id)];
+    work = std::make_shared<siconos::algebra::SiconosVector>(size);
+    work->setZero();
+  };
+  allocate(wk_ds::residu_free, sods->dimension());
+  allocate(wk_ds::vfree, sods->dimension());
+  allocate(wk_ds::v_iter, sods->dimension());
+  allocate(wk_ds::buffer, sods->q()->size());  // a position
+
+  // Compute a first value of dotq, to store it in memory
+  if (auto neds = std::dynamic_pointer_cast<siconos::modeling::NewtonEulerDS>(ds))
     *neds->dotq() = neds->T() * neds->twist_read();
-    // Compute a first value of the forces to store it in totalForcesMemory
-    neds->computeWrench(neds->twist_read(), neds->q_read(), t);
-  }
+  // Compute a first value of the forces, to store it in memory
+  sods->computeForces(sods->velocity_read(), sods->q_read(), t);
 
   // Update memories of the dynamical system
   ds->swapInMemory();
-
-  DEBUG_END("siconos::integrators::MoreauJeanOSI::initializeWorkVectorsForDS()\n");
 }
 
 void siconos::integrators::MoreauJeanOSI::initializeWorkVectorsForInteraction(
@@ -364,135 +294,71 @@ void siconos::integrators::MoreauJeanOSI::initialize_nonsmooth_problems() {
 
 void siconos::integrators::MoreauJeanOSI::initializeIterationMatrix(
     double time, std::shared_ptr<siconos::modeling::SecondOrderDS> ds) const {
-  // This function:
-  // - allocate memory for the matrix W
-  // - update its content for the current (initial) state of the dynamical
-  // system, depending on its type.
+  // Allocate W in the graph and compute it for the initial state: it is computed only once
+  // for the linear time-invariant systems.
   assert(ds);
   if (!(checkOSI(_dynamicalSystemsGraph->descriptor(ds))))
     THROW_EXCEPTION(
-        "siconos::integrators::MoreauJeanOSI::initializeIterationMatrix(t,ds) "
-        "- ds does not "
+        "siconos::integrators::MoreauJeanOSI::initializeIterationMatrix(t,ds) - ds does not "
         "belong to the OSI.");
+  auto& props = _dynamicalSystemsGraph->properties(_dynamicalSystemsGraph->descriptor(ds));
+  assert(!props.iterationMatrix && !props.iterationMatrixSparse);
+  auto size = ds->real_size();
 
-  const auto& dsv = _dynamicalSystemsGraph->descriptor(ds);
-
-  assert(!_dynamicalSystemsGraph->properties(dsv).iterationMatrix);
-  double timeStep = simulation()->timeStep();
-  auto ndof = ds->dimension();
-
-  // Allocate storage for W in the graph
-  _dynamicalSystemsGraph->properties(dsv).iterationMatrix =
-      std::make_shared<siconos::algebra::SiconosDenseMatrix>(ndof, ndof);
-
-  auto iterationMat = _dynamicalSystemsGraph->properties(dsv).iterationMatrix;
-  iterationMat->setZero();
-  double htheta = timeStep * _theta;
-  double h2theta2 = timeStep * timeStep * _theta * _theta;
-  auto time_step = simulation()->timeStep();
-  // Linear Lagrangian sytems, where W is constant must be computed only once
-  if (auto lldds =
-          std::dynamic_pointer_cast<siconos::modeling::LagrangianLinearDiagonalDS>(ds)) {
-    // For these systems, W is a diagonal matrix. W^(-1) is straightforward and saved in W.
-    if (lldds->hasMassMatrix())
-      iterationMat->diagonal() = lldds->massMatrix();
-    else
-      iterationMat->setIdentity();
-
-    if (lldds->hasDampingMatrix()) {
-      iterationMat->diagonal() += htheta * lldds->dampingMatrix();
-    }
-
-    if (lldds->hasStiffnessMatrix()) {
-      iterationMat->diagonal() += h2theta2 * lldds->stiffnessMatrix();
-    }
-    if (lldds->boundaryConditions()) initializeIterationMatrixBoundaryConditions(*lldds, dsv);
-
-    // W inverse in place
-    iterationMat->diagonal() = iterationMat->diagonal().array().inverse();
+  if (ds->boundaryConditions()) {
+    assert(!props.iterationMatrixBoundaryConditions);
+    props.iterationMatrixBoundaryConditions =
+        std::make_shared<siconos::algebra::SiconosDenseMatrix>(
+            size, ds->boundaryConditions()->size());
+    props.iterationMatrixBoundaryConditions->setZero();
   }
 
-  // Linear Lagrangian time-invariant sytems, where W is constant must be computed only once
-  else if (auto ltids =
-               std::dynamic_pointer_cast<siconos::modeling::LagrangianLinearTIDS>(ds)) {
-    if (ltids->hasMass())
-      *iterationMat = ltids->mass();
-    else
-      iterationMat->setIdentity();
-
-    if (ltids->hasDampingMatrix()) *iterationMat += htheta * ltids->dampingMatrix();
-    if (ltids->hasStiffnessMatrix()) *iterationMat += h2theta2 * ltids->stiffnessMatrix();
-    if (ltids->boundaryConditions()) initializeIterationMatrixBoundaryConditions(*ltids, dsv);
-    // LU factorization
-    _dynamicalSystemsGraph->properties(dsv).LUW =
-        std::make_shared<siconos::algebra::SiconosDenseLUMatrix>(*iterationMat);
-  } else if (auto lstids =
-                 std::dynamic_pointer_cast<siconos::modeling::LagrangianSparseLinearTIDS>(
-                     ds)) {
-    if (lstids->hasMass())
-      *iterationMat = lstids->mass();
-    else
-      iterationMat->setIdentity();
-
-    if (lstids->hasDampingMatrix()) *iterationMat += htheta * lstids->dampingMatrix();
-    if (lstids->hasStiffnessMatrix()) *iterationMat += h2theta2 * lstids->stiffnessMatrix();
-    if (lstids->boundaryConditions())
-      initializeIterationMatrixBoundaryConditions(*lstids, dsv);
-    // LU factorization
-    _dynamicalSystemsGraph->properties(dsv).LUW =
-        std::make_shared<siconos::algebra::SiconosDenseLUMatrix>(*iterationMat);
+  if (useSparseIterationMatrix(*ds)) {
+    const double h = simulation()->timeStep();
+    props.iterationMatrixSparse =
+        std::make_shared<siconos::algebra::SiconosSparseMatrix>(size, size);
+    auto& W = *props.iterationMatrixSparse;
+    ds->assembleIterationMatrix(time, 1.0, h * _theta, h * h * _theta * _theta, W);
+    if (ds->boundaryConditions())
+      computeIterationMatrixBoundaryConditions(*ds, *props.iterationMatrixBoundaryConditions,
+                                               W);
+  } else {
+    props.iterationMatrix = std::make_shared<siconos::algebra::SiconosDenseMatrix>(size, size);
+    updateIterationMatrix(time, *ds, props);
   }
-  // General Lagrangian DS
-  else if (auto lds = std::dynamic_pointer_cast<siconos::modeling::LagrangianDS>(ds)) {
-    siconos::integrators::moreau_jean::computeIterationMatrix_Lagrangian_T(
-        time, time_step, _theta, *lds, *iterationMat,
-        _dynamicalSystemsGraph->properties(dsv).LUW);
-    if (lds->boundaryConditions()) initializeIterationMatrixBoundaryConditions(*lds, dsv);
-  }
-
-  else if (auto lsds = std::dynamic_pointer_cast<siconos::modeling::LagrangianSparseDS>(ds)) {
-    siconos::integrators::moreau_jean::computeIterationMatrix_Lagrangian_T(
-        time, time_step, _theta, *lsds, *iterationMat,
-        _dynamicalSystemsGraph->properties(dsv).LUW);
-    if (lsds->boundaryConditions()) initializeIterationMatrixBoundaryConditions(*lsds, dsv);
-  }
-
-  else if (auto neds = std::dynamic_pointer_cast<siconos::modeling::NewtonEulerDS>(ds)) {
-    siconos::integrators::moreau_jean::computeIterationMatrix_NewtonEuler(
-        time, time_step, _theta, *neds, *iterationMat,
-        _dynamicalSystemsGraph->properties(dsv).LUW);
-    if (neds->boundaryConditions()) initializeIterationMatrixBoundaryConditions(*neds, dsv);
-  } else
-    THROW_EXCEPTION(
-        "siconos::integrators::MoreauJeanOSI::initializeIterationMatrix - not "
-        "yet implemented for Dynamical system of type : " +
-        siconos::types::type_name(*ds));
-
-  // if (isWSymmetricDefinitePositive()) {
-  //   auto &W = *_dynamicalSystemsGraph->properties(dsv).iterationMatrix;
-  //   // W.setIsSymmetric(true);
-  //   // W.setIsPositiveDefinite(true); // TODO : make sure it is not needed!
 }
 
-void siconos::integrators::MoreauJeanOSI::initializeIterationMatrixBoundaryConditions(
+void siconos::integrators::MoreauJeanOSI::updateIterationMatrix(
+    double time, siconos::modeling::SecondOrderDS& ds,
+    siconos::graphs::DynamicalSystemProperties& props) const {
+  const double h = simulation()->timeStep();
+  auto& W = *props.iterationMatrix;
+  ds.assembleIterationMatrix(time, 1.0, h * _theta, h * h * _theta * _theta, W);
+  // before the factorization, which must be the one of the constrained matrix
+  if (ds.boundaryConditions())
+    computeIterationMatrixBoundaryConditions(ds, *props.iterationMatrixBoundaryConditions, W);
+  if (ds.hasDiagonalOperators())
+    W.diagonal() = W.diagonal().array().inverse();  // W^{-1} saved in place of W
+  else
+    props.LUW = std::make_shared<siconos::algebra::SiconosDenseLUMatrix>(W);
+}
+
+void siconos::integrators::MoreauJeanOSI::solveIterationMatrix(
     const siconos::modeling::SecondOrderDS& ds,
-    const siconos::graphs::DynamicalSystemsGraph::VDescriptor& dsv) const {
-  // This function:
-  // - allocate memory for a matrix IterationMatrixBoundaryConditions
-  // - insert this matrix into IterationMatrixBoundaryConditionsMap with ds as a key
+    const siconos::graphs::DynamicalSystemProperties& props,
+    siconos::algebra::SiconosVector& x) const {
+  if (ds.hasDiagonalOperators())
+    x.array() *= props.iterationMatrix->diagonal().array();  // holds W^{-1}
+  else
+    siconos::algebra::solve(*props.LUW, *props.iterationMatrix, x, x);
+}
 
-  assert(!_dynamicalSystemsGraph->properties(dsv).iterationMatrixBoundaryConditions);
-  // Memory allocation for IterationMatrixBoundaryConditions
-  auto sizeIterationMatrix = _dynamicalSystemsGraph->properties(dsv).iterationMatrix->cols();
-
-  // auto& d = static_cast<siconos::modeling::SecondOrderDS&>(ds);
-  _dynamicalSystemsGraph->properties(dsv).iterationMatrixBoundaryConditions =
-      std::make_shared<siconos::algebra::SiconosDenseMatrix>(sizeIterationMatrix,
-                                                             ds.boundaryConditions()->size());
-  _dynamicalSystemsGraph->properties(dsv).iterationMatrixBoundaryConditions->setZero();
-  computeIterationMatrixBoundaryConditions(
-      ds, *_dynamicalSystemsGraph->properties(dsv).iterationMatrixBoundaryConditions,
-      *_dynamicalSystemsGraph->properties(dsv).iterationMatrix);
+void siconos::integrators::MoreauJeanOSI::addExternalImpulse(
+    siconos::modeling::SecondOrderDS& ds, double told, double t, double sign,
+    Eigen::Ref<siconos::algebra::SiconosVector> out) const {
+  const double h = t - told;
+  ds.addExternalForces(told, sign * (h * (1 - _theta)), out);
+  ds.addExternalForces(t, sign * (h * _theta), out);
 }
 
 void siconos::integrators::MoreauJeanOSI::computeIterationMatrixBoundaryConditions(
@@ -534,6 +400,24 @@ void siconos::integrators::MoreauJeanOSI::computeIterationMatrixBoundaryConditio
   DEBUG_EXPR(siconos::algebra::print(IterationMatrixBoundaryConditions););
 }
 
+void siconos::integrators::MoreauJeanOSI::computeIterationMatrixBoundaryConditions(
+    const siconos::modeling::SecondOrderDS& ds,
+    siconos::algebra::SiconosDenseMatrix& IterationMatrixBoundaryConditions,
+    siconos::algebra::SiconosSparseMatrix& iteration_matrix) const {
+  const auto& indices = ds.boundaryConditions()->velocityIndices();
+  std::vector<char> prescribed(static_cast<std::size_t>(iteration_matrix.rows()), 0);
+  siconos::algebra::Index column = 0;
+  for (auto i : indices) {
+    IterationMatrixBoundaryConditions.col(column++) = iteration_matrix.col(i);
+    prescribed[static_cast<std::size_t>(i)] = 1;
+  }
+  iteration_matrix.prune([&prescribed](const siconos::algebra::Index& r,
+                                       const siconos::algebra::Index& c, const double&) {
+    return r == c || (!prescribed[static_cast<std::size_t>(r)] &&
+                      !prescribed[static_cast<std::size_t>(c)]);
+  });
+}
+
 std::shared_ptr<siconos::algebra::SiconosDenseMatrix>
 siconos::integrators::MoreauJeanOSI::iterationMatrixInverse(
     std::shared_ptr<siconos::modeling::SecondOrderDS> ds,
@@ -551,10 +435,7 @@ siconos::integrators::MoreauJeanOSI::iterationMatrixInverse(
     siconos::algebra::inverse(LUW, *_dynamicalSystemsGraph->properties(dsv).iterationMatrix,
                               *_dynamicalSystemsGraph->properties(dsv).iterationMatrixInverse);
   } else {
-    auto dsType = siconos::types::type_value(*ds);
-    if (dsType == siconos::modeling::Type::LagrangianLinearTIDS ||
-        dsType == siconos::modeling::Type::LagrangianSparseLinearTIDS ||
-        dsType == siconos::modeling::Type::LagrangianLinearDiagonalDS) {
+    if (ds->isLinear()) {
       // nothing, Winverse is constant and has been created at first call
     } else {
       siconos::algebra::inverse(
@@ -566,637 +447,173 @@ siconos::integrators::MoreauJeanOSI::iterationMatrixInverse(
   return _dynamicalSystemsGraph->properties(dsv).iterationMatrixInverse;
 }
 
-void siconos::integrators::MoreauJeanOSI::computeInitialNewtonState() {
-  DEBUG_BEGIN("siconos::integrators::MoreauJeanOSI::computeInitialNewtonState()\n");
-  // Compute the position value giving the initial velocity.
-  // The goal is to save one newton iteration for nearly linear system
-  siconos::graphs::DynamicalSystemsGraph::VIterator dsi, dsend;
+void siconos::integrators::MoreauJeanOSI::applyInverseIterationMatrix(
+    std::shared_ptr<siconos::modeling::DynamicalSystem> ds, siconos::algebra::SiconosMatrix& X,
+    const siconos::nonsmooth_formulations::OneStepNSProblem& osnsp) {
+  auto sods = std::dynamic_pointer_cast<siconos::modeling::SecondOrderDS>(ds);
+  if (sods && sods->hasDiagonalOperators())
+    X = iterationMatrix(ds)->diagonal().asDiagonal() * X;  // iterationMatrix holds W^{-1}
+  else
+    OneStepIntegrator::applyInverseIterationMatrix(ds, X, osnsp);
+}
 
+void siconos::integrators::MoreauJeanOSI::applyCompliance(
+    const siconos::modeling::Interaction& inter,
+    siconos::algebra::SiconosMatrix& block) const {
+  auto relation = std::dynamic_pointer_cast<siconos::modeling::LagrangianCompliantLinearTIR>(
+      inter.relation());
+  if (!relation) return;
+  block *= _theta;
+  block += relation->D() / simulation()->timeStep();
+}
+
+std::shared_ptr<siconos::algebra::SiconosMatrix>
+siconos::integrators::MoreauJeanOSI::inverseIterationMatrix(
+    std::shared_ptr<siconos::modeling::DynamicalSystem> ds) {
+  auto sods = std::dynamic_pointer_cast<siconos::modeling::SecondOrderDS>(ds);
+  assert(sods);
+  if (sods->hasDiagonalOperators()) return iterationMatrix(ds);  // holds W^{-1}
+  auto luw = LUiterationMatrix(ds);
+  if (!luw)
+    THROW_EXCEPTION(
+        "siconos::integrators::MoreauJeanOSI::inverseIterationMatrix: the iteration matrix is "
+        "not factorized (sparse iteration matrix of MoreauJeanGOSI)");
+  return iterationMatrixInverse(sods, *luw);
+}
+
+void siconos::integrators::MoreauJeanOSI::computeInitialNewtonState() {
+  // The first iterate is the velocity at the beginning of the step: the goal is to save one
+  // Newton iteration for nearly linear systems
+  siconos::graphs::DynamicalSystemsGraph::VIterator dsi, dsend;
   for (std::tie(dsi, dsend) = _dynamicalSystemsGraph->vertices(); dsi != dsend; ++dsi) {
     if (!checkOSI(dsi)) continue;
-    auto ds = _dynamicalSystemsGraph->bundle(*dsi);
-    // Copy current velocity in V_ITER
+    auto& ds =
+        static_cast<siconos::modeling::SecondOrderDS&>(*_dynamicalSystemsGraph->bundle(*dsi));
     auto& ds_work_vectors = *_dynamicalSystemsGraph->properties(*dsi).workVectors;
-    auto& v_iter = *ds_work_vectors[tools::enum_to_index(wk_ds::v_iter)];
-
-    if (auto lds = std::dynamic_pointer_cast<siconos::modeling::LagrangianDS>(ds)) {
-      v_iter = lds->velocity_read();
-    } else if (auto lsds =
-                   std::dynamic_pointer_cast<siconos::modeling::LagrangianSparseDS>(ds)) {
-      v_iter = lsds->velocity_read();
-
-    } else if (auto neds = std::dynamic_pointer_cast<siconos::modeling::NewtonEulerDS>(ds)) {
-      v_iter = neds->twist_read();
-    }
+    *ds_work_vectors[tools::enum_to_index(wk_ds::v_iter)] = ds.velocity_read();
   }
-  DEBUG_END("siconos::integrators::MoreauJeanOSI::computeInitialNewtonState()\n");
 }
 
 void siconos::integrators::MoreauJeanOSI::applyBoundaryConditions(
     const siconos::modeling::SecondOrderDS& sds, siconos::algebra::SiconosVector& residu,
     siconos::graphs::DynamicalSystemsGraph::VIterator dsi, double t,
     const siconos::algebra::SiconosVector& v) const {
-  DEBUG_BEGIN("siconos::integrators::MoreauJeanOSI::applyBoundaryConditions(...)\n");
-  if (sds.boundaryConditions()) {
-    sds.boundaryConditions()->computePrescribedVelocity(t);
+  if (!sds.boundaryConditions()) return;
+  // The increment dv solves W dv = -residu, with dv_j = g_j(t) - v_j prescribed. The known
+  // terms are moved to the right-hand side with the columns of W saved before its rows and
+  // columns j were removed: residu += W(:,j) dv_j. Then the rows j give W_jj dv_j = -residu_j:
+  // they are set in a second loop, since the prescribed dofs may be coupled together.
+  auto& bc = *sds.boundaryConditions();
+  bc.computePrescribedVelocity(t);
+  const auto& Wbc =
+      *_dynamicalSystemsGraph->properties(*dsi).iterationMatrixBoundaryConditions;
+  auto prescribedVelocity = bc.prescribedVelocity();
 
-    siconos::algebra::Index columnindex = 0;
-    auto& IterationMatrixBoundaryConditions =
-        *_dynamicalSystemsGraph->properties(*dsi).iterationMatrixBoundaryConditions;
-    auto prescribedVelocity = sds.boundaryConditions()->prescribedVelocity();
-    for (auto itindex : sds.boundaryConditions()->velocityIndices()) {
-      double DeltaPrescribedVelocity = prescribedVelocity(columnindex) - v(itindex);
-      DEBUG_PRINTF("index  = %i, value = %e\n", *itindex, prescribedVelocity(columnindex));
-      DEBUG_PRINTF("DeltaPrescribedVelocity = %e\n", DeltaPrescribedVelocity);
-      auto columntmp = IterationMatrixBoundaryConditions.col(columnindex);
-      residu -= DeltaPrescribedVelocity * columntmp.head(residu.size());
-
-      residu(itindex) = -DeltaPrescribedVelocity * columntmp(itindex);
-
-      columnindex++;
-    }
+  siconos::algebra::Index column = 0;
+  for (auto j : bc.velocityIndices()) {
+    residu += (prescribedVelocity(column) - v(j)) * Wbc.col(column).head(residu.size());
+    column++;
   }
-  DEBUG_END("siconos::integrators::MoreauJeanOSI::applyBoundaryConditions(...)\n");
+  column = 0;
+  for (auto j : bc.velocityIndices()) {
+    residu(j) = -(prescribedVelocity(column) - v(j)) * Wbc(j, column);
+    column++;
+  }
 }
 
 double siconos::integrators::MoreauJeanOSI::computeResidu() {
-  DEBUG_BEGIN("siconos::integrators::MoreauJeanOSI::computeResidu()\n");
-  // This function is used to compute the residu for each
-  // "MoreauJeanOSI-discretized" dynamical system. It then computes the norm of
-  // each of them and finally return the maximum value for those norms.
-  //
-  // The state values used are those saved in the DS, ie the last computed ones.
-  //  $\mathcal R(x,r) = x - x_{k} -h\theta f( x , t_{k+1}) -
-  //  h(1-\theta)f(x_k,t_k) - h r$
-  //  $\mathcal R_{free}(x,r) = x - x_{k} -h\theta f( x , t_{k+1}) -
-  //  h(1-\theta)f(x_k,t_k) $
+  // Compute the residual of each dynamical system, and return the maximum of their norms.
+  // The operators computed at told have index k, and k+1 at t. The memory of the systems
+  // holds the values at the beginning of the step (k).
   auto sim = simulation();
-  double t = sim->nextTime();         // End of the time step
-  double told = sim->startingTime();  // Beginning of the time step
-  double time_step = t - told;        // time step length
-
-  DEBUG_PRINTF("nextTime %f\n", t);
-  DEBUG_PRINTF("startingTime %f\n", told);
-  DEBUG_PRINTF("time step size %f\n", time_step);
-
-  // Operators computed at told have index i, and (i+1) at t.
-
-  // Iteration through the set of Dynamical Systems.
-  //
-  // std::shared_ptr<siconos::modeling::DynamicalSystem> ds; // Current
-  // Dynamical System.
-  siconos::modeling::Type dsType;  // Type of the current DS.
+  const double t = sim->nextTime();         // End of the time step
+  const double told = sim->startingTime();  // Beginning of the time step
+  const double h = t - told;                // time step length
 
   double maxResidu = 0;
-  double normResidu = maxResidu;
-
   siconos::graphs::DynamicalSystemsGraph::VIterator dsi, dsend;
   for (std::tie(dsi, dsend) = _dynamicalSystemsGraph->vertices(); dsi != dsend; ++dsi) {
     if (!checkOSI(dsi)) continue;
-    auto& ds = *_dynamicalSystemsGraph->bundle(*dsi);
+    auto& ds =
+        static_cast<siconos::modeling::SecondOrderDS&>(*_dynamicalSystemsGraph->bundle(*dsi));
     auto& ds_work_vectors = *_dynamicalSystemsGraph->properties(*dsi).workVectors;
-
-    dsType = siconos::types::type_value(ds);  // Its type
-
     const auto& v_iter = *ds_work_vectors[tools::enum_to_index(wk_ds::v_iter)];
+    auto& residuFree = *ds_work_vectors[tools::enum_to_index(wk_ds::residu_free)];
+    auto& free = *ds_work_vectors[tools::enum_to_index(wk_ds::vfree)];
+    const auto& vold = ds.velocityMemory().getSiconosVector(0);
+    double normResidu = 0.;
 
-    // 3 - Lagrangian Non Linear Systems
-    if (dsType == siconos::modeling::Type::LagrangianDS) {
-      DEBUG_PRINT(
-          "siconos::integrators::MoreauJeanOSI::computeResidu(), dsType == "
-          "siconos::modeling::Type::LagrangianDS\n");
-      // residu = M(q*)(v_k,i+1 - v_i) - h*theta*forces(t_i+1,v_k,i+1, q_k,i+1)
-      // - h*(1-theta)*forces(ti,vi,qi) - p_i+1
-      auto& residuFree = *ds_work_vectors[tools::enum_to_index(wk_ds::residu_free)];
-      auto& free = *ds_work_vectors[tools::enum_to_index(wk_ds::vfree)];
-
-      // -- Convert the DS into a Lagrangian one.
-      auto& d = static_cast<siconos::modeling::LagrangianDS&>(ds);
-
-      // Get state i (previous time step) from Memories -> var. indexed with
-      // "Old"
-      const auto& vold = d.velocityMemory().getSiconosVector(0);
-
-      // const auto& v = *d.velocity();  // v = v_k,i+1
-      //  residuFree.setZero();
-      DEBUG_EXPR(siconos::algebra::print(residuFree));
-
-      DEBUG_EXPR(siconos::algebra::print(vold));
-      DEBUG_EXPR(siconos::algebra::print(v_iter));
-
-      residuFree = v_iter - vold;
-      if (d.hasMass()) {
-        d.computeMass(*d.q());
-        residuFree = d.mass() * residuFree;  // residuFree = M(v - vold)
-      }
-
-      if (d.hasTotalForces()) {
-        // Cheaper version: get forces(ti,vi,qi) from memory
-        residuFree -= time_step * (1. - _theta) * d.forcesMemory().getSiconosVector(0);
-
-        // Expensive computes forces(ti,vi,qi)
-        // auto &qold = *d.qMemory()->getSiconosVector(0);
-        // auto &vold = *d.velocityMemory()->getSiconosVector(0);
-
-        // d.computeTotalForces(vold, qold, told);
-        // double coef = -h * (1 - _theta);
-        // // residuFree += coef * fL_i
-        // siconos::algebra::scal(coef, *d.totalForces(), residuFree, false);
-
-        // computes forces(ti+1, v_k,i+1, q_k,i+1) = forces(t,v,q)
-
-        // use free as a local buffer to compute the current iterate in position
-        auto& qold = d.qMemory().getSiconosVector(0);
-        auto& vold = d.velocityMemory().getSiconosVector(0);
-        free = qold + time_step * (1. - _theta) * vold + time_step * _theta * v_iter;
-
-        d.computeTotalForces(v_iter, free, t);
-        residuFree -= time_step * _theta * d.totalForces();
-        // or  forces(ti+1, v_k,i+\theta, q(v_k,i+\theta))
-        // std::shared_ptr<siconos::algebra::SiconosVector> qbasedonv(new
-        // SiconosVector(*qold)); *qbasedonv +=  time_step * ((1 - _theta)* *vold +
-        // _theta * *v); d.computeTotalForces(v, qbasedonv, t); coef = -h * _theta;
-        // residuFree += coef * fL_k,i+1
-        // siconos::algebra::scal(coef, *d.totalForces(), *residuFree, false);
-      }
-
-      applyBoundaryConditions(d, residuFree, dsi, t, v_iter);
-
-      free = residuFree;  // copy residuFree into Workfree
-      DEBUG_EXPR(siconos::algebra::print(residuFree));
-
-      if (d.p(1)) free -= *d.p(1);  // Compute Residu in Workfree Notation !!
-
-      applyBoundaryConditions(d, free, dsi, t, v_iter);
-
-      DEBUG_EXPR(siconos::algebra::print(free));
-      normResidu = free.norm();
-      DEBUG_PRINTF("normResidu= %e\n", normResidu);
-    } else if (dsType == siconos::modeling::Type::LagrangianSparseDS) {
-      // residu = M(q*)(v_k,i+1 - v_i) - h*theta*forces(t_i+1,v_k,i+1, q_k,i+1)
-      // - h*(1-theta)*forces(ti,vi,qi) - p_i+1
-      auto& residuFree = *ds_work_vectors[tools::enum_to_index(wk_ds::residu_free)];
-      auto& free = *ds_work_vectors[tools::enum_to_index(wk_ds::vfree)];
-
-      // -- Convert the DS into a Lagrangian one.
-      auto& d = static_cast<siconos::modeling::LagrangianSparseDS&>(ds);
-
-      // Get state i (previous time step) from Memories -> var. indexed with
-      // "Old"
-      const auto& vold = d.velocityMemory().getSiconosVector(0);
-
-      // const auto& v = *d.velocity();  // v = v_k,i+1
-      // residuFree.setZero();
-      DEBUG_EXPR(siconos::algebra::print(residuFree));
-
-      DEBUG_EXPR(siconos::algebra::print(vold));
-      DEBUG_EXPR(siconos::algebra::print(v_iter));
-
-      residuFree = v_iter - vold;
-      if (d.hasMass()) {
-        d.computeMass(*d.q());
-        residuFree = d.mass() * residuFree;  // residuFree = M(v - vold)
-      }
-
-      if (d.hasTotalForces()) {
-        // Cheaper version: get forces(ti,vi,qi) from memory
-        residuFree -= time_step * (1. - _theta) * d.forcesMemory().getSiconosVector(0);
-        // computes forces(ti+1, v_k,i+1, q_k,i+1) = forces(t,v,q)
-        auto& qold = d.qMemory().getSiconosVector(0);
-        auto& vold = d.velocityMemory().getSiconosVector(0);
-        free = qold + time_step * (1. - _theta) * vold + time_step * _theta * v_iter;
-
-        d.computeTotalForces(v_iter, free, t);
-        residuFree -= time_step * _theta * d.totalForces();
-      }
-      applyBoundaryConditions(d, residuFree, dsi, t, v_iter);
-      free = residuFree;  // copy residuFree into Workfree
-      DEBUG_EXPR(siconos::algebra::print(residuFree));
-
-      if (d.p(1)) free -= *d.p(1);  // residu is saved in wk[vfree] !! !!
-
-      applyBoundaryConditions(d, free, dsi, t, v_iter);
-
-      DEBUG_EXPR(siconos::algebra::print(free));
-      normResidu = free.norm();
-      DEBUG_PRINTF("normResidu= %e\n", normResidu);
-    }
-    // 4 - Lagrangian Linear Systems
-    else if (dsType == siconos::modeling::Type::LagrangianLinearTIDS) {
-      DEBUG_PRINT(
-          "siconos::integrators::MoreauJeanOSI::computeResidu(), dsType == "
-          "siconos::modeling::Type::LagrangianLinearTIDS\n");
-      // ResiduFree = time_step*C*v_i + time_step*Kq_i +h*h*theta*Kv_i+hFext_theta     (1)
-      // This formulae is only valid for the first computation of the residual
-      // for v = v_i otherwise the complete formulae must be applied, that is
-      // ResiduFree = M(v - vold) + time_step*((1-theta)*(C v_i + K q_i) +theta * ( C*v
-      // + K(q_i+h(1-theta)v_i+h theta v)))
-      //                     +hFext_theta     (2)
-      // for v != vi, the formulae (1) is wrong.
-      // in the sequel, only the equation (1) is implemented
-
-      // -- Convert the DS into a Lagrangian one.
-      auto& lltids = static_cast<siconos::modeling::LagrangianLinearTIDS&>(ds);
-
-      auto& residuFree = *ds_work_vectors[tools::enum_to_index(wk_ds::residu_free)];
-      auto& free = *ds_work_vectors[tools::enum_to_index(wk_ds::vfree)];
-
-      // --- ResiduFree computation Equation (1) ---
-      residuFree.setZero();
-      // -- No need to update W --
-      const auto& vold = lltids.velocityMemory().getSiconosVector(0);  // vi
-      if (lltids.hasDampingMatrix()) residuFree += time_step * lltids.dampingMatrix() * vold;
-      if (lltids.hasStiffnessMatrix()) {
-        auto coeff = time_step * time_step * _theta;
-        residuFree +=
-            coeff * lltids.stiffnessMatrix() * vold;  // rfree += time_step^2*_theta*K*vi
-        residuFree += time_step * lltids.stiffnessMatrix() *
-                      lltids.qMemory().getSiconosVector(0);  // rfree += time_step*K*qi
-      }
-
-      if (lltids.hasExternalForces()) {
-        // computes Fext(ti)
-        lltids.computeFext(told);
-        auto coeff = time_step * (1 - _theta);
-        // vfree -= time_step*(1-_theta) * fext(ti)
-        residuFree -= coeff * lltids.fext();
-        // computes Fext(ti+1)
-        lltids.computeFext(t);
-        coeff = time_step * _theta;
-        // vfree -= time_step*_theta * fext(ti+1)
-        residuFree -= coeff * lltids.fext();
-      }
-
-      applyBoundaryConditions(lltids, residuFree, dsi, t, vold);
-
-      free = residuFree;                          // copy residuFree into free
-      if (lltids.p(1)) free -= lltids.p_read(1);  // residu is saved in wk[vfree] !!
-      DEBUG_EXPR(siconos::algebra::print(free));
-      DEBUG_EXPR(siconos::algebra::print(residuFree));
-
-      normResidu = 0.0;  // we assume that v = vfree + W^(-1) p
-    } else if (dsType == siconos::modeling::Type::LagrangianSparseLinearTIDS) {
-      DEBUG_PRINT(
-          "siconos::integrators::MoreauJeanOSI::computeResidu(), dsType == "
-          "siconos::modeling::Type::LagrangianSparseLinearTIDS\n");
-      // ResiduFree = time_step*C*v_i + time_step*Kq_i +h*h*theta*Kv_i+hFext_theta     (1)
-      // This formulae is only valid for the first computation of the residual
-      // for v = v_i otherwise the complete formulae must be applied, that is
-      // ResiduFree = M(v - vold) + time_step*((1-theta)*(C v_i + K q_i) +theta * ( C*v
-      // + K(q_i+h(1-theta)v_i+h theta v)))
-      //                     +hFext_theta     (2)
-      // for v != vi, the formulae (1) is wrong.
-      // in the sequel, only the equation (1) is implemented
-
-      // -- Convert the DS into a Lagrangian one.
-      auto& lltids = static_cast<siconos::modeling::LagrangianSparseLinearTIDS&>(ds);
-
-      auto& residuFree = *ds_work_vectors[tools::enum_to_index(wk_ds::residu_free)];
-      auto& free = *ds_work_vectors[tools::enum_to_index(wk_ds::vfree)];
-
-      // --- ResiduFree computation Equation (1) ---
-      residuFree.setZero();
-      // -- No need to update W --
-      const auto& vold = lltids.velocityMemory().getSiconosVector(0);  // vi
-      if (lltids.hasDampingMatrix()) residuFree += time_step * lltids.dampingMatrix() * vold;
-      if (lltids.hasStiffnessMatrix()) {
-        auto coeff = time_step * time_step * _theta;
-        residuFree +=
-            coeff * lltids.stiffnessMatrix() * vold;  // vfree += time_step^2*_theta*K*vi
-        residuFree += time_step * lltids.stiffnessMatrix() *
-                      lltids.qMemory().getSiconosVector(0);  // vfree += time_step*K*qi
-      }
-
-      if (lltids.hasExternalForces()) {
-        // computes Fext(ti)
-        lltids.computeFext(told);
-        auto coeff = time_step * (1 - _theta);
-        // vfree -= time_step*(1-_theta) * fext(ti)
-        residuFree -= coeff * lltids.fext();
-        // computes Fext(ti+1)
-        lltids.computeFext(t);
-        coeff = time_step * _theta;
-        // vfree -= time_step*_theta * fext(ti+1)
-        residuFree -= coeff * lltids.fext();
-      }
-
-      applyBoundaryConditions(lltids, residuFree, dsi, t, vold);
-
-      free = residuFree;                          // copy residuFree into free
-      if (lltids.p(1)) free -= lltids.p_read(1);  // Compute Residu in Workfree Notation !!
-      // We use free as tmp buffer
-      DEBUG_EXPR(siconos::algebra::print(free));
-      DEBUG_EXPR(siconos::algebra::print(residuFree));
-
-      normResidu = 0.0;  // we assume that v = vfree + W^(-1) p
-      //     normResidu = realresiduFree->norm();
-    } else if (dsType == siconos::modeling::Type::LagrangianLinearDiagonalDS) {
-      // ResiduFree = time_step*C*v_i + time_step*Kq_i +h*h*theta*Kv_i+hFext_theta     (1)
-      // This formulae is only valid for the first computation of the residual
-      // for v = v_i otherwise the complete formulae must be applied, that is
-      // ResiduFree = M(v - vold) + time_step*((1-theta)*(C v_i + K q_i) +theta * ( C*v
-      // + K(q_i+h(1-theta)v_i+h theta v)))
-      //                     +hFext_theta     (2)
-      // for v != vi, the formulae (1) is wrong.
-      // in the sequel, only the equation (1) is implemented
-
-      // -- Convert the DS into a Lagrangian one.
-      auto& d = static_cast<siconos::modeling::LagrangianLinearDiagonalDS&>(ds);
-
-      auto& residuFree = *ds_work_vectors[tools::enum_to_index(wk_ds::residu_free)];
-      auto& free = *ds_work_vectors[tools::enum_to_index(wk_ds::vfree)];
-
-      // Get state i (previous time step) from Memories -> var. indexed with
-      // "Old"
-      const auto& qold = d.qMemory().getSiconosVector(0);         // qi
-      const auto& vold = d.velocityMemory().getSiconosVector(0);  // vi
-      // --- ResiduFree computation Equation (1) ---
-      residuFree.setZero();
-      // -- No need to update W --
-      if (d.hasDampingMatrix()) {
-        residuFree += time_step * d.dampingMatrix().cwiseProduct(vold);
-      }
-      if (d.hasStiffnessMatrix()) {
-        auto coeff = time_step * time_step * _theta;
-        residuFree += coeff * d.stiffnessMatrix().cwiseProduct(vold);
-        residuFree += time_step * d.stiffnessMatrix().cwiseProduct(qold);
-      }
-
-      if (d.hasExternalForces()) {
-        // computes Fext(ti)
-        d.computeFext(told);
-        auto coeff = time_step * (1 - _theta);
-        residuFree -= coeff * d.fext();  // vfree -= time_step*(1-_theta) * fext(ti)
-        // computes Fext(ti+1)
-        d.computeFext(t);
-        residuFree -= time_step * _theta * d.fext();  // vfree -= time_step*_theta * fext(ti+1)
-      }
-
-      applyBoundaryConditions(d, residuFree, dsi, t, vold);
-
-      free = residuFree;                // copy residuFree into free
-      if (d.p(1)) free -= d.p_read(1);  // Compute Residu in Workfree Notation !!
-
-      normResidu = 0.0;  // we assume that v = vfree + W^(-1) p
-      //     normResidu = realresiduFree->norm();
-    }
-
-    else if (dsType == siconos::modeling::Type::NewtonEulerDS) {
-      DEBUG_PRINT(
-          "siconos::integrators::MoreauJeanOSI::computeResidu(), dsType == "
-          "siconos::modeling::Type::NewtonEulerDS\n");
-      // residu = M (v_k,i+1 - v_i) - time_step*_theta*forces(t,v_k,i+1, q_k,i+1) -
-      // time_step*(1-_theta)*forces(ti,vi,qi) - pi+1
-
-      auto& residuFree = *ds_work_vectors[tools::enum_to_index(wk_ds::residu_free)];
-      auto& free = *ds_work_vectors[tools::enum_to_index(wk_ds::vfree)];
-
-      // -- Convert the DS into a Lagrangian one.
-      auto& d = static_cast<siconos::modeling::NewtonEulerDS&>(ds);
-
-      // Get the state  (previous time step) from memory vector
-      // -> var. indexed with "Old"
-      const auto& vold = d.twistMemory().getSiconosVector(0);
-
-      residuFree = d.totalInertiaMatrix() * (v_iter - vold);
-
-      // Cheaper version: get forces(ti,vi,qi) from memory
-      residuFree -= time_step * (1. - _theta) * d.forcesMemory().getSiconosVector(0);
-
-      // Expensive version to check ...
-      // std::shared_ptr<siconos::algebra::SiconosVector> qold =
-      // d.qMemory()->getSiconosVector(0);
-      // std::shared_ptr<siconos::algebra::SiconosVector> vold =
-      // d.twistMemory()->getSiconosVector(0);
-      //  d.computeTotalForces(vold,qold,told);
-      //  DEBUG_EXPR(siconos::algebra::print(*d.totalForces()););
-      // double coef = -h * (1.0 - _theta);
-      // siconos::algebra::scal(coef, *d.totalForces(), *residuFree, false);
-
-      DEBUG_EXPR(siconos::algebra::print(residuFree););
-
-      // computes forces(ti,v,q)
-      siconos::algebra::SiconosVector6 velocityIncrement{d.dimension()};
-      velocityIncrement = time_step * _theta * v_iter +
-                          time_step * (1. - _theta) * d.twistMemory().getSiconosVector(0);
-
-      siconos::algebra::SiconosVector7 qtmp{7};
-
-      qtmp.head(3) = velocityIncrement.head(3);
-      siconos::geometry::quaternionFromTwistVector(velocityIncrement, qtmp);
-
-      DEBUG_EXPR(siconos::algebra::print(q));
-      siconos::geometry::compositionLawLieGroup(d.qMemory().getSiconosVector(0), qtmp);
-
-      d.computeWrench(v_iter, qtmp, t);
-      residuFree -= time_step * _theta * d.wrench();
-      DEBUG_PRINT("siconos::integrators::MoreauJeanOSI:: new forces :\n");
-      DEBUG_EXPR(siconos::algebra::print(*d.totalForces()););
-      DEBUG_EXPR(siconos::algebra::print(residuFree););
-
-      applyBoundaryConditions(d, residuFree, dsi, t, v_iter);
-
+    residuFree.setZero();
+    if (ds.isLinear()) {
+      // residuFree = h C v_k + h^2 theta K v_k + h K q_k - h F_ext,theta
+      // This is the residual for v = v_k, solved in one iteration: v = vfree + W^{-1} p, with
+      // vfree = v_k - W^{-1} residuFree. The norm is not computed (0).
+      ds.addDampingTimes(vold, h, residuFree);
+      ds.addStiffnessTimes(vold, h * h * _theta, residuFree);
+      ds.addStiffnessTimes(ds.qMemory().getSiconosVector(0), h, residuFree);
+      addExternalImpulse(ds, told, t, -1., residuFree);
+      applyBoundaryConditions(ds, residuFree, dsi, t, vold);
       free = residuFree;
-
-      if (d.p(1)) free -= d.p_read(1);
-
-      applyBoundaryConditions(d, free, dsi, t, v_iter);
-
-      DEBUG_PRINT("siconos::integrators::MoreauJeanOSI::computeResidu :\n");
-      DEBUG_EXPR(siconos::algebra::print(residuFree););
-      DEBUG_EXPR(if (d.p(1)) siconos::algebra::print(*d.p(1)););
-      DEBUG_EXPR(siconos::algebra::print(free););
-
+      if (ds.p(1)) free -= ds.p_read(1);
+    } else {
+      // residuFree = M(q) (v - v_k) - h theta F(v, q(v), t) - h (1-theta) F(v_k, q_k, t_k),
+      // for the current iterate v = v_iter and q(v) = q_k + h theta v + h (1-theta) v_k
+      free = v_iter - vold;
+      ds.updateMass();
+      ds.addMassTimes(free, residuFree);
+      if (ds.hasForces()) {
+        residuFree -= h * (1. - _theta) * ds.forcesMemory().getSiconosVector(0);
+        auto& q = *ds_work_vectors[tools::enum_to_index(wk_ds::buffer)];
+        ds.computePosition(h * _theta, v_iter, h * (1. - _theta), q);
+        ds.computeForces(v_iter, q, t);
+        ds.addForces(-h * _theta, residuFree);
+      }
+      applyBoundaryConditions(ds, residuFree, dsi, t, v_iter);
+      free = residuFree;
+      if (ds.p(1)) free -= ds.p_read(1);  // the residual is saved in vfree
+      applyBoundaryConditions(ds, free, dsi, t, v_iter);
       normResidu = free.norm();
-      DEBUG_PRINTF("normResidu= %e\n", normResidu);
-    } else
-      THROW_EXCEPTION(
-          "siconos::integrators::MoreauJeanOSI::computeResidu - not yet "
-          "implemented for "
-          "Dynamical system of type: " +
-          siconos::types::type_name(ds));
-
+    }
     if (normResidu > maxResidu) maxResidu = normResidu;
   }
-  DEBUG_END("siconos::integrators::MoreauJeanOSI::computeResidu()\n");
   return maxResidu;
 }
 
 void siconos::integrators::MoreauJeanOSI::computeFreeState() {
-  DEBUG_BEGIN("siconos::integrators::MoreauJeanOSI::computeFreeState()\n");
-  // This function computes "free" states of the DS belonging to this
-  // Integrator. "Free" means without taking non-smooth effects into account.
-  auto sim = simulation();
-  double nextTime = sim->nextTime();  // End of the time step
-  double timeStep = sim->timeStep();
-
-  // Operators computed at told have index i, and (i+1) at t.
-
-  //  Note: integration of r with a theta method has been removed
-  //  auto *rold =
-  //  static_cast<SiconosVector*>(d->rMemory()->getSiconosVector(0));
-
-  // Iteration through the set of Dynamical Systems.
-  //
-
-  // std::shared_ptr<siconos::modeling::DynamicalSystem> ds; // Current
-  // Dynamical System. std::shared_ptr<siconos::algebra::SiconosDenseMatrix> W; // W
-  // MoreauJeanOSI matrix of the current DS.
-
+  // "Free" state of the systems, without the nonsmooth input:
+  //   vfree = v - W^{-1} residuFree,
+  // with v = v_k for the linear systems and v = v_iter, the current iterate, for the others.
+  const double nextTime = simulation()->nextTime();
   siconos::graphs::DynamicalSystemsGraph::VIterator dsi, dsend;
-
   for (std::tie(dsi, dsend) = _dynamicalSystemsGraph->vertices(); dsi != dsend; ++dsi) {
     if (!checkOSI(dsi)) continue;
-    // IN to be updated at current time: W, M, q, v, fL
-    // IN at told: qi,vi, fLi
-
-    // Note: indices i/i+1 corresponds to value at the beginning/end of the time
-    // step. Index k stands for Newton iteration and thus corresponds to the
-    // last computed value, ie the one saved in the DynamicalSystem. "i" values
-    // are saved in memory vectors.
-
-    // vFree = v_k,i+1 - W^{-1} ResiduFree
-    // with
-    // ResiduFree = M(q_k,i+1)(v_k,i+1 - v_i) - time_step*theta*forces(t,v_k,i+1,
-    // q_k,i+1) - time_step*(1-theta)*forces(ti,vi,qi)
-
-    // Get storage for W from the graph
-    auto iterationMatrix = _dynamicalSystemsGraph->properties(*dsi).iterationMatrix;
-    // Get workVectors (rfree, vfree ...) from the graph
-    auto& ds_work_vectors = *_dynamicalSystemsGraph->properties(*dsi).workVectors;
-    auto& residuFree = *ds_work_vectors[tools::enum_to_index(wk_ds::residu_free)];
+    auto& ds =
+        static_cast<siconos::modeling::SecondOrderDS&>(*_dynamicalSystemsGraph->bundle(*dsi));
+    auto& props = _dynamicalSystemsGraph->properties(*dsi);
+    auto& ds_work_vectors = *props.workVectors;
     auto& vfree = *ds_work_vectors[tools::enum_to_index(wk_ds::vfree)];
-    const auto& v_iter = *ds_work_vectors[tools::enum_to_index(wk_ds::v_iter)];
 
-    // Current dynamical system
-    auto ds = _dynamicalSystemsGraph->bundle(*dsi);
-
-    vfree = residuFree;  // initialize vfree with the content of residuFree
-                         // W is diagonal and contains the inverse of the iteration matrix!
-
-    // ========= Lagrangian Systems ===========
-    if (auto lldds =
-            std::dynamic_pointer_cast<siconos::modeling::LagrangianLinearDiagonalDS>(ds)) {
-      vfree -= iterationMatrix->asDiagonal() * vfree;
-      vfree += lldds->velocityMemory().getSiconosVector(0);
-    } else if (auto lltids =
-                   std::dynamic_pointer_cast<siconos::modeling::LagrangianLinearTIDS>(ds)) {
-      // -- vfree =  vold - W^{-1} ResiduFree --
-      // At this point vfree = residuFree
-      // -> Solve in place WX = vfree
-      // vfree = _dynamicalSystemsGraph->properties(*dsi).LUW->solve(
-      //     vfree);  // LUW is already up to date
-      siconos::algebra::solve(*_dynamicalSystemsGraph->properties(*dsi).LUW, *iterationMatrix,
-                              vfree, vfree);
-      vfree *= -1.0;
-      vfree += lltids->velocityMemory().getSiconosVector(0);
-    } else if (auto llstids =
-                   std::dynamic_pointer_cast<siconos::modeling::LagrangianSparseLinearTIDS>(
-                       ds)) {
-      // -- vfree =  vold - W^{-1} ResiduFree --
-      // At this point vfree = residuFree
-      // -> Solve in place WX = vfree
-      // LUW is already up to date
-      siconos::algebra::solve(*_dynamicalSystemsGraph->properties(*dsi).LUW, *iterationMatrix,
-                              vfree, vfree);
-      vfree *= -1.0;
-      vfree += llstids->velocityMemory().getSiconosVector(0);
-    } else if (auto lds = std::dynamic_pointer_cast<siconos::modeling::LagrangianDS>(ds)) {
-      // --- ResiduFree computation ---
-      // ResFree = M(v-vold) - time_step*[theta*forces(t) + (1-theta)*forces(told)]
-      //
-      // -- Update W --
-      // Note: during computeIterationMatrix, mass and jacobians of forces will be computed/
-      moreau_jean::computeIterationMatrix_Lagrangian_T(
-          nextTime, timeStep, _theta, *lds, *iterationMatrix,
-          _dynamicalSystemsGraph->properties(*dsi).LUW);
-      if (lds->boundaryConditions()) {
-        computeIterationMatrixBoundaryConditions(
-            *lds, *_dynamicalSystemsGraph->properties(*dsi).iterationMatrixBoundaryConditions,
-            *iterationMatrix);
-      }
-      siconos::algebra::solve(*_dynamicalSystemsGraph->properties(*dsi).LUW, *iterationMatrix,
-                              vfree, vfree);
-      vfree *= -1.0;
-      vfree += v_iter;  // v = v_k,i+1;
-    } else if (auto lds =
-                   std::dynamic_pointer_cast<siconos::modeling::LagrangianSparseDS>(ds)) {
-      // --- ResiduFree computation ---
-      // ResFree = M(v-vold) - time_step*[theta*forces(t) + (1-theta)*forces(told)]
-      //
-      // -- Update W --
-      // Note: during computeIterationMatrix, mass and jacobians of forces will be computed/
-      moreau_jean::computeIterationMatrix_Lagrangian_T(
-          nextTime, timeStep, _theta, *lds, *iterationMatrix,
-          _dynamicalSystemsGraph->properties(*dsi).LUW);
-      if (lds->boundaryConditions()) {
-        computeIterationMatrixBoundaryConditions(
-            *lds, *_dynamicalSystemsGraph->properties(*dsi).iterationMatrixBoundaryConditions,
-            *iterationMatrix);
-      }
-      siconos::algebra::solve(*_dynamicalSystemsGraph->properties(*dsi).LUW, *iterationMatrix,
-                              vfree, vfree);
-      vfree *= -1.0;
-      vfree += v_iter;  // v = v_k,i+1;
-    }
-    // ========= NewtonEuler Systems ===========
-    else if (auto neds = std::dynamic_pointer_cast<siconos::modeling::NewtonEulerDS>(ds)) {
-      // -- Update W --
-      // Note: during computeIterationMatrix, mass and jacobians of forces will be computed/
-      moreau_jean::computeIterationMatrix_NewtonEuler(
-          nextTime, timeStep, _theta, *neds, *iterationMatrix,
-          _dynamicalSystemsGraph->properties(*dsi).LUW);
-      if (neds->boundaryConditions()) {
-        computeIterationMatrixBoundaryConditions(
-            *neds, *_dynamicalSystemsGraph->properties(*dsi).iterationMatrixBoundaryConditions,
-            *iterationMatrix);
-      }
-      // -- vfree =  twist - W^{-1} ResiduFree --
-      // At this point vfree = residuFree
-      // -> Solve WX = vfree and set vfree = X
-      siconos::algebra::solve(*_dynamicalSystemsGraph->properties(*dsi).LUW, *iterationMatrix,
-                              vfree, vfree);
-      vfree *= -1.0;
-      vfree += v_iter;
-    } else {
-      THROW_EXCEPTION(
-          "siconos::integrators::MoreauJeanOSI::initialize - Only implemented for "
-          "Lagrangian or NewtonEuler dynamical systems.");
-    }
+    vfree = *ds_work_vectors[tools::enum_to_index(wk_ds::residu_free)];
+    if (!ds.isLinear()) updateIterationMatrix(nextTime, ds, props);
+    solveIterationMatrix(ds, props, vfree);
+    vfree *= -1.0;
+    if (ds.isLinear())
+      vfree += ds.velocityMemory().getSiconosVector(0);
+    else
+      vfree += *ds_work_vectors[tools::enum_to_index(wk_ds::v_iter)];
   }
 }
 
 void siconos::integrators::MoreauJeanOSI::prepareNewtonIteration(double time) {
-  DEBUG_BEGIN(
-      " siconos::integrators::MoreauJeanOSI::prepareNewtonIteration(double "
-      "time)\n");
   siconos::graphs::DynamicalSystemsGraph::VIterator dsi, dsend;
-  auto sim = simulation();
-  auto time_step = sim->timeStep();
   for (std::tie(dsi, dsend) = _dynamicalSystemsGraph->vertices(); dsi != dsend; ++dsi) {
     if (!checkOSI(dsi)) continue;
-    // no dense iteration matrix (sparse one only, time-invariant: FEM MoreauJeanGOSI)
-    if (!_dynamicalSystemsGraph->properties(*dsi).iterationMatrix) continue;
-    auto ds = _dynamicalSystemsGraph->bundle(*dsi);
-    if (auto lds = std::dynamic_pointer_cast<siconos::modeling::LagrangianDS>(ds)) {
-      moreau_jean::computeIterationMatrix_Lagrangian_T(
-          time, time_step, _theta, *lds,
-          *_dynamicalSystemsGraph->properties(*dsi).iterationMatrix,
-          _dynamicalSystemsGraph->properties(*dsi).LUW);
-
-    } else if (auto lds =
-                   std::dynamic_pointer_cast<siconos::modeling::LagrangianSparseDS>(ds)) {
-      moreau_jean::computeIterationMatrix_Lagrangian_T(
-          time, time_step, _theta, *lds,
-          *_dynamicalSystemsGraph->properties(*dsi).iterationMatrix,
-          _dynamicalSystemsGraph->properties(*dsi).LUW);
-
-    } else if (auto neds = std::dynamic_pointer_cast<siconos::modeling::NewtonEulerDS>(ds)) {
-      moreau_jean::computeIterationMatrix_NewtonEuler(
-          time, time_step, _theta, *neds,
-          *_dynamicalSystemsGraph->properties(*dsi).iterationMatrix,
-          _dynamicalSystemsGraph->properties(*dsi).LUW);
-    }
+    auto& ds =
+        static_cast<siconos::modeling::SecondOrderDS&>(*_dynamicalSystemsGraph->bundle(*dsi));
+    auto& props = _dynamicalSystemsGraph->properties(*dsi);
+    // nothing to update for a linear system, nor for a sparse matrix (linear systems only)
+    if (ds.isLinear() || !props.iterationMatrix) continue;
+    updateIterationMatrix(time, ds, props);
   }
 
   if (!_explicitNewtonEulerDSOperators) {
@@ -1216,7 +633,7 @@ void siconos::integrators::MoreauJeanOSI::prepareNewtonIteration(double time) {
     }
   }
   if (!_explicitJacobiansOfRelation) {
-    sim->nonSmoothDynamicalSystem()->computeInteractionJacobians(time);
+    simulation()->nonSmoothDynamicalSystem()->computeInteractionJacobians(time);
   }
 
   DEBUG_END(
@@ -1462,309 +879,82 @@ void siconos::integrators::MoreauJeanOSI::integrate(double& tinit, double& tend,
   siconos::graphs::DynamicalSystemsGraph::VIterator dsi, dsend;
   for (std::tie(dsi, dsend) = _dynamicalSystemsGraph->vertices(); dsi != dsend; ++dsi) {
     if (!checkOSI(dsi)) continue;
-    // get the ds
-    auto ds = _dynamicalSystemsGraph->bundle(*dsi);
-    auto lltids = std::dynamic_pointer_cast<siconos::modeling::LagrangianLinearTIDS>(ds);
-
-    if (!lltids)
+    auto& ds =
+        static_cast<siconos::modeling::SecondOrderDS&>(*_dynamicalSystemsGraph->bundle(*dsi));
+    if (!ds.isLinear())
       THROW_EXCEPTION(
           "siconos::integrators::MoreauJeanOSI::integrate - not yet implemented ds of "
           "type:" +
-          siconos::types::type_name(*ds));
+          siconos::types::type_name(ds));
 
-    // get q and velocity pointers for previous time step
-    const auto& vold = lltids->velocityMemory().getSiconosVector(0);
-    const auto& qold = lltids->qMemory().getSiconosVector(0);
-
-    // velocity computation :
-    //
-    // v = vi + W^{-1}[ -h*C*vi - h*h*theta*K*vi - h*K*qi + h*theta*Fext(t) +
-    // h*(1-theta)
-    // * Fext(ti) ] + W^{-1}*pi+1
-    //
-    // get velocity pointers for current time step
-    auto& v = *lltids->velocity();
-    v = lltids->p_read(1);
-
-    // -- No need to update W --
-    if (lltids->hasDampingMatrix()) v -= h * lltids->dampingMatrix() * vold;
-    if (lltids->hasStiffnessMatrix()) {
-      auto coeff = h * h * _theta;
-      v -= coeff * lltids->stiffnessMatrix() * vold;  // v += -h^2*theta*K*vi
-      v -= h * lltids->stiffnessMatrix() * qold;
-    }
-    if (lltids->hasExternalForces()) {
-      // computes Fext(ti)
-      lltids->computeFext(tinit);
-      auto coeff = h * (1 - _theta);
-      v += coeff * lltids->fext();
-      // computes Fext(ti+1)
-      lltids->computeFext(tout);
-      coeff = h * _theta;
-      v += coeff * lltids->fext();
-    }
-    // -> Solve in place WX = v
-    siconos::algebra::solve(*_dynamicalSystemsGraph->properties(*dsi).LUW,
-                            *_dynamicalSystemsGraph->properties(*dsi).iterationMatrix, v, v);
-
+    // v = v_k + W^{-1} (p - h C v_k - h^2 theta K v_k - h K q_k + h F_ext,theta)
+    const auto& vold = ds.velocityMemory().getSiconosVector(0);
+    auto& v = *ds.velocity();
+    v = ds.p_read(1);
+    ds.addDampingTimes(vold, -h, v);
+    ds.addStiffnessTimes(vold, -(h * h * _theta), v);
+    ds.addStiffnessTimes(ds.qMemory().getSiconosVector(0), -h, v);
+    addExternalImpulse(ds, tinit, tout, 1., v);
+    solveIterationMatrix(ds, _dynamicalSystemsGraph->properties(*dsi), v);
     v += vold;
   }
 }
 
 void siconos::integrators::MoreauJeanOSI::updateState(const unsigned int) {
-  DEBUG_BEGIN(
-      "siconos::integrators::MoreauJeanOSI::updateState(const unsigned int "
-      ")\n");
+  const double h = simulation()->timeStep();
   siconos::graphs::DynamicalSystemsGraph::VIterator dsi, dsend;
-  auto time_step = simulation()->timeStep();
   for (std::tie(dsi, dsend) = _dynamicalSystemsGraph->vertices(); dsi != dsend; ++dsi) {
     if (!checkOSI(dsi)) continue;
-    auto& ds = *_dynamicalSystemsGraph->bundle(*dsi);
+    auto& ds =
+        static_cast<siconos::modeling::SecondOrderDS&>(*_dynamicalSystemsGraph->bundle(*dsi));
     auto& ds_work_vectors = *_dynamicalSystemsGraph->properties(*dsi).workVectors;
-    auto& v_iter = *ds_work_vectors[tools::enum_to_index(wk_ds::v_iter)];
-
-    moreau_jean::updateVelocity(time_step, _theta, ds, v_iter);
-    moreau_jean::updatePosition(time_step, _theta, ds);
+    *ds.velocity() = *ds_work_vectors[tools::enum_to_index(wk_ds::v_iter)];
+    ds.computePosition(h * _theta, ds.velocity_read(), h * (1. - _theta), *ds.q());
   }
 }
 
 void siconos::integrators::MoreauJeanOSI::computeIteration() {
-  DEBUG_BEGIN("siconos::integrators::MoreauJeanOSI::computeIteration()\n");
+  // v = vfree + W^{-1} p
   auto sim = simulation();
-  double RelativeTol = sim->relativeConvergenceTol();
-  bool useRCC = sim->useRelativeConvergenceCriteron();
-  if (useRCC) sim->setRelativeConvergenceCriterionHeld(true);
+  // The positions are not updated here but in updateState: there is no increment to compare
+  // with the relative tolerance.
+  if (sim->useRelativeConvergenceCriteron()) sim->setRelativeConvergenceCriterionHeld(true);
 
   siconos::graphs::DynamicalSystemsGraph::VIterator dsi, dsend;
   for (std::tie(dsi, dsend) = _dynamicalSystemsGraph->vertices(); dsi != dsend; ++dsi) {
     if (!checkOSI(dsi)) continue;
-    auto& ds = *_dynamicalSystemsGraph->bundle(*dsi);
-    auto& ds_work_vectors = *_dynamicalSystemsGraph->properties(*dsi).workVectors;
+    auto& ds =
+        static_cast<siconos::modeling::SecondOrderDS&>(*_dynamicalSystemsGraph->bundle(*dsi));
+    const auto& props = _dynamicalSystemsGraph->properties(*dsi);
+    auto& ds_work_vectors = *props.workVectors;
+    auto& v_iter = *ds_work_vectors[tools::enum_to_index(wk_ds::v_iter)];
+    const auto& vfree = *ds_work_vectors[tools::enum_to_index(wk_ds::vfree)];
+    const auto& bc = ds.boundaryConditions();
+    const bool hasInput = ds.p(_levelMaxForInput) && ds.p(_levelMaxForInput)->size() > 0;
 
-    // Get the DS type
-    auto dsType = siconos::types::type_value(ds);
-
-    auto v_iter = ds_work_vectors[tools::enum_to_index(wk_ds::v_iter)];
-
-    // 3 - Lagrangian Systems
-    if (dsType == siconos::modeling::Type::LagrangianDS ||
-        dsType == siconos::modeling::Type::LagrangianLinearTIDS ||
-        dsType == siconos::modeling::Type::LagrangianLinearDiagonalDS) {
-      // get dynamical system
-      auto& d = static_cast<siconos::modeling::LagrangianDS&>(ds);
-      auto& vfree = *ds_work_vectors[tools::enum_to_index(wk_ds::vfree)];
-
-      //    auto *vfree = d.velocityFree();
-      // auto &v = *d.velocity();
-
-      if (d.p(_levelMaxForInput) && d.p(_levelMaxForInput)->size() > 0) {
-        assert(((d.p(_levelMaxForInput)).get()) &&
-               " siconos::integrators::MoreauJeanOSI::ComputeIteration() "
-               "*d.p(_levelMaxForInput) "
-               "== nullptr.");
-        *v_iter = d.p_read(_levelMaxForInput);  // v = p
-        if (d.boundaryConditions()) {
-          for (auto itindex : d.boundaryConditions()->velocityIndices()) {
-            (*v_iter)(itindex) = 0.0;
-          }
-        }
-
-        if (dsType == siconos::modeling::Type::LagrangianLinearDiagonalDS) {
-          (*v_iter) = vfree;
-          auto& iterationMatrix = *_dynamicalSystemsGraph->properties(*dsi).iterationMatrix;
-          (*v_iter) += iterationMatrix.diagonal().cwiseProduct(*v_iter);
-        } else {
-          siconos::algebra::solve(*_dynamicalSystemsGraph->properties(*dsi).LUW,
-                                  *_dynamicalSystemsGraph->properties(*dsi).iterationMatrix,
-                                  *v_iter, *v_iter);
-
-          (*v_iter) += vfree;
-        }
-      } else {
-        (*v_iter) = vfree;
-      }
-      DEBUG_EXPR(siconos::algebra::print(v));
-
-      if (d.boundaryConditions()) {
-        int bc = 0;
-        auto columntmp = std::make_shared<siconos::algebra::SiconosVector>(ds.dimension());
-
-        for (auto itindex : d.boundaryConditions()->velocityIndices()) {
-          *columntmp =
-              _dynamicalSystemsGraph->properties(*dsi).iterationMatrixBoundaryConditions->col(
-                  bc);
-          /*\warning we assume that W is symmetric in the Lagrangian case*/
-
-          double value = -1. * columntmp->dot(*v_iter);
-          if (d.p(_levelMaxForInput) && d.p(_levelMaxForInput)->size() > 0) {
-            value += (d.p_read(_levelMaxForInput))(itindex);
-          }
-          /* \warning the computation of reactionToBoundaryConditions take into
-             account the contact impulse but not the external and internal
-             forces. A complete computation of the residu should be better */
-          (*d.reactionToBoundaryConditions())(bc) = value;
-          bc++;
-        }
-      }
-
-      auto& local_buffer = *ds_work_vectors[tools::enum_to_index(wk_ds::buffer)];
-      // Save value of q in stateTmp for future convergence computation
-      auto baux = useRCC && sim->relativeConvergenceCriterionHeld();
-
-      if (baux) local_buffer = d.q_read();
-
-      // moreau_jean::updatePosition(sim->timeStep(), _theta, ds);
-
-      if (baux) {
-        double ds_norm_ref = 1. + ds.x0().norm();  // Should we save this in the graph?
-        local_buffer -= d.q_read();
-        double aux = (local_buffer.norm()) / ds_norm_ref;
-        if (aux > RelativeTol) sim->setRelativeConvergenceCriterionHeld(false);
-      }
-    } else if (dsType == siconos::modeling::Type::LagrangianSparseDS ||
-               dsType == siconos::modeling::Type::LagrangianSparseLinearTIDS) {
-      DEBUG_PRINT(
-          "siconos::integrators::MoreauJeanOSI::ComputeIteration(), dsType == "
-          "siconos::modeling::Type::LagrangianSparseDS || dsType == "
-          "siconos::modeling::Type::LagrangianSparseLinearTIDS \n");
-      // get dynamical system
-      auto& d = static_cast<siconos::modeling::LagrangianSparseDS&>(ds);
-      auto& vfree = *ds_work_vectors[tools::enum_to_index(wk_ds::vfree)];
-
-      //    auto *vfree = d.velocityFree();
-      // auto &v = *d.velocity();
-
-      if (d.p(_levelMaxForInput) && d.p(_levelMaxForInput)->size() > 0) {
-        assert(((d.p(_levelMaxForInput)).get()) &&
-               " siconos::integrators::MoreauJeanOSI::ComputeIteration() "
-               "*d.p(_levelMaxForInput) "
-               "== nullptr.");
-        *v_iter = d.p_read(_levelMaxForInput);  // v = p
-        if (d.boundaryConditions()) {
-          for (auto itindex : d.boundaryConditions()->velocityIndices()) {
-            (*v_iter)(itindex) = 0.0;
-          }
-        }
-        siconos::algebra::solve(*_dynamicalSystemsGraph->properties(*dsi).LUW,
-                                *_dynamicalSystemsGraph->properties(*dsi).iterationMatrix,
-                                *v_iter, *v_iter);
-
-        *v_iter += vfree;
-
-      } else {
-        *v_iter = vfree;
-      }
-      DEBUG_EXPR(siconos::algebra::print(v));
-
-      if (d.boundaryConditions()) {
-        int bc = 0;
-        auto columntmp = std::make_shared<siconos::algebra::SiconosVector>(ds.dimension());
-
-        for (auto itindex : d.boundaryConditions()->velocityIndices()) {
-          *columntmp =
-              _dynamicalSystemsGraph->properties(*dsi).iterationMatrixBoundaryConditions->col(
-                  bc);
-          /*\warning we assume that W is symmetric in the Lagrangian case*/
-
-          double value = -1. * columntmp->dot(*v_iter);
-          if (d.p(_levelMaxForInput) && d.p(_levelMaxForInput)->size() > 0) {
-            value += (d.p_read(_levelMaxForInput))(itindex);
-          }
-          /* \warning the computation of reactionToBoundaryConditions take into
-             account the contact impulse but not the external and internal
-             forces. A complete computation of the residu should be better */
-          (*d.reactionToBoundaryConditions())(bc) = value;
-          bc++;
-        }
-      }
-
-      auto& local_buffer = *ds_work_vectors[tools::enum_to_index(wk_ds::buffer)];
-      // Save value of q in stateTmp for future convergence computation
-      auto baux = useRCC && sim->relativeConvergenceCriterionHeld();
-
-      if (baux) local_buffer = d.q_read();
-
-      // moreau_jean::updatePosition(sim->timeStep(), _theta, ds);
-
-      if (baux) {
-        double ds_norm_ref = 1. + ds.x0().norm();  // Should we save this in the graph?
-        local_buffer -= d.q_read();
-        double aux = (local_buffer.norm()) / ds_norm_ref;
-        if (aux > RelativeTol) sim->setRelativeConvergenceCriterionHeld(false);
-      }
-    } else if (dsType == siconos::modeling::Type::NewtonEulerDS) {
-      DEBUG_PRINT(
-          "siconos::integrators::MoreauJeanOSI::ComputeIteration(), "
-          "dsType == "
-          "siconos::modeling::Type::NewtonEulerDS \n");
-
-      // get dynamical system
-      auto& d = static_cast<siconos::modeling::NewtonEulerDS&>(ds);
-      // auto &v = *d.twist();
-      // DEBUG_PRINT("siconos::integrators::MoreauJeanOSI::ComputeIteration()\n ")
-      // DEBUG_EXPR(siconos::algebra::print(d));
-      DEBUG_PRINT("siconos::integrators::MoreauJeanOSI::ComputeIteration() prev v\n")
-
-      // failure on bullet sims
-      // d.p(_levelMaxForInput) is checked in next condition
-      // assert(((d.p(_levelMaxForInput)).get()) &&
-      //       " siconos::integrators::MoreauJeanOSI::ComputeIteration()
-      //       *d.p(_levelMaxForInput)
-      //       == nullptr.");
-
-      auto& vfree = *ds_work_vectors[tools::enum_to_index(wk_ds::vfree)];
-
-      if (d.p(_levelMaxForInput) && d.p(_levelMaxForInput)->size() > 0) {
-        /*d.p has been fill by the Relation->computeInput, it contains
-          B \lambda _{k+1}*/
-        *v_iter = d.p_read(_levelMaxForInput);  // v = p
-        if (d.boundaryConditions())
-          for (auto itindex : d.boundaryConditions()->velocityIndices()) {
-            (*v_iter)(itindex) = 0.;
-          }
-        siconos::algebra::solve(*_dynamicalSystemsGraph->properties(*dsi).LUW,
-                                *_dynamicalSystemsGraph->properties(*dsi).iterationMatrix,
-                                *v_iter, *v_iter);
-        DEBUG_EXPR(std::cout << d.p_read(_levelMaxForInput));
-        DEBUG_PRINT("siconos::integrators::MoreauJeanOSI::ComputeIteration W CT lambda\n");
-        DEBUG_EXPR(siconos::algebra::print(v));
-        *v_iter += vfree;
-      } else
-        *v_iter = vfree;
-      DEBUG_PRINT("siconos::integrators::MoreauJeanOSI::ComputeIteration work free\n");
-      DEBUG_EXPR(siconos::algebra::print(vfree));
-      DEBUG_PRINT("siconos::integrators::MoreauJeanOSI::ComputeIteration new v\n");
-      DEBUG_EXPR(siconos::algebra::print(v));
-
-      if (d.boundaryConditions()) {
-        int bc = 0;
-        auto columntmp = std::make_shared<siconos::algebra::SiconosVector>(ds.dimension());
-
-        for (auto itindex : d.boundaryConditions()->velocityIndices()) {
-          *columntmp =
-              _dynamicalSystemsGraph->properties(*dsi).iterationMatrixBoundaryConditions->col(
-                  bc);
-          /*\warning we assume that W is symmetric in the Lagrangian case*/
-          double value = -1. * columntmp->dot(d.twist_read());
-          if (d.p(_levelMaxForInput) && d.p(_levelMaxForInput)->size() > 0) {
-            value += (d.p_read(_levelMaxForInput))(itindex);
-          }
-          /* \warning the computation of reactionToBoundaryConditions take into
-             account the contact impulse but not the external and internal
-             forces. A complete computation of the residu should be better */
-          (*d.reactionToBoundaryConditions())(bc) = value;
-          bc++;
-        }
-      }
-      // moreau_jean::updatePosition(sim->timeStep(), _theta, ds);
+    if (hasInput) {
+      v_iter = ds.p_read(_levelMaxForInput);
+      if (bc)
+        for (auto itindex : bc->velocityIndices()) v_iter(itindex) = 0.0;
+      solveIterationMatrix(ds, props, v_iter);
+      v_iter += vfree;
     } else
-      THROW_EXCEPTION(
-          "siconos::integrators::MoreauJeanOSI::computeIteration - not yet "
-          "implemented for "
-          "Dynamical system of type: " +
-          siconos::types::type_name(ds));
+      v_iter = vfree;
+
+    if (bc) {
+      siconos::algebra::Index column = 0;
+      for (auto itindex : bc->velocityIndices()) {
+        /* \warning we assume that W is symmetric */
+        double value = -1. * props.iterationMatrixBoundaryConditions->col(column).dot(v_iter);
+        if (hasInput) value += ds.p_read(_levelMaxForInput)(itindex);
+        /* \warning the computation of reactionToBoundaryConditions take into
+           account the contact impulse but not the external and internal
+           forces. A complete computation of the residu should be better */
+        (*ds.reactionToBoundaryConditions())(column) = value;
+        column++;
+      }
+    }
   }
-  DEBUG_END("siconos::integrators::MoreauJeanOSI::computeIteration()\n");
 }
 
 bool siconos::integrators::MoreauJeanOSI::addInteractionInIndexSet(
@@ -1874,127 +1064,37 @@ bool siconos::integrators::MoreauJeanOSI::removeInteractionFromIndexSet(
 }
 
 siconos::algebra::SiconosDenseMatrix siconos::integrators::MoreauJeanOSI::computeWorkForces() {
-  DEBUG_BEGIN("MoreauJeanOSI::computeWorkForces()\n");
+  // For each system with forces: its number and the work of the forces over the step,
+  //   h (theta F(v, q, t) + (1-theta) F(v_k, q_k, t_k)) . (theta v + (1-theta) v_k)
   auto sim = simulation();
-  double t = sim->nextTime();         // End of the time step
-  double told = sim->startingTime();  // Beginning of the time step
-  double h = t - told;                // time step length
-
-  DEBUG_PRINTF("nextTime %f\n", t);
-  DEBUG_PRINTF("startingTime %f\n", told);
-  DEBUG_PRINTF("time step size %f\n", h);
-
-  // Operators computed at told have index i, and (i+1) at t.
-
-  // Iteration through the set of Dynamical Systems.
-  //
+  const double t = sim->nextTime();          // End of the time step
+  const double h = t - sim->startingTime();  // time step length
 
   auto number_of_ds = sim->nonSmoothDynamicalSystem()->getNumberOfDS();
-  siconos::algebra::SiconosDenseMatrix workForces{number_of_ds, 2};
-
+  siconos::algebra::SiconosDenseMatrix workForces(number_of_ds, 2);
+  workForces.setZero();
   siconos::algebra::Index cnt_ds = 0;
 
   siconos::graphs::DynamicalSystemsGraph::VIterator dsi, dsend;
   for (std::tie(dsi, dsend) = _dynamicalSystemsGraph->vertices(); dsi != dsend; ++dsi) {
     if (!checkOSI(dsi)) continue;
-    auto ds = _dynamicalSystemsGraph->bundle(*dsi);
+    auto& ds =
+        static_cast<siconos::modeling::SecondOrderDS&>(*_dynamicalSystemsGraph->bundle(*dsi));
+    if (!ds.hasForces()) continue;
+    siconos::algebra::SiconosVector f_k_theta =
+        (1. - _theta) * ds.forcesMemory().getSiconosVector(0);
+    siconos::algebra::SiconosVector v_k_theta =
+        (1. - _theta) * ds.velocityMemory().getSiconosVector(0);
 
-    // 3 - Lagrangian Non Linear Systems
-    if (auto lds = std::dynamic_pointer_cast<siconos::modeling::LagrangianDS>(ds)) {
-      siconos::algebra::SiconosVector f_k_theta{lds->dimension()};
-      siconos::algebra::SiconosVector v_k_theta{lds->dimension()};
-      f_k_theta.setZero();
-      v_k_theta.setZero();
+    ds.computeForces(ds.velocity_read(), ds.q_read(), t);
+    ds.addForces(_theta, f_k_theta);
+    v_k_theta += _theta * ds.velocity_read();
 
-      if (lds->hasTotalForces()) {
-        // Cheaper version: get forces(ti,vi,qi) from memory
-        f_k_theta += (1. - _theta) * lds->forcesMemory().getSiconosVector(0);
-        v_k_theta += (1. - _theta) * lds->velocityMemory().getSiconosVector(0);
-
-        // computes forces(ti+1, v_k,i+1, q_k,i+1) = forces(t,v,q)
-        lds->computeTotalForces(lds->velocity_read(), lds->q_read(), t);
-        f_k_theta += _theta * lds->totalForces();
-        v_k_theta += _theta * lds->velocity_read();
-
-        DEBUG_PRINT("MoreauJeanOSI:: new forces :\n");
-        DEBUG_EXPR(siconos::algebra::print(*lds->totalForces()););
-        DEBUG_EXPR(siconos::algebra::print(*f_k_theta););
-
-        // scalar product
-        workForces(cnt_ds, 0) =
-            static_cast<siconos::algebra::SiconosDenseMatrix::Scalar>(ds->number());
-        workForces(cnt_ds, 1) = h * f_k_theta.dot(v_k_theta);
-        cnt_ds++;
-        DEBUG_EXPR(siconos::algebra::print(*workForces););
-      }
-    } else if (auto lds =
-                   std::dynamic_pointer_cast<siconos::modeling::LagrangianSparseDS>(ds)) {
-      siconos::algebra::SiconosVector f_k_theta{lds->dimension()};
-      siconos::algebra::SiconosVector v_k_theta{lds->dimension()};
-      f_k_theta.setZero();
-      v_k_theta.setZero();
-
-      if (lds->hasTotalForces()) {
-        // Cheaper version: get forces(ti,vi,qi) from memory
-        f_k_theta += (1. - _theta) * lds->forcesMemory().getSiconosVector(0);
-        v_k_theta += (1. - _theta) * lds->velocityMemory().getSiconosVector(0);
-
-        // computes forces(ti+1, v_k,i+1, q_k,i+1) = forces(t,v,q)
-        lds->computeTotalForces(lds->velocity_read(), lds->q_read(), t);
-        f_k_theta += _theta * lds->totalForces();
-        v_k_theta += _theta * lds->velocity_read();
-
-        DEBUG_PRINT("MoreauJeanOSI:: new forces :\n");
-        DEBUG_EXPR(siconos::algebra::print(*lds->totalForces()););
-        DEBUG_EXPR(siconos::algebra::print(*f_k_theta););
-
-        // scalar product
-        workForces(cnt_ds, 0) =
-            static_cast<siconos::algebra::SiconosDenseMatrix::Scalar>(ds->number());
-        workForces(cnt_ds, 1) = h * f_k_theta.dot(v_k_theta);
-        cnt_ds++ DEBUG_EXPR(siconos::algebra::print(*workForces););
-      }
-    } else if (auto neds = std::dynamic_pointer_cast<siconos::modeling::NewtonEulerDS>(ds)) {
-      DEBUG_PRINT("MoreauJeanOSI::computeWorkForces(), dsType == Type::NewtonEulerDS\n");
-      // residu = M (v_k,i+1 - v_i) - h*_theta*forces(t,v_k,i+1, q_k,i+1) -
-      // h*(1-_theta)*forces(ti,vi,qi) - pi+1
-      siconos::algebra::SiconosVector f_k_theta{neds->dimension()};
-      siconos::algebra::SiconosVector v_k_theta{neds->dimension()};
-
-      DEBUG_PRINTF("MoreauJeanOSI:: _theta = %e\n", _theta);
-      DEBUG_PRINTF("MoreauJeanOSI:: h = %e\n", h);
-
-      // Cheaper version: get forces(ti,vi,qi) from memory
-      f_k_theta = (1. - _theta) * neds->forcesMemory().getSiconosVector(0);
-      v_k_theta = (1. - _theta) * neds->twistMemory().getSiconosVector(0);
-
-      // computes forces(ti,v,q)
-      neds->computeWrench(neds->twist_read(), neds->q_read(), t);
-      f_k_theta += _theta * neds->wrench();
-      v_k_theta += _theta * neds->twist_read();
-
-      DEBUG_PRINT("MoreauJeanOSI:: new forces :\n");
-      DEBUG_EXPR(siconos::algebra::print(*neds->totalForces()););
-      DEBUG_EXPR(siconos::algebra::print(*f_k_theta););
-
-      // scalar product
-      workForces(cnt_ds, 0) =
-          static_cast<siconos::algebra::SiconosDenseMatrix::Scalar>(ds->number());
-      workForces(cnt_ds, 1) = h * f_k_theta.dot(v_k_theta);
-
-      cnt_ds++;
-      // std::cout << "v_k_theta"; siconos::algebra::print(v_k_theta);
-      // std::cout << "f_k_theta"; siconos::algebra::print(f_k_theta);
-      // std::cout << "workForce"; siconos::algebra::print(workForces);
-      // getchar();
-
-      DEBUG_PRINT("MoreauJeanOSI::computeWorkForces :\n");
-    } else
-      THROW_EXCEPTION(
-          "MoreauJeanOSI::computeWorkForces - not yet implemented this kind of Dynamical "
-          "system.");
+    workForces(cnt_ds, 0) =
+        static_cast<siconos::algebra::SiconosDenseMatrix::Scalar>(ds.number());
+    workForces(cnt_ds, 1) = h * f_k_theta.dot(v_k_theta);
+    cnt_ds++;
   }
-  DEBUG_END("MoreauJeanOSI::computeWorkForces()\n");
   return workForces;  // RVO
 }
 
@@ -2034,101 +1134,6 @@ void siconos::integrators::MoreauJeanOSI::updateInteractionInternalState() {
     }
   }
   DEBUG_END("MoreauJeanOSI::updateInteractionInternalState()\n");
-}
-
-void siconos::integrators::moreau_jean::computeIterationMatrix_NewtonEuler(
-    double time, double time_step, double theta, siconos::modeling::NewtonEulerDS& neds,
-    Eigen::Ref<siconos::algebra::SiconosMatrix66> iterationMatrix,
-    std::shared_ptr<siconos::algebra::SiconosDenseLUMatrix>& luw) {
-  // Compute W matrix of the Dynamical System ds, at time t and for the current
-  // ds state.
-  iterationMatrix = neds.totalInertiaMatrix();
-  auto coeff = time_step * theta;
-  if (neds.hasJacobianWrenchOver_twist()) {
-    neds.computeJacobianWrenchOver_twist(neds.twist_read(), neds.q_read(), time);
-    iterationMatrix -= coeff * neds.jacobianWrenchOver_twist();
-  }
-  if (neds.hasJacobianWrenchOver_q()) {
-    neds.computeJacobianWrenchOver_q(neds.twist_read(), neds.q_read(), time);
-
-    iterationMatrix -= coeff * coeff * (neds.jacobianWrenchOver_q() * neds.T());
-    //*W -= h*h*_theta*_theta**K;
-  }
-
-  // LU Factorize the iteration matrix
-  luw = std::make_shared<siconos::algebra::SiconosDenseLUMatrix>(iterationMatrix);
-}
-
-void siconos::integrators::moreau_jean::updateVelocity(
-    double time_step, double theta, siconos::modeling::DynamicalSystem& ds,
-    const siconos::algebra::SiconosVector& v_iter) {
-  DEBUG_BEGIN("siconos::integrators::moreau_jean::updatePosition(...)\n");
-
-  auto dsType = siconos::types::type_value(ds);
-  // 3 - Lagrangian Systems
-  if (dsType == siconos::modeling::Type::LagrangianDS ||
-      dsType == siconos::modeling::Type::LagrangianLinearTIDS ||
-      dsType == siconos::modeling::Type::LagrangianLinearDiagonalDS) {
-    DEBUG_PRINT(
-        "siconos::integrators::MoreauJeanOSI::updateState(const unsigned int "
-        "), dsType == "
-        "siconos::modeling::Type::LagrangianDS || dsType == "
-        "siconos::modeling::Type::LagrangianLinearTIDS \n");
-    // get dynamical system
-    auto& d = static_cast<siconos::modeling::LagrangianDS&>(ds);
-    *d.velocity() = v_iter;
-  } else if (dsType == siconos::modeling::Type::LagrangianSparseDS ||
-             dsType == siconos::modeling::Type::LagrangianSparseLinearTIDS) {
-    DEBUG_PRINT(
-        "siconos::integrators::MoreauJeanOSI::updateState(const unsigned int "
-        "), dsType == "
-        "siconos::modeling::Type::LagrangianSparseDS || dsType == "
-        "siconos::modeling::Type::LagrangianSparseLinearTIDS \n");
-    // get dynamical system
-    auto& d = static_cast<siconos::modeling::LagrangianSparseDS&>(ds);
-    *d.velocity() = v_iter;
-  } else if (dsType == siconos::modeling::Type::NewtonEulerDS) {
-    auto& d = static_cast<siconos::modeling::NewtonEulerDS&>(ds);
-    *d.twist() = v_iter;
-  }
-  DEBUG_END("siconos::integrators::moreau_jean::updatePosition(...)");
-}
-
-void siconos::integrators::moreau_jean::updatePosition(
-    double time_step, double theta, siconos::modeling::DynamicalSystem& ds) {
-  DEBUG_BEGIN("siconos::integrators::moreau_jean::updatePosition(...)\n");
-
-  auto dsType = siconos::types::type_value(ds);
-  // 1 - Lagrangian Systems
-  if (dsType == siconos::modeling::Type::LagrangianDS ||
-      dsType == siconos::modeling::Type::LagrangianLinearTIDS ||
-      dsType == siconos::modeling::Type::LagrangianLinearDiagonalDS) {
-    siconos::modeling::LagrangianDS& lds = static_cast<siconos::modeling::LagrangianDS&>(ds);
-    // *q = *qold + h*(theta * *v +(1.0 - theta)* *vold)
-    *(lds.q()) = time_step * theta * lds.velocity_read() +
-                 time_step * (1. - theta) * lds.velocityMemory().getSiconosVector(0) +
-                 lds.qMemory().getSiconosVector(0);
-  } else if (dsType == siconos::modeling::Type::LagrangianSparseDS ||
-             dsType == siconos::modeling::Type::LagrangianSparseLinearTIDS) {
-    auto& lds = static_cast<siconos::modeling::LagrangianSparseDS&>(ds);
-    // *q = *qold + h*(theta * *v +(1.0 - theta)* *vold)
-    *(lds.q()) = time_step * theta * lds.velocity_read() +
-                 time_step * (1. - theta) * lds.velocityMemory().getSiconosVector(0) +
-                 lds.qMemory().getSiconosVector(0);
-  } else if (dsType == siconos::modeling::Type::NewtonEulerDS) {
-    siconos::modeling::NewtonEulerDS& neds =
-        static_cast<siconos::modeling::NewtonEulerDS&>(ds);
-    siconos::algebra::SiconosVector6 velocityIncrement{neds.dimension()};
-    velocityIncrement = time_step * theta * neds.twist_read() +
-                        time_step * (1. - theta) * neds.twistMemory().getSiconosVector(0);
-
-    neds.q()->head(3) = velocityIncrement.head(3);
-    siconos::geometry::quaternionFromTwistVector(velocityIncrement, *neds.q());
-    DEBUG_EXPR(siconos::algebra::print(q));
-    siconos::geometry::compositionLawLieGroup(neds.qMemory().getSiconosVector(0), *neds.q());
-    DEBUG_EXPR(siconos::algebra::print(q));
-  }
-  DEBUG_END("siconos::integrators::moreau_jean::updatePosition(...)");
 }
 
 // CZM-specific: updateInput override for cohesive zone models

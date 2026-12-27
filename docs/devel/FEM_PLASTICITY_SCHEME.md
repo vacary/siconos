@@ -360,7 +360,7 @@ Before 2026-11-26 the 1446-element mesh took 167 s (636: 24 s), ~70 s of them in
 - the dense LU (`FullPivLU`) of the (n_v + n_σ)² iteration matrix in
   `fem::MoreauJeanOSI::initializeIterationMatrix` (~30 s), useless for
   `fem::MoreauJeanGOSI` (the one-step problem holds W): skipped there
-  (`needsIterationMatrixLU()`);
+  (now `useSparseIterationMatrix()`);
 - the renumbering of the graphs (`Topology::setProperties` at each step through
   `Simulation::initialize`, `updateIndexSets` at each Newton iteration): O(V + E), and all
   the element interactions share the solid, so the interaction graphs have n_el²/2 edges.
@@ -370,7 +370,8 @@ Before 2026-11-26 the 1446-element mesh took 167 s (636: 24 s), ~70 s of them in
   `StressLinearTIR`) and the condensation at each step: done once (see above).
 
 - the dense iteration matrix (n_v + n_σ)²: `fem::MoreauJeanGOSI` assembles W sparse
-  (`MoreauJeanOSI::initializeSparseIterationMatrix`, graph property
+  (`SolidLinearTIDS::assembleIterationMatrix`, called by the kernel
+  `MoreauJeanOSI::initializeIterationMatrix` when `useSparseIterationMatrix()`; graph property
   `iterationMatrixSparse`, read by `OSNSMatrix::fillW` instead of the dense
   `iterationMatrix`, left null), with the boundary conditions applied on the sparse matrix
   (columns of the prescribed velocities kept in `iterationMatrixBoundaryConditions`, rows and

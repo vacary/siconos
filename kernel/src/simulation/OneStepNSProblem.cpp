@@ -8,11 +8,7 @@
 #include "OneStepNSProblem.hpp"
 
 #include "Interaction.hpp"
-#include "LagrangianDS.hpp"
-#include "LagrangianSparseDS.hpp"
-#include "MoreauJeanOSI.hpp"
-#include "NewMarkAlphaOSI.hpp"
-#include "NewtonEulerDS.hpp"
+#include "NonSmoothLaw.hpp"
 #include "NumericsVerbose.h"
 #include "OneStepIntegrator.hpp"
 #include "SiconosMatrix.hpp"
@@ -330,92 +326,6 @@ void siconos::nonsmooth_formulations::OneStepNSProblem::initialize(
     _maxSize = simulation()->nonSmoothDynamicalSystem()->topology()->numberOfConstraints();
 }
 
-std::shared_ptr<siconos::algebra::SiconosDenseLUMatrix>
-siconos::nonsmooth_formulations::OneStepNSProblem::getOSIMatrix(
-    siconos::integrators::OneStepIntegrator& osi,
-    std::shared_ptr<siconos::modeling::DynamicalSystem> ds) {
-  // Returns the LU factorization of the integration matrix of the one-step integrator
-
-  // Matrix depends on OSI type.
-  std::shared_ptr<siconos::algebra::SiconosDenseLUMatrix> luIterationMatrix{nullptr};
-
-  auto osiType = osi.getType();
-  // auto dsType = Type::value(*ds);
-
-  // First, we deal with the non-standard cases (when iteration matrix is not available in
-  // the graph)
-  if (osiType == siconos::integrators::IntegratorType::CVODEOSI) {
-    if (auto lds = dynamic_pointer_cast<siconos::modeling::LagrangianDS>(ds)) {
-      luIterationMatrix = lds->LUMass();
-    }  // else if (auto lds =
-       // dynamic_pointer_cast<siconos::modeling::LagrangianSparseDS>(ds))
-    // {
-    //   luIterationMatrix = lds->LUMass();
-    else
-      THROW_EXCEPTION(
-          "siconos::nonsmooth_formulations::OneStepNSProblem::getOSIMatrix is implemented "
-          "for "
-          "CvodeOSI "
-          "only with LagrangianDS systems.");
-  } else if (osiType == siconos::integrators::IntegratorType::NEWMARKALPHAOSI) {
-    if (auto lds = dynamic_pointer_cast<siconos::modeling::LagrangianDS>(ds)) {
-      auto allOSNS = osi.simulation()->oneStepNSProblems();
-      // If LCP at acceleration level
-      if (((*allOSNS)[siconos::simulation::SICONOS_OSNSP_ED_SMOOTH_ACC]).get() == this) {
-        luIterationMatrix = lds->LUMass();
-      } else  // It LCP at position level
-      {
-        luIterationMatrix = osi.LUiterationMatrix(ds);
-      }
-    } else {
-      THROW_EXCEPTION(
-          "siconos::nonsmooth_formulations::OneStepNSProblem::getOSIMatrix is implemented "
-          "for "
-          "NewmarkAlphaOSI only with LagrangianDS systems.");
-    }
-  } else if (osiType == siconos::integrators::IntegratorType::D1MINUSLINEAROSI) {
-    DEBUG_PRINT(
-        "siconos::nonsmooth_formulations::OneStepNSProblem::getOSIMatrix  for osiType "
-        "siconos::integrators::IntegratorType::D1MINUSLINEAR\n");
-    /** \warning V.A. 30/052013 for implicit D1Minus it will not be the mass matrix for all
-    OSNSP*/
-    if (auto lds = dynamic_pointer_cast<siconos::modeling::LagrangianDS>(ds)) {
-      /*Copy of the current mass matrix. */
-      if (lds->hasLUMass()) luIterationMatrix = lds->LUMass();
-      //   block = std::make_shared<siconos::algebra::SiconosMatrix>(*Mass);
-    } else if (auto d = dynamic_pointer_cast<siconos::modeling::NewtonEulerDS>(ds)) {
-      if (d->hasLUMass()) luIterationMatrix = d->LUMass();
-    } else
-      THROW_EXCEPTION(
-          "siconos::nonsmooth_formulations::OneStepNS::getOSIMatrix for D1Minus, only "
-          "implemented for LagrangianDS or NewtonEulerDS (use solveWithOSIMatrix for "
-          "LagrangianSparseDS)");
-  }
-  // for ZeroOrderHoldOSI, the central block is Ad = \int exp{As} ds over t_k, t_{k+1}
-  // note FP: but it seems that getOSIMatrix is not used in this case ...
-  // Try and review this later
-  else if (osiType == siconos::integrators::IntegratorType::ZOHOSI) {
-    THROW_EXCEPTION("getOSIMatrix - Must not be used for ZOHOSI");
-    //    luIterationMatrix =
-    //    (static_cast<siconos::integrators::ZeroOrderHoldOSI&>(osi)).Ad(ds);
-  } else if (osiType == siconos::integrators::IntegratorType::MOREAUJEANBILBAOOSI) {
-    THROW_EXCEPTION("getOSIMatrix - Must not be used for MOREAUJEANBILBAOOSI");
-  } else {  // if (osiType == siconos::integrators::IntegratorType::MOREAUJEANOSI ||
-            //     osiType == siconos::integrators::IntegratorType::MOREAUDIRECTPROJECTIONOSI
-            //     ||
-            //
-            //     osiType == siconos::integrators::IntegratorType::SCHATZMANPAOLIOSI ||
-            //     osiType == siconos::integrators::IntegratorType::EULERMOREAUOSI ||)
-
-    // // All other cases but we keep osiType test for the time being ...
-    luIterationMatrix = osi.LUiterationMatrix(ds);
-  }
-  // else THROW_EXCEPTION(
-  //     "siconos::nonsmooth_formulations::OneStepNSProblem::getOSIMatrix not yet implemented
-  //     " "for " "Integrator of type " + siconos::tools::enum_to_string(osiType));
-  return luIterationMatrix;
-}
-
 void siconos::nonsmooth_formulations::OneStepNSProblem::setSolverId(int solverId) {
   // And create a new one, with default parameters values.
   _numerics_solver_options.reset(solver_options_create(solverId), solver_options_delete);
@@ -441,25 +351,4 @@ void siconos::nonsmooth_formulations::OneStepNSProblem::updateInteractionInterna
   }
   DEBUG_END(
       "siconos::nonsmooth_formulations::OneStepNSProblem::updateInteractionInternalState()\n");
-}
-
-bool siconos::nonsmooth_formulations::OneStepNSProblem::solveWithOSIMatrix(
-    siconos::integrators::OneStepIntegrator& osi,
-    std::shared_ptr<siconos::modeling::DynamicalSystem> ds,
-    siconos::algebra::SiconosMatrix& X) {
-  // Sparse case: D1MinusLinearOSI uses the (sparse) LU factorization of the mass matrix.
-  // It cannot be returned by getOSIMatrix (dense LU), so solve directly.
-  if (osi.getType() == siconos::integrators::IntegratorType::D1MINUSLINEAROSI) {
-    if (auto lsds = std::dynamic_pointer_cast<siconos::modeling::LagrangianSparseDS>(ds)) {
-      if (lsds->hasMass()) lsds->init_lu_mass();  // factorize if not up to date
-      if (!lsds->LUMass()) return false;          // identity mass
-      X = lsds->LUMass()->solve(X);
-      return true;
-    }
-  }
-  // Dense cases
-  auto luIterationMatrix = getOSIMatrix(osi, ds);
-  if (!luIterationMatrix) return false;  // identity
-  X = luIterationMatrix->solve(X);
-  return true;
 }

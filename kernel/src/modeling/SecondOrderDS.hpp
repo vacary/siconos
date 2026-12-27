@@ -189,6 +189,12 @@ class SecondOrderDS : public DynamicalSystem {
   // FP: override SecondOrderDS. Used only in visitors of MechanicsIO. To be reviewed ...
   virtual const siconos::algebra::ConstMapVectorType velocity_read() const = 0;
 
+  /** \return the velocity (pointer link): \f$ \dot q \f$ or the twist (NewtonEulerDS) */
+  virtual std::shared_ptr<siconos::algebra::SiconosVector> velocity() const = 0;
+
+  /** \return the velocities stored in memory (the twists for a NewtonEulerDS) */
+  virtual const siconos::algebra::SiconosMemory& velocityMemory() = 0;
+
   /** \return a read-only view on acceleration vector */
   virtual const siconos::algebra::ConstMapVectorType acceleration_read() const = 0;
 
@@ -254,6 +260,107 @@ class SecondOrderDS : public DynamicalSystem {
   inline siconos::algebra::SiconosVector& reactionToBoundaryConditions_python() {
     return *reactionToBoundaryConditions_;
   };
+
+  /** \name Operators of the one-step integrators
+   *
+   *  An integrator holds the coefficients of its scheme and the dynamical system its
+   *  operators and their storage (dense, sparse, diagonal, 6x6 ...): the integrator needs
+   *  neither the type of the system nor the type of its matrices.
+   *
+   *  With \f$ F_{total}(v,q,t) \f$ the forces, \f$ C = -\nabla_v F_{total} \f$ and
+   *  \f$ K = -\nabla_q F_{total} \f$ (\f$ -\nabla_q F_{total}\, T(q) \f$ for a NewtonEulerDS).
+   *  The vectors v and out have the size real_size(), out is always incremented. See
+   *  docs/devel/TIME_STEPPING_SCHEMES.md#ds-operators.
+   *
+   *  @{
+   */
+
+  /** \return true if M, C and K are diagonal: the iteration matrix is then inverted
+   *  term by term */
+  virtual bool hasDiagonalOperators() const { return false; }
+
+  /** \return true if the sparse overload of assembleIterationMatrix is implemented */
+  virtual bool hasSparseIterationMatrix() const { return false; }
+
+  /** update the mass matrix for the current q (nothing if it is constant) */
+  virtual void updateMass() {}
+
+  /** out += M v, with the last computed mass (identity if no mass is set)
+   *  \param v vector
+   *  \param[in,out] out result */
+  virtual void addMassTimes(const Eigen::Ref<const siconos::algebra::SiconosVector>& v,
+                            Eigen::Ref<siconos::algebra::SiconosVector> out) const = 0;
+
+  /** out += coef C v, linear systems only (isLinear())
+   *  \param v vector
+   *  \param coef coefficient
+   *  \param[in,out] out result */
+  virtual void addDampingTimes(const Eigen::Ref<const siconos::algebra::SiconosVector>& v,
+                               double coef,
+                               Eigen::Ref<siconos::algebra::SiconosVector> out) const;
+
+  /** out += coef K q, linear systems only (isLinear())
+   *  \param q vector
+   *  \param coef coefficient
+   *  \param[in,out] out result */
+  virtual void addStiffnessTimes(const Eigen::Ref<const siconos::algebra::SiconosVector>& q,
+                                 double coef,
+                                 Eigen::Ref<siconos::algebra::SiconosVector> out) const;
+
+  /** out += coef F_ext(t), linear systems only (isLinear())
+   *  \param time time
+   *  \param coef coefficient
+   *  \param[in,out] out result */
+  virtual void addExternalForces(double time, double coef,
+                                 Eigen::Ref<siconos::algebra::SiconosVector> out);
+
+  /** \return true if the system has forces (F_total has been computed once and is stored in
+   *  forcesMemory()) */
+  virtual bool hasForces() const = 0;
+
+  /** compute \f$ F_{total}(v,q,t) \f$, saved in the system
+   *  \param v velocity
+   *  \param q position
+   *  \param time time */
+  virtual void computeForces(const Eigen::Ref<const siconos::algebra::SiconosVector>& v,
+                             const Eigen::Ref<const siconos::algebra::SiconosVector>& q,
+                             double time) = 0;
+
+  /** out += coef F_total, the last computed forces (computeForces())
+   *  \param coef coefficient
+   *  \param[in,out] out result */
+  virtual void addForces(double coef,
+                         Eigen::Ref<siconos::algebra::SiconosVector> out) const = 0;
+
+  /** position reached from the beginning of the step \f$ q_k \f$ (qMemory()) with the
+   *  increment \f$ a v + b v_k \f$: \f$ q = q_k + a v + b v_k \f$, or the composition of
+   *  \f$ q_k \f$ with the exponential of the increment (NewtonEulerDS)
+   *  \param a coefficient of v
+   *  \param v velocity
+   *  \param b coefficient of the velocity at the beginning of the step
+   *  \param[out] q position (of the size of q()) */
+  virtual void computePosition(double a,
+                               const Eigen::Ref<const siconos::algebra::SiconosVector>& v,
+                               double b, siconos::algebra::SiconosVector& q) = 0;
+
+  /** \f$ W = c_M M + c_C C + c_K K \f$ for the current state (dense)
+   *  \param time time
+   *  \param cM coefficient of M
+   *  \param cC coefficient of C
+   *  \param cK coefficient of K
+   *  \param[out] W matrix real_size() x real_size(), overwritten */
+  virtual void assembleIterationMatrix(double time, double cM, double cC, double cK,
+                                       siconos::algebra::SiconosDenseMatrix& W) = 0;
+
+  /** same matrix, sparse: only if hasSparseIterationMatrix()
+   *  \param time time
+   *  \param cM coefficient of M
+   *  \param cC coefficient of C
+   *  \param cK coefficient of K
+   *  \param[out] W compressed matrix, overwritten */
+  virtual void assembleIterationMatrix(double time, double cM, double cC, double cK,
+                                       siconos::algebra::SiconosSparseMatrix& W);
+  /** @} */
 
   /**
       Allocate memory and lu-factorize the mass of the system.

@@ -529,7 +529,9 @@ class LagrangianSparseDS : public SecondOrderDS {
   }
 
   /** \return the velocity vector (pointer link) */
-  std::shared_ptr<siconos::algebra::SiconosVector> velocity() const { return state_q_[1]; }
+  std::shared_ptr<siconos::algebra::SiconosVector> velocity() const override {
+    return state_q_[1];
+  }
 
   // /** \return  a read-only view on velocity vector */
   inline siconos::algebra::SiconosVector& velocity_python() const { return *(state_q_[1]); }
@@ -1212,7 +1214,9 @@ class LagrangianSparseDS : public SecondOrderDS {
   inline const siconos::algebra::SiconosMemory& qMemory() override { return qMemory_; }
 
   /** \return last saved (memory) values of the velocity vector*/
-  inline const siconos::algebra::SiconosMemory& velocityMemory() { return velocityMemory_; }
+  inline const siconos::algebra::SiconosMemory& velocityMemory() override {
+    return velocityMemory_;
+  }
 
   /** \return last saved (memory) values of p[level] vector
    * @param level required index for p
@@ -1266,6 +1270,34 @@ class LagrangianSparseDS : public SecondOrderDS {
      Useful for some integrators with system inversion involving the mass
   */
   void init_lu_mass() override;
+
+  /** see SecondOrderDS::updateMass */
+  void updateMass() override;
+
+  /** see SecondOrderDS::addMassTimes */
+  void addMassTimes(const Eigen::Ref<const siconos::algebra::SiconosVector>& v,
+                    Eigen::Ref<siconos::algebra::SiconosVector> out) const override;
+
+  bool hasForces() const override { return hasTotalForces(); }
+
+  /** see SecondOrderDS::computeForces (computeTotalForces()) */
+  void computeForces(const Eigen::Ref<const siconos::algebra::SiconosVector>& v,
+                     const Eigen::Ref<const siconos::algebra::SiconosVector>& q,
+                     double time) override {
+    computeTotalForces(v, q, time);
+  }
+
+  /** see SecondOrderDS::addForces */
+  void addForces(double coef, Eigen::Ref<siconos::algebra::SiconosVector> out) const override;
+
+  /** see SecondOrderDS::computePosition */
+  void computePosition(double a, const Eigen::Ref<const siconos::algebra::SiconosVector>& v,
+                       double b, siconos::algebra::SiconosVector& q) override;
+
+  /** see SecondOrderDS::assembleIterationMatrix */
+  void assembleIterationMatrix(double time, double cM, double cC, double cK,
+                               siconos::algebra::SiconosDenseMatrix& W) override;
+  using SecondOrderDS::assembleIterationMatrix;
 
   // visitors hook
   virtual void accept(dynamical_systems::Visitor& tourist) const override {

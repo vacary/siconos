@@ -323,6 +323,37 @@ class SolidLinearTIDS : public FiniteElementLinearTIDS {
    *  @param level the level */
   void resetNonSmoothPart(siconos::algebra::blocks::size_type level) override;
 
+  /** \name Operators of the one-step integrators (see SecondOrderDS)
+   *
+   *  The unknown is \f$ x = [v; \sigma] \f$, of size real_size(). With the constitutive law
+   *  \f$ S\dot\sigma = Bv - \dot\epsilon_p \f$ as second row, the operators are
+   *  \f[ M = \begin{bmatrix} M & 0 \\ 0 & S \end{bmatrix}, \quad
+   *      C = \begin{bmatrix} 0 & B^T \\ -B & 0 \end{bmatrix}, \quad K = 0 \f]
+   *  (no stiffness: the internal forces are \f$ B^T\sigma \f$), hence
+   *  \f[ W = M + h\theta C
+   *        = \begin{bmatrix} M & h\theta B^T \\ -h\theta B & S \end{bmatrix}. \f]
+   *  W is not symmetric but its symmetric part diag(M, S) is positive definite, so the
+   *  Delassus operator of the stress interactions is positive (with the symmetric
+   *  indefinite form [M, h theta B^T; h theta B, -S] it is negative and the plasticity
+   *  problem has no physical solution). See docs/devel/FEM_PLASTICITY_SCHEME.md.
+   *
+   *  @{
+   */
+  void addMassTimes(const Eigen::Ref<const siconos::algebra::SiconosVector>& x,
+                    Eigen::Ref<siconos::algebra::SiconosVector> out) const override;
+  void addDampingTimes(const Eigen::Ref<const siconos::algebra::SiconosVector>& x, double coef,
+                       Eigen::Ref<siconos::algebra::SiconosVector> out) const override;
+  void addStiffnessTimes(const Eigen::Ref<const siconos::algebra::SiconosVector>&, double,
+                         Eigen::Ref<siconos::algebra::SiconosVector>) const override {}
+  /** out += coef [F_ext(t); 0] */
+  void addExternalForces(double time, double coef,
+                         Eigen::Ref<siconos::algebra::SiconosVector> out) override;
+  void assembleIterationMatrix(double time, double cM, double cC, double cK,
+                               siconos::algebra::SiconosDenseMatrix& W) override;
+  void assembleIterationMatrix(double time, double cM, double cC, double cK,
+                               siconos::algebra::SiconosSparseMatrix& W) override;
+  /** @} */
+
   modeling::Type acceptType(types::FindType& ft) const override { return ft.visit(*this); }
 };
 

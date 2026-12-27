@@ -173,6 +173,77 @@ siconos::integrators::OneStepIntegrator::LUiterationMatrix(
   return _dynamicalSystemsGraph->properties(_dynamicalSystemsGraph->descriptor(ds)).LUW;
 }
 
+void siconos::integrators::OneStepIntegrator::applyInverseIterationMatrix(
+    std::shared_ptr<siconos::modeling::DynamicalSystem> ds, siconos::algebra::SiconosMatrix& X,
+    const siconos::nonsmooth_formulations::OneStepNSProblem&) {
+  auto luw = LUiterationMatrix(ds);
+  if (!luw)
+    THROW_EXCEPTION(
+        "siconos::integrators::OneStepIntegrator::applyInverseIterationMatrix: this "
+        "integrator has no factorized iteration matrix for a dynamical system of type " +
+        siconos::types::type_name(*ds));
+  X = luw->solve(X);
+}
+
+double siconos::integrators::OneStepIntegrator::discretizeInputBlock(
+    siconos::modeling::Interaction&, siconos::graphs::InteractionProperties&,
+    std::shared_ptr<siconos::modeling::DynamicalSystem> ds, siconos::algebra::SiconosMatrix& B,
+    const siconos::nonsmooth_formulations::OneStepNSProblem& osnsp) {
+  applyInverseIterationMatrix(ds, B, osnsp);
+  return simulation()->currentTimeStep();
+}
+
+std::shared_ptr<siconos::algebra::SiconosMatrix>
+siconos::integrators::OneStepIntegrator::inverseIterationMatrix(
+    std::shared_ptr<siconos::modeling::DynamicalSystem>) {
+  THROW_EXCEPTION(
+      "siconos::integrators::OneStepIntegrator::inverseIterationMatrix not implemented for "
+      "integrator of type " +
+      siconos::tools::enum_to_string(_integratorType));
+}
+
+double siconos::integrators::OneStepIntegrator::theta() const {
+  THROW_EXCEPTION(
+      "siconos::integrators::OneStepIntegrator::theta: no theta parameter for integrator of "
+      "type " +
+      siconos::tools::enum_to_string(_integratorType));
+}
+
+void siconos::integrators::OneStepIntegrator::globalRhs(
+    std::shared_ptr<siconos::modeling::DynamicalSystem>,
+    Eigen::Ref<siconos::algebra::SiconosVector>) {
+  THROW_EXCEPTION(
+      "siconos::integrators::OneStepIntegrator::globalRhs: the global one-step nonsmooth "
+      "problems need a global integrator (MoreauJeanGOSI), not type " +
+      siconos::tools::enum_to_string(_integratorType));
+}
+
+void siconos::integrators::OneStepIntegrator::setGlobalVelocity(
+    std::shared_ptr<siconos::modeling::DynamicalSystem>,
+    const Eigen::Ref<const siconos::algebra::SiconosVector>&) {
+  THROW_EXCEPTION(
+      "siconos::integrators::OneStepIntegrator::setGlobalVelocity: the global one-step "
+      "nonsmooth problems need a global integrator (MoreauJeanGOSI), not type " +
+      siconos::tools::enum_to_string(_integratorType));
+}
+
+void siconos::integrators::OneStepIntegrator::NonSmoothLawContributionToOutput(
+    std::shared_ptr<siconos::modeling::Interaction>,
+    siconos::nonsmooth_formulations::OneStepNSProblem&) {
+  THROW_EXCEPTION(
+      "siconos::integrators::OneStepIntegrator::NonSmoothLawContributionToOutput: the global "
+      "one-step nonsmooth problems need a global integrator (MoreauJeanGOSI), not type " +
+      siconos::tools::enum_to_string(_integratorType));
+}
+
+siconos::algebra::SiconosVector& siconos::integrators::OneStepIntegrator::osnsp_rhs_position(
+    siconos::graphs::InteractionsGraph::VDescriptor&, siconos::graphs::InteractionsGraph&) {
+  THROW_EXCEPTION(
+      "siconos::integrators::OneStepIntegrator::osnsp_rhs_position (cohesive laws) not "
+      "implemented for integrator of type " +
+      siconos::tools::enum_to_string(_integratorType));
+}
+
 void siconos::integrators::OneStepIntegrator::updateOutput(double time, unsigned int level) {
   siconos::graphs::InteractionsGraph::VIterator ui, uiend;
   auto& indexSet0 = *simulation()->nonSmoothDynamicalSystem()->topology()->indexSet0();

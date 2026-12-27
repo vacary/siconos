@@ -1,0 +1,394 @@
+# Kernel: separating the model graph from the simulation graphs
+
+**Status: plan of step 3, not implemented** (2026-12-27); steps 1 and 2 of the
+[roadmap](#roadmap) are done on the branch `feature/kernel_split_adaptive_hybrid` (see
+[TIME_STEPPING_SCHEMES.md](TIME_STEPPING_SCHEMES.md#operators)). Written from a reading of the sources at
+`e82e6cfcf` (branch `features/FEM_contact_python`); line numbers refer to that commit. The
+memory and time figures are measured (see [Cost](#cost)); everything marked *estimate* is not.
+
+The kernel is designed around a separation of modeling (`kernel/src/modeling`) and simulation
+(`kernel/src/simulation`). This page reviews how far the code follows it, then details one step
+of the clean-up: splitting `Topology`, so that the `NonSmoothDynamicalSystem` (NSDS) owns only
+the graph of the model and each `Simulation` owns its graphs and work data.
+
+Contents:
+
+- [Review: where the separation stands](#review)
+- [Overall roadmap](#roadmap)
+- [Why split `Topology`](#why)
+- [Target design](#target)
+- [Synchronization through the changelog](#sync)
+- [Stages](#stages)
+- [Call sites to migrate](#call-sites)
+- [Points needing care](#care)
+- [Defects found on the way](#defects)
+- [Validation](#validation)
+- [Cost](#cost)
+- [What the split does not give](#limits)
+- [Open decisions](#decisions)
+
+<a name="review"></a>
+## Review: where the separation stands
+
+What works:
+
+- `modeling/` includes simulation headers in one class only, `NonSmoothDynamicalSystem`
+  (`Topology.hpp`, `SimulationGraphs.hpp`). No dynamical system (DS), relation or nonsmooth law
+  calls an integrator (OSI) or a one-step nonsmooth problem (OSNS).
+- The data of the schemes (iteration matrices, LU factors, work vectors) are graph properties,
+  not members of the modeling classes: a deliberate choice, explained in `SimulationGraphs.hpp`.
+- The physics does not depend on the scheme: neither the time step nor theta appears in a DS or
+  a relation.
+
+What does not:
+
+1. **The model owns simulation storage.** `NonSmoothDynamicalSystem` creates a
+   `simulation::Topology` (`NonSmoothDynamicalSystem.cpp:28`) holding the model graph, the index
+   sets, the OSI of each DS and its W. Subject of this page.
+2. **The model holds the discrete state.** `SiconosMemory`, `swapInMemory`, `LUMass` are in the
+   DSs and interactions; the OSI changes the levels of an interaction and calls `reset()`, which
+   reallocates y and lambda (`OneStepIntegrator.cpp:124`).
+3. **The simulation depends on concrete types** (mostly solved by steps 1 and 2). About 60 lines of casts or type tests in
+   `MoreauJeanOSI.cpp`; the OSNSs switch on the OSI type (`OneStepNSProblem::getOSIMatrix`,
+   `LinearOSNS::computeDiagonalInteractionBlock`); `CvodeOSI` and D1Minus compare OSNS pointers
+   to know which problem is solved; the kernel tests `StressLinearTIR`, a relation of the FEM
+   (`MoreauJeanOSI.cpp:1781`).
+4. **Concepts without a clear home.** One `_NSLEffectOnFreeOutput` visitor per OSI for the impact
+   laws; the cohesive term added by overwriting lambda[1] in `MoreauJeanOSI::updateInput`.
+
+<a name="roadmap"></a>
+## Overall roadmap
+
+| Step | Content | Risk |
+|---|---|---|
+| 1 (done) | The OSI provides its operators to the OSNS (`applyInverseIterationMatrix(ds, X)`, input scaling, compliance term): no more tests on the OSI type in the OSNSs | modest |
+| 2 (done) | Common operator interface of the second-order DSs (`addMassTimes`, `addForces`, `assembleIterationMatrix(cM, cC, cK)`): merges most branches of `MoreauJeanOSI`, makes the FEM solid an ordinary DS | medium |
+| **3** | **Split `Topology` (this page)** | medium, wide |
+| 4 | Move the history (`SiconosMemory`) and the levels to the simulation; only if several interleaved simulations, restart or adaptive steps need it | high, touches the Python API |
+
+Step 3 does not depend on steps 1 and 2. Full purity is not a goal: nonsmooth laws and schemes
+are coupled mathematically (a Newton impact law does not mean the same thing at the position and
+at the velocity level). The aim is one explicit place for that coupling.
+
+<a name="why"></a>
+## Why split `Topology`
+
+`Topology` mixes three things: the structure of the model (which interaction links which DSs),
+the state of a simulation (index sets, `hasChanged`, OSI assignment) and work storage (W,
+blocks, work vectors). Consequences:
+
+- `modeling/` cannot be compiled without `simulation/`;
+- two simulations cannot safely use the same NSDS, even one after the other: one slot for the OSI
+  of a DS, one set of index sets, one W;
+- the lifetime of the work data is that of the model, not of the simulation.
+
+<a name="target"></a>
+## Target design
+
+```cpp
+namespace siconos::modeling {
+
+/* what the model knows of a link */
+struct InteractionLink {
+  std::shared_ptr<DynamicalSystem> source, target;  // target == source: one DS
+  Index source_pos{0}, target_pos{0};
+  bool forControl{false};
+};
+
+class ModelGraph {  // owned by NonSmoothDynamicalSystem
+  // insertDynamicalSystem, removeDynamicalSystem, link, removeInteraction
+  // names, groupId, search by name or number
+  // interactionsForDS, interactionsForPairOfDS, dynamicalSystemsForInteraction
+  // control data: B, L, u, eVector, pluginB, pluginL, pluginU, pluginJacgx
+  // NO edges between interactions, NO index set of level > 0, NO OSI, NO matrix
+};
+}  // namespace siconos::modeling
+
+namespace siconos::simulation {
+
+class SimulationGraphs {  // owned by Simulation, one per simulation
+  std::shared_ptr<DynamicalSystemsGraph> _dsg;           // same type as today
+  std::vector<std::shared_ptr<InteractionsGraph>> _ig;   // I0, I1, ...
+  bool _hasChanged{true}, _symmetric{false}, _interactionEdges{false};
+
+ public:
+  void sync(const modeling::NonSmoothDynamicalSystem& nsds);  // see below
+  // indexSet(i), indexSetsSize, resize, setOSI, buildInteractionEdges, hasChanged, ...
+};
+}  // namespace siconos::simulation
+```
+
+`SimulationGraphs` is also the name of the existing header, which defines the graph types: put
+the class in a new header or rename one of them.
+
+Where the content of `Topology` and of the graph properties goes:
+
+| Today | Owner after the split |
+|---|---|
+| DS/interaction links, `source`, `target`, `source_pos`, `target_pos` | model (copied in the simulation graph by `sync`) |
+| `name`, `groupId`, searches by name/number | model |
+| `forControl`, `B`, `L`, `u`, `eVector`, `plugin*` | model (control data, set by actuators and observers before the simulation) |
+| `tmpXdot`, `jacgx` | simulation (work arrays); to check with the control component |
+| index sets of level > 0, `hasChanged`, `symmetric`, `_interactionEdges` | simulation |
+| `osi_`, `osi1`, `osi2` | simulation |
+| `iterationMatrix*`, `LUW`, `block`, `upper_block`, `lower_block`, `blockProj*` | simulation |
+| `workVectors`, `workMatrices`, `workBlockVectors`, `absolute_position*` | simulation |
+| `Ad`, `AdInt`, `Ld`, `Bd` (ZOH) | `ZeroOrderHoldOSI` |
+| `numberOfConstraints` | model, computed or updated on removal ([defects](#defects)) |
+
+### Why a second graph and not side tables
+
+The alternative is one shared graph and tables (DS -> work data) in the simulation. Rejected:
+about 400 lines access `properties(...)`, and all of them would change, with a table lookup in the
+inner loops. With a second graph of the *same type*, the loops of the OSIs and OSNSs only change
+the way they obtain the graph. The price is [memory](#cost), small as long as the model graph has
+no edges between interactions.
+
+<a name="sync"></a>
+## Synchronization through the changelog
+
+The NSDS already records its changes (`NonSmoothDynamicalSystem::Change`) for the simulation.
+`sync` replays them on the graphs of the simulation. The current changelog is not sufficient:
+
+1. **`Change` must store the DSs.** `addInteraction` records only the interaction. If it is added
+   and removed before a sync, its DSs cannot be found any more in the model graph. Add `ds1`,
+   `ds2`.
+2. **Replace the list iterators by a revision number.** `clearChangeLogTo` erases the beginning
+   of a `std::list`, which invalidates the position of any other simulation. Each simulation
+   keeps the integer revision it has applied; the NSDS keeps the oldest revision still in the log.
+3. **A new simulation starts from the graph, not from the log.** Today the constructor takes
+   `changeLog().begin()`: after `clearNSDSChangeLog()` (called at each step by
+   `mechanics_run.py`), a second simulation would miss what was inserted before. If the revision
+   of a simulation is older than the log, build from the model graph.
+4. **`clearTopology` must be handled**: the simulation ignores it today.
+
+Semantics of the replay, each change in order:
+
+| Change | Action on the simulation graphs |
+|---|---|
+| `addDynamicalSystem` | `add_vertex` in `_dsg`; DS put in the list to initialize |
+| `rmDynamicalSystem` | remove its interactions from every level, then the vertex; `hasChanged` |
+| `addInteraction` | if already present, remove it first (as `Topology::link` does); add edge/vertex, copy the link; interaction put in the list to initialize |
+| `rmInteraction` | remove from every level; remove from the list to initialize; `hasChanged` |
+| `clearTopology` | clear everything |
+
+Replaying the changes in order gives the same insertion order as today, hence the same vertex
+order, hence the same order of the contacts in the OSNS and the same NSGS sweeps.
+
+Graph replay and initialization are two different things. Today
+`applyNSDSChangelogForDS` reads the log for the DSs and *restores* its position so that
+`initializeNSDSChangelog` reads it again for the interactions. With `sync`, the log is read once
+and the simulation keeps two lists, DSs and interactions to initialize. New order in
+`Simulation::initialize()`:
+
+```
+sync()                         // graphs up to date with the model
+buildInteractionEdges()        // if an OSNS needs them, before any level > 0 is filled
+initializeOSIAssociations()
+initializeIndexSets()
+initialize the new DSs         // default OSI if none
+updateWorldFromDS()
+updateInteractions()           // the InteractionManager changes the MODEL
+sync()                         // second call: contacts added/removed just above
+initialize the new interactions, updateIndexSets, initializeOneStepNSProblem
+firstInitialize()
+```
+
+Between a change of the model and the next `sync`, the graphs of the simulation are out of date.
+Rule: code that runs in that window (collision managers, `InteractionManager`, user scripts)
+reads the model graph only.
+
+<a name="stages"></a>
+## Stages
+
+Each stage can be merged alone, with the [validation](#validation) passing.
+
+### Stage 0: safety net
+
+- Fix the mixed descriptors of `TimeStepping.cpp:249` ([below](#care)).
+- Save full-precision reference trajectories of `TimeSteppingSchemesTest`
+  (`SICONOS_TEST_DUMP_TRAJECTORIES=1`) and of a case with contacts created and removed (Bullet).
+- Fix the [defects](#defects) in separate commits, before the baseline if they change results.
+
+### Stage 1: access point, no change of behaviour
+
+- Add `Simulation::graphs()`, forwarding to `nsds->topology()`.
+- Replace the uses of `topology()` in `kernel/src/simulation` (about 120 lines), then in
+  mechanics, control and mechanisms where they need simulation data.
+- Classify each use outside the kernel as *model* or *simulation* (table [below](#call-sites)).
+- Remove `Simulation`-side accesses through the NSDS, so that stage 2 only changes the accessor.
+
+### Stage 2: index sets and flags in the simulation
+
+- `SimulationGraphs` owns the index sets of level > 0, `hasChanged`, `symmetric`,
+  `_interactionEdges`; level 0 and the DS graph are still those of the model.
+- `NonSmoothDynamicalSystem::setSymmetric` moves to the simulation (deprecated forwarding is not
+  possible: the NSDS does not know its simulations).
+- `MechanicsIO::contactPoints`, `contactInfo`, `contactContactWork`, `contactInternalVariables`
+  and `domains` (all read an index set of level 1) take the `Simulation` (or the index set)
+  instead of the NSDS; `positions` and `velocities` keep the NSDS.
+- `mechanics_run.py`: `self._nsds.topology().indexSetsSize() > 1` becomes a query on the
+  simulation (7 places) and the contact outputs pass the simulation.
+- **API break**, see [decisions](#decisions).
+
+*Useful stopping point*: the index sets are out of the model; only the OSI, W and the work data
+remain on the model graph.
+
+### Stage 3: the simulation has its own level 0
+
+- Changelog: `ds1`/`ds2` in `Change`, revision number, rebuild from the graph.
+- `SimulationGraphs::sync`, the two lists of objects to initialize, new `Simulation::initialize`.
+- The OSIs receive the DS graph of the simulation (`setDynamicalSystemsGraph`).
+- `EventDriven::_DSG0` points to the simulation graph.
+- `ControlSimulation::_DSG0`/`_IG0` point to the model graph (names, `u`, `eVector`).
+- The edges between interactions are built in the simulation graph only.
+- Measure memory and time ([cost](#cost)) on Chute or RockFall before merging.
+
+### Stage 4: clean-up
+
+- Model graph with its own light property types; new types of the return values of
+  `NonSmoothDynamicalSystem::dynamicalSystems()` and `interactions()`.
+- `Ad`, `AdInt`, `Ld`, `Bd` in `ZeroOrderHoldOSI`.
+- No simulation include in `modeling/`; a test target compiling `modeling/` without
+  `simulation/` in its include path keeps it so.
+- Remove `Topology`, or keep the name for the model graph (deprecated alias).
+- Serialization: the headers of io are already out of date and not built; nothing to preserve.
+
+<a name="call-sites"></a>
+## Call sites to migrate
+
+Lines containing `topology()` (`grep -rc`, 2026-12-27):
+
+| File(s) | Lines | Needs |
+|---|---|---|
+| `Simulation.cpp`, `EventDriven.cpp` | 18 + 18 | simulation |
+| `TimeSteppingDirectProjection.cpp`, `TimeSteppingCombinedProjection.cpp` | 14 + 14 | simulation |
+| `TimeStepping.cpp`, `TimeSteppingD1Minus.cpp` | 9 + 8 | simulation |
+| OSIs: `OneStepIntegrator` 4, `EulerMoreau` 4, `D1Minus*` 4 + 4, `ZeroOrderHold` 3, `MoreauJean` 1 | 20 | simulation |
+| OSNSs: `GlobalFrictionContact` 4, `MultipleImpact` 4, `GlobalRollingFrictionContact` 3, `LinearOSNS` 2, `OneStepNSProblem` 2, `FrictionContact` 2, `RollingFrictionContact` 2, `GenericMechanical` 1, `CohesiveFrictionContact` 1 | 21 | simulation (`numberOfConstraints`: model) |
+| `SpaceFilter.cpp`, `SiconosBulletCollisionManager.cpp` | 8 + 1 | model |
+| `InteractionManager.cpp` (`groupId`) | - | model |
+| control: `ControlSimulation` 6, `ControlZOHSimulation` 2, `ControlCvodeSimulation` 2, observers 4, `ControlManager`, `Actuator`, `CommonSMC` 1 each | 17 | model |
+| `MechanicsIO.cpp` | 14 | index sets: simulation; DSs: model |
+| `io/src/test/KernelTest.cpp`, `NonSmoothDynamicalSystemTest.cpp` | 2 + 9 | tests, `testInteractionEdges` moves to the simulation |
+| mechanisms (`MBTB_*`) | 4 | `indexSet(1)`: simulation |
+| `mechanics_run.py` | 13 | `indexSetsSize`: simulation; `getDynamicalSystem`, `getInteraction`: model |
+| `friction_contact_trace.py` | 2 | simulation |
+| FEM (`FEM-*.cpp`) | - | get the graphs through the OSNS/OSI; check after stage 1 |
+
+Tutorials: 25 files use `topology()` (`BulletBouncingBox`, `JointsTests*`, `ColumnOfBeads`,
+`ChainOfBalls`, `RockingBlock`, `Pendulum`, `RollingFriction`, `BouncingBallTS-Vkernel*`...); not
+all of them use index sets. The vkernel examples and backend (Maurice) need a coordinated change.
+
+<a name="care"></a>
+## Points needing care
+
+- **Descriptors are not shared between graphs.** They are pointers (`listS`). `TimeStepping.cpp:249`
+  calls `indexSet1->properties(*ui0)` with a descriptor of `indexSet0`: it works only because the
+  two graphs have the same type. A descriptor of the model graph used on a simulation graph would
+  compile (the descriptors come from a common proxy type) and read or write the wrong object.
+  Always go through `descriptor(object)`; an assert in debug (`bundle(vd)` belongs to this graph)
+  would catch the errors.
+- **Properties are copied to the upper levels** by `copy_vertex`: the shared pointers are shared
+  between I0 and I1, the scalars (`absolute_position`) are not. Unchanged by the split.
+- **Edges of I0 before I1**: `buildInteractionEdges` throws if a level > 0 is not empty.
+- **Interactions removed from the model but still in I1**: `updateIndexSet` handles this case by
+  testing `indexSet0->is_vertex`. If `sync` removes them from every level, keep the reset of the
+  properties and `setHasChanged(true)`, and check the other implementations
+  (`EventDriven`, `TimeSteppingD1Minus`, `TimeSteppingCombinedProjection`).
+- **`OccTimeStepping`** and other classes derived from the simulation outside the kernel.
+- **Removal of a DS with a current W**: the work data disappear with the vertex, as today.
+
+<a name="defects"></a>
+## Defects found on the way
+
+Found by reading.
+
+- `LinearOSNS.cpp:455`: for `LagrangianLinearDiagonalDS` or `MoreauJeanBilbaoOSI`, the diagonal
+  block is assigned (`=`) in the loop over the two DSs where the general branch accumulates
+  (`+=`). For an interaction between two such DSs the contribution of the first one is lost, and
+  the block D set before the loop is overwritten. **Fixed** by step 1 (test
+  `diagonalSystemMoreauJean`).
+- `Topology::_numberOfConstraints` is increased by `link` and never decreased on removal: the
+  default `_maxSize` of an OSNS created after removals is too large.
+- `Simulation::setNonSmoothDynamicalSystemPtr` (`Simulation.hpp:323`) takes the changelog position
+  from the *old* NSDS before replacing it. Harmless only if both are the same object.
+- `friction_contact_trace.py` calls `topology().numberOfInvolvedDS`, and a code string of
+  `mechanics_run.py:746` calls `numberOfConstraints`: neither is in the pybind11 bindings of
+  `Topology`.
+- No use found for `DynamicalSystem::DSWorkVectorId`, no caller for
+  `NonSmoothLaw::isActiveAtLevel`.
+
+<a name="validation"></a>
+## Validation
+
+- `TimeSteppingSchemesTest`: trajectories **bitwise identical** before and after each stage, on the
+  same machine and build type, not only within the 1e-8 of the references.
+- Full ctest on the Mac, then the Linux devmode build (warnings) and the tutorials.
+- New tests:
+  - random sequences of add/remove/relink/clear on an NSDS; after `sync`, the simulation graph has
+    the same objects, in the same order, as one built from scratch with the same sequence;
+  - interaction added and removed between two syncs;
+  - changelog cleared, then a new simulation created;
+  - two simulations, with different OSIs, run one after the other on the same NSDS with a reset
+    of the state: same results as with two NSDSs.
+- Performance: memory and time per step on Chute or RockFall, before and after stage 3.
+
+<a name="cost"></a>
+## Cost
+
+Stages 1 and 2 move existing data: no measurable cost expected. Stage 3 adds a second graph,
+measured with `/scratch/vincent/claude/graph_split/bench.cpp` (Mac arm64, `-O3`; cubic pile of
+19 683 spheres, 57 591 active frictional contacts, `MoreauJeanOSI`, `FrictionContact` with NSGS,
+`NM_SPARSE_BLOCK`; heap size in use). A pile of 1 728 spheres gives the same figures per contact.
+
+| Memory | Per contact | Total | Share |
+|---|---|---|---|
+| kernel run today, model and simulation | 11.4 kB | 658 MB | 100 % |
+| second graph, no edges between interactions | 0.73 kB | 42 MB | +6.4 % |
+| second graph, with the edges | 2.27 kB | 131 MB | +20 % |
+
+The second graph of the benchmark has the full simulation properties (152 bytes per interaction,
+stored twice, 168 per DS). With the light properties of stage 4: about 0.5 kB per contact, 4 %
+(*estimate*).
+
+| Time | Per contact |
+|---|---|
+| time step, 1 NSGS iteration | 11.8 us |
+| time step, 100 NSGS iterations | 24.2 us |
+| construction of the second graph, once | 0.3-0.4 us |
+| removal and insertion of a contact in the second graph | 0.4 us |
+
+Hence, relative to these steps: nothing to replay when the contacts do not change, 0.2-0.4 % when
+10 % of them are replaced at each step, 2-3.5 % when all are. The steps measured have no contact
+detection and one Newton iteration, so the shares should be lower in real runs. The bookkeeping of
+`sync` itself is not included (not written).
+
+The edges between interactions cost about 1.5 kB per contact in *each* index set, a quarter of the
+memory here with I0 and I1. The `REDUCED_DIRECT` assembly does not need them: making it the default
+when possible (see `TODO.md`) would save several times the cost of the split.
+
+To rebuild the benchmark against the installed libraries, `-include SiconosConfig.h` is mandatory:
+it defines `SICONOS_USE_MAP_FOR_HASH`, which changes the layout of the graphs (without it the
+program runs and gives wrong sizes).
+
+<a name="limits"></a>
+## What the split does not give
+
+Two simulations can use the same model *one after the other*, after a reset of the state. They
+cannot be *interleaved*: q, v, y, lambda, the memories and the levels of the interactions stay in
+the model objects (step 4 of the [roadmap](#roadmap)).
+
+<a name="decisions"></a>
+## Open decisions
+
+1. **API break at stage 2.** `nsds.topology().indexSet(1)` cannot be kept: the model does not know
+   the simulation. Proposal: break at a release; `topology()` stays as a deprecated accessor to the
+   model graph, and its index-set methods raise an error naming `simulation.indexSet(i)`.
+2. **How far to go**: stop after stage 2, or continue to stages 3 and 4.
+3. **Control data** (`B`, `L`, `u`, `eVector`): on the model graph (proposal), or owned by the
+   control component.
+4. **Interactions in the model graph**: keep the pair of graphs (DSs and interactions, fewer
+   changes) or only the DS graph and an ordered list of interactions (less memory).
+
+Suggested start: stage 0, then stage 1.

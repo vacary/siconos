@@ -823,3 +823,43 @@ double siconos::modeling::LagrangianSparseDS::computeKineticEnergy() {
   DEBUG_END("siconos::modeling::LagrangianSparseDS::computeKineticEnergy()\n");
   return K;
 }
+
+// --- Operators of the one-step integrators ---
+void siconos::modeling::LagrangianSparseDS::updateMass() {
+  if (hasMass()) computeMass(q_read());
+}
+
+void siconos::modeling::LagrangianSparseDS::addMassTimes(
+    const Eigen::Ref<const siconos::algebra::SiconosVector>& v,
+    Eigen::Ref<siconos::algebra::SiconosVector> out) const {
+  if (hasMass())
+    use_mass([&](const auto& M) { out += M * v; });
+  else
+    out += v;
+}
+
+void siconos::modeling::LagrangianSparseDS::addForces(
+    double coef, Eigen::Ref<siconos::algebra::SiconosVector> out) const {
+  if (totalForces_) out += coef * *totalForces_;
+}
+
+void siconos::modeling::LagrangianSparseDS::computePosition(
+    double a, const Eigen::Ref<const siconos::algebra::SiconosVector>& v, double b,
+    siconos::algebra::SiconosVector& q) {
+  q = a * v + b * velocityMemory_.getSiconosVector(0) + qMemory_.getSiconosVector(0);
+}
+
+void siconos::modeling::LagrangianSparseDS::assembleIterationMatrix(
+    double time, double cM, double cC, double cK, siconos::algebra::SiconosDenseMatrix& W) {
+  updateMass();
+  if (hasMass())
+    use_mass([&](const auto& M) { W = cM * M; });
+  else
+    W = cM * siconos::algebra::SiconosDenseMatrix::Identity(ndof_, ndof_);
+
+  // C = -dF/dv, K = -dF/dq
+  computeJacobianTotalForcesOver_velocity(velocity_read(), q_read(), time);
+  if (hasJacobianTotalForcesOver_velocity()) W -= cC * jacobianTotalForcesOver_velocity();
+  computeJacobianTotalForcesOver_q(velocity_read(), q_read(), time);
+  if (hasJacobianTotalForcesOver_q()) W -= cK * jacobianTotalForcesOver_q();
+}

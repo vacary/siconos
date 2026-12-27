@@ -367,6 +367,96 @@ class OneStepIntegrator : public std::enable_shared_from_this<OneStepIntegrator>
   virtual std::shared_ptr<siconos::algebra::SiconosDenseLUMatrix> LUiterationMatrix(
       std::shared_ptr<siconos::modeling::DynamicalSystem> ds);
 
+  /** @name Operators given to the one-step nonsmooth problems
+
+      The discretised dynamics reads \f$ W v_{k+1} = q + H p_{k+1} \f$: the scheme owns W and
+      its coefficients, the one-step nonsmooth problem only combines the operators below and
+      does not have to know the type of the integrator.
+      See docs/devel/TIME_STEPPING_SCHEMES.md#osi-operators.
+      @{ */
+
+  /** \f$ X \leftarrow W^{-1} X \f$, W being the iteration matrix of ds.
+   *
+   *  Default: the LU factorization saved in the graph (LUiterationMatrix); throws if there is
+   *  none.
+   *
+   *  \param ds a dynamical system integrated by this osi
+   *  \param[in,out] X the right-hand sides, overwritten by the solutions
+   *  \param osnsp the problem that needs the result: the matrix may depend on it (mass matrix
+   *  for an acceleration-level problem in NewMarkAlphaOSI)
+   */
+  virtual void applyInverseIterationMatrix(
+      std::shared_ptr<siconos::modeling::DynamicalSystem> ds,
+      siconos::algebra::SiconosMatrix& X,
+      const siconos::nonsmooth_formulations::OneStepNSProblem& osnsp);
+
+  /** Discretised input of a first-order relation: \f$ B \leftarrow \tilde B \f$ such that
+   *  ds contributes to the diagonal block of the interaction with \f$ c\, C \tilde B \f$.
+   *
+   *  Default: \f$ \tilde B = W^{-1} B \f$, c = h.
+   *
+   *  \param inter the interaction
+   *  \param interProp its properties in the index set
+   *  \param ds one of its dynamical systems
+   *  \param[in,out] B the block of the input matrix of the relation related to ds
+   *  \param osnsp the problem that needs the result
+   *  \return the coefficient c
+   */
+  virtual double discretizeInputBlock(
+      siconos::modeling::Interaction& inter, siconos::graphs::InteractionProperties& interProp,
+      std::shared_ptr<siconos::modeling::DynamicalSystem> ds,
+      siconos::algebra::SiconosMatrix& B,
+      const siconos::nonsmooth_formulations::OneStepNSProblem& osnsp);
+
+  /** Add the compliance of the relation to the diagonal block of an interaction, once the
+   *  contributions of all its dynamical systems have been summed. Default: nothing.
+   *
+   *  \param inter the interaction
+   *  \param[in,out] block its diagonal block
+   */
+  virtual void applyCompliance([[maybe_unused]] const siconos::modeling::Interaction& inter,
+                               [[maybe_unused]] siconos::algebra::SiconosMatrix& block) const {
+  }
+
+  /** \return the inverse of the iteration matrix of ds, computed if needed. Default: throws.
+   *
+   *  \param ds a dynamical system integrated by this osi
+   */
+  virtual std::shared_ptr<siconos::algebra::SiconosMatrix> inverseIterationMatrix(
+      std::shared_ptr<siconos::modeling::DynamicalSystem> ds);
+
+  /** \return the parameter theta of the scheme. Default: throws (not a theta-scheme). */
+  virtual double theta() const;
+
+  /** Right-hand side q of \f$ W v = q + H r \f$, for the global (not condensed) problems.
+   *  Default: throws, only for the global integrators (MoreauJeanGOSI).
+   *
+   *  \param ds a dynamical system integrated by this osi
+   *  \param[out] q vector of size ds->real_size()
+   */
+  virtual void globalRhs(std::shared_ptr<siconos::modeling::DynamicalSystem> ds,
+                         Eigen::Ref<siconos::algebra::SiconosVector> q);
+
+  /** Current iterate of the unknown v of \f$ W v = q + H r \f$, given by a global problem.
+   *  Default: throws, only for the global integrators (MoreauJeanGOSI).
+   *
+   *  \param ds a dynamical system integrated by this osi
+   *  \param v vector of size ds->real_size()
+   */
+  virtual void setGlobalVelocity(std::shared_ptr<siconos::modeling::DynamicalSystem> ds,
+                                 const Eigen::Ref<const siconos::algebra::SiconosVector>& v);
+
+  /** Set osnsp_rhs to the contribution of the nonsmooth law, for the global problems.
+   *  Default: throws, only for the global integrators (MoreauJeanGOSI).
+   *
+   *  \param inter the interaction (for y_k)
+   *  \param osnsp the one-step nonsmooth problem
+   */
+  virtual void NonSmoothLawContributionToOutput(
+      std::shared_ptr<siconos::modeling::Interaction> inter,
+      siconos::nonsmooth_formulations::OneStepNSProblem& osnsp);
+  /** @} */
+
   /** Compute the current iteration of the state
    *
    */
@@ -490,6 +580,16 @@ class OneStepIntegrator : public std::enable_shared_from_this<OneStepIntegrator>
   virtual siconos::algebra::SiconosVector& osnsp_rhs(
       siconos::graphs::InteractionsGraph::VDescriptor& vertex_inter,
       siconos::graphs::InteractionsGraph& indexSet) = 0;
+
+  /** \return the free output at position level (cohesive laws), computed by
+   *  computeFreeOutputPosition. Default: throws.
+   *
+   *  \param vertex_inter the interaction
+   *  \param indexSet its index set
+   */
+  virtual siconos::algebra::SiconosVector& osnsp_rhs_position(
+      siconos::graphs::InteractionsGraph::VDescriptor& vertex_inter,
+      siconos::graphs::InteractionsGraph& indexSet);
 
   /** update the state of the nonsmooth law
    */

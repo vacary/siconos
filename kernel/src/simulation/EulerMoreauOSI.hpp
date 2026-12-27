@@ -193,7 +193,7 @@ class EulerMoreauOSI : public OneStepIntegrator {
    *
    *  \return a double
    */
-  inline double theta() { return _theta; };
+  inline double theta() const override { return _theta; };
 
   /** set the value of theta
    *
@@ -354,6 +354,15 @@ class EulerMoreauOSI : public OneStepIntegrator {
    */
   void computeFreeOutput(siconos::graphs::InteractionsGraph::VDescriptor& vertex_inter,
                          siconos::nonsmooth_formulations::OneStepNSProblem* osnsp) override;
+
+  /** see OneStepIntegrator::discretizeInputBlock
+   *  the input is scaled by gamma if used, and Khat is updated
+   */
+  double discretizeInputBlock(
+      siconos::modeling::Interaction& inter, siconos::graphs::InteractionProperties& interProp,
+      std::shared_ptr<siconos::modeling::DynamicalSystem> ds,
+      siconos::algebra::SiconosMatrix& B,
+      const siconos::nonsmooth_formulations::OneStepNSProblem& osnsp) override;
 
   /** return the workVector corresponding to the right hand side of the OneStepNonsmooth
    * problem

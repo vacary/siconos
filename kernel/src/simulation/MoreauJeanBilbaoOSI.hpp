@@ -122,6 +122,14 @@ class MoreauJeanBilbaoOSI : public OneStepIntegrator {
   void computeFreeOutput(siconos::graphs::InteractionsGraph::VDescriptor& vertex_inter,
                          siconos::nonsmooth_formulations::OneStepNSProblem* osnsp) override;
 
+  /** see OneStepIntegrator::applyInverseIterationMatrix
+   *  W is diagonal, its inverse is saved in the graph
+   */
+  void applyInverseIterationMatrix(
+      std::shared_ptr<siconos::modeling::DynamicalSystem> ds,
+      siconos::algebra::SiconosMatrix& X,
+      const siconos::nonsmooth_formulations::OneStepNSProblem& osnsp) override;
+
   /** return the workVector corresponding to the right hand side of the
    * OneStepNonsmooth problem
    */
