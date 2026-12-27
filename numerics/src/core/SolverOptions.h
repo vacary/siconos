@@ -123,13 +123,35 @@ struct SolverOptions {
                                solver_options_delete, not copied by solver_options_copy */
 };
 
-/** Some value for iparam index */
+/** iparam indices common to all solvers.
+
+    Indices of iparam and dparam (OPTIONS_PARAM_SIZE = 32), see
+   docs/devel/NUMERICS_FRAMEWORK.md
+    ("Indices of iparam and dparam"): one meaning per index for everything that reads the
+    options of a solver (solver, driver, error function, NSGS adapter):
+    - 0, 1: this enum and SICONOS_DPARAM (iterations, tolerance, residual);
+    - 2-5: per family (fc3d: internal error strategy, rescaling, rescaling of the cone, current
+      contact of a local solver; plasticity: the same at 2 and 5);
+    - 9-19 and 23, dparam 3, 4, 6: nonsmooth Newton solvers (SICONOS_NSN_IPARAM,
+      SICONOS_NSN_DPARAM, nonsmooth_newton_options.h);
+    - 10-19, dparam 10, 11: Gauss-Seidel solvers (SICONOS_NSGS_IPARAM, SICONOS_NSGS_DPARAM,
+      NonSmoothGaussSeidel_options.h);
+    - 24-26, 30, 31, dparam 24, 30, 31: natural map error (natural_map_error.h);
+    - 27: sparse storage of the fc3d family; dparam 20-22: timings;
+    - the other indices belong to the solver.
+    The indices 2, 3, 5 and 19 below are those of a few solvers only (SOCLCP NSGS, PATH
+    search, ...): an fc3d solver reads 2 and 3 with the meanings above. */
 enum SICONOS_IPARAM {
   SICONOS_IPARAM_MAX_ITER = 0,
   SICONOS_IPARAM_ITER_DONE = 1,
+  /** solvers that preallocate their work memory */
   SICONOS_IPARAM_PREALLOC = 2,
+  /** SOCLCP_NSGS (the NSGS of the other families use SICONOS_NSGS_SHUFFLE, 11) */
   SICONOS_IPARAM_NSGS_SHUFFLE = 5,
-  SICONOS_IPARAM_ERROR_EVALUATION = 3,  // CHECK IF THERE ARE NO CONFLICT WITH THIS !!
+  /** SOCLCP_NSGS (the NSGS of the other families use SICONOS_NSGS_ERROR_EVALUATION_TYPE,
+      13) */
+  SICONOS_IPARAM_ERROR_EVALUATION = 3,
+  /** path search solvers */
   SICONOS_IPARAM_PATHSEARCH_STACKSIZE = 19
 };
 

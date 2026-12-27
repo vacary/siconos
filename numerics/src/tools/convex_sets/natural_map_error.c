@@ -105,7 +105,9 @@ NaturalMapErrorScaling natural_map_error_scaling(const SolverOptions* options,
   s.norm = options->iparam[NATURAL_MAP_ERROR_IPARAM_NORM];
   s.scope = options->iparam[NATURAL_MAP_ERROR_IPARAM_SCOPE];
   s.reduction = options->iparam[NATURAL_MAP_ERROR_IPARAM_REDUCTION];
-  s.alpha = options->dparam[NATURAL_MAP_ERROR_DPARAM_ALPHA];
+  s.alpha = (options->dSize > NATURAL_MAP_ERROR_DPARAM_ALPHA)
+                ? options->dparam[NATURAL_MAP_ERROR_DPARAM_ALPHA]
+                : defaults.alpha;
   s.rho_mode = (options->iSize > NATURAL_MAP_ERROR_IPARAM_RHO)
                    ? options->iparam[NATURAL_MAP_ERROR_IPARAM_RHO]
                    : defaults.rho_mode;

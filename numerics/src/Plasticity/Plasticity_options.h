@@ -8,7 +8,9 @@
 #ifndef PLASTICITY_CST_H
 #define PLASTICITY_CST_H
 
-#include "natural_map_error.h"  // for the NATURAL_MAP_ERROR_* scaling options
+#include "NonSmoothGaussSeidel_options.h"  // for the SICONOS_NSGS_* indices
+#include "natural_map_error.h"             // for the NATURAL_MAP_ERROR_* scaling options
+#include "nonsmooth_newton_options.h"      // for the SICONOS_NSN_* indices
 /** \file PLASTICITY_cst.h */
 /** \enum PLASTICITY_SOLVER encode the list of solvers as integers, to avoid mispelling
  * with const char* const  variables
@@ -68,17 +70,12 @@ static inline int plasticity_2d_is_solver(int id) {
 enum PLASTICITY_IPARAM {
   /** index in iparam to store the error strategy for the internal solver */
   PLASTICITY_IPARAM_INTERNAL_ERROR_STRATEGY = 2,
-  /** index in iparam to store the rescaling  */
-  PLASTICITY_IPARAM_RESCALING = 3,
-  /** index in iparam to store the rescaling  */
-  PLASTICITY_IPARAM_RESCALING_CONE = 4,
   /** current cone number (example of use: one cone solvers) **/
   PLASTICITY_CURRENT_CONE_NUMBER = 5,
   /** index in iparam to store the error evaluation method */
-  PLASTICITY_IPARAM_ERROR_EVALUATION = 7,
+  PLASTICITY_IPARAM_ERROR_EVALUATION = SICONOS_NSGS_ERROR_EVALUATION_TYPE,
   /** index in iparam to store the frequency of error evaluation method */
-  PLASTICITY_IPARAM_ERROR_EVALUATION_FREQUENCY = 8,
-  PLASTICITY_NUMBER_OF_CONES = 17,
+  PLASTICITY_IPARAM_ERROR_EVALUATION_FREQUENCY = SICONOS_NSGS_ERROR_EVALUATION_FREQUENCY,
   /** Norm used to scale the error of plasticity_2d_compute_error (see PLASTICITY_SCALING;
       same index and values as SICONOS_FRICTION_3D_SCALING_NORM) */
   PLASTICITY_SCALING_NORM = NATURAL_MAP_ERROR_IPARAM_NORM,
@@ -87,22 +84,23 @@ enum PLASTICITY_IPARAM {
   /** Reduction of the two norms in the scaling (see PLASTICITY_SCALING_REDUCTION) */
   PLASTICITY_SCALING_REDUCTION = NATURAL_MAP_ERROR_IPARAM_REDUCTION,
   /** rho of the natural map of the error, balancing the stress and the strain rate (see
-      PLASTICITY_SCALING_RHO_ENUM) */
-  PLASTICITY_SCALING_RHO = 27,
+      PLASTICITY_SCALING_RHO_ENUM): the index of the natural map error,
+      NATURAL_MAP_ERROR_IPARAM_RHO (30; 27 before 2026-12-27) */
+  PLASTICITY_SCALING_RHO = NATURAL_MAP_ERROR_IPARAM_RHO,
 };
 
 /** rho of the natural map r - P_K(r - rho v) used by plasticity_2d_compute_error: with
     rho ~ 1/||M||, rho v is a stress and the scaling of the error compares quantities of the
     same magnitude. */
 enum PLASTICITY_SCALING_RHO_ENUM {
-  /** rho = 1 (as in fc3d) */
-  PLASTICITY_SCALING_RHO_ONE = 0,
   /** rho_e = 1/||M_ee||_F for each element (diagonal block in the variables of the solvers):
       the error does not depend on the units of the strain rate (default of the Plasticity
-      NSGS) */
-  PLASTICITY_SCALING_RHO_ELEMENT = 1,
+      solvers; value 0 of zero-initialized options) */
+  PLASTICITY_SCALING_RHO_ELEMENT = NATURAL_MAP_ERROR_RHO_BLOCK,
+  /** rho = 1 (no balance) */
+  PLASTICITY_SCALING_RHO_ONE = NATURAL_MAP_ERROR_RHO_ONE,
   /** rho = 1/max_e ||M_ee||_F for all the elements */
-  PLASTICITY_SCALING_RHO_GLOBAL = 2,
+  PLASTICITY_SCALING_RHO_GLOBAL = NATURAL_MAP_ERROR_RHO_GLOBAL,
 };
 
 /** Norm for the scaling of the error (plasticity_2d_compute_error), as in fc3d. */
@@ -143,22 +141,9 @@ enum PLASTICITY_INTERNAL_ERROR_STRATEGY {
   PLASTICITY_INTERNAL_ERROR_STRATEGY_ADAPTIVE_N_CONE = 2
 };
 
-enum PLASTICITY_RESCALING_ENUM {
-  PLASTICITY_RESCALING_NO = 0,
-  PLASTICITY_RESCALING_SCALAR = 1,
-  PLASTICITY_RESCALING_BALANCING_M = 2,
-  PLASTICITY_RESCALING_BALANCING_MH = 3,
-  PLASTICITY_RESCALING_BALANCING_MHHT = 4
-};
-
-enum PLASTICITY_RESCALING_CONE_ENUM {
-  PLASTICITY_RESCALING_CONE_NO = 0,
-  PLASTICITY_RESCALING_CONE_YES = 1
-};
-
 enum PLASTICITY_DPARAM {
   /** index in dparam to store the internal solver error ratio*/
-  PLASTICITY_DPARAM_INTERNAL_ERROR_RATIO = 2,
+  PLASTICITY_DPARAM_INTERNAL_ERROR_RATIO = SICONOS_NSGS_INTERNAL_ERROR_RATIO,
   /** weight alpha of PLASTICITY_SCALING_CONE_WEIGHTED (same index as
       SICONOS_FRICTION_3D_SCALING_ALPHA) */
   PLASTICITY_SCALING_ALPHA = NATURAL_MAP_ERROR_DPARAM_ALPHA
@@ -166,23 +151,24 @@ enum PLASTICITY_DPARAM {
 
 enum PLASTICITY_NSGS_IPARAM {
   /** index in iparam to store the relaxation strategy */
-  PLASTICITY_NSGS_RELAXATION = 4,
+  PLASTICITY_NSGS_RELAXATION = SICONOS_NSGS_RELAXATION,
   /** index in iparam to store the shuffle strategy */
-  PLASTICITY_NSGS_SHUFFLE = 5,
+  PLASTICITY_NSGS_SHUFFLE = SICONOS_NSGS_SHUFFLE,
   /** index in iparam to store the shuffle seed */
-  PLASTICITY_NSGS_SHUFFLE_SEED = 6,
+  PLASTICITY_NSGS_SHUFFLE_SEED = SICONOS_NSGS_SHUFFLE_SEED,
   /** index in iparam to store the  */
-  PLASTICITY_NSGS_FREEZING_CONE = 19,
+  PLASTICITY_NSGS_FREEZING_CONE = SICONOS_NSGS_FREEZING_CONTACT,
   /** index in iparam to store the  */
-  PLASTICITY_NSGS_FILTER_LOCAL_SOLUTION = 14,
+  PLASTICITY_NSGS_FILTER_LOCAL_SOLUTION = SICONOS_NSGS_FILTER_LOCAL_SOLUTION,
 };
 enum PLASTICITY_NSGS_DPARAM {
   /** index in dparam to store the relaxation strategy */
-  PLASTICITY_NSGS_RELAXATION_VALUE = 8,
+  PLASTICITY_NSGS_RELAXATION_VALUE = SICONOS_NSGS_RELAXATION_VALUE,
 };
 
 enum PLASTICITY_NSGS_LOCALSOLVER_IPARAM {
-  PLASTICITY_NSGS_LOCALSOLVER_IPARAM_USE_TRIVIAL_SOLUTION = 10
+  PLASTICITY_NSGS_LOCALSOLVER_IPARAM_USE_TRIVIAL_SOLUTION =
+      SICONOS_NSGS_LOCALSOLVER_USE_TRIVIAL_SOLUTION
 };
 
 enum PLASTICITY_NSGS_LOCALSOLVER_USE_TRIVIAL_SOLUTION {
@@ -220,27 +206,27 @@ enum PLASTICITY_NSGS_FILTER_LOCAL_SOLUTION_ENUM {
 
 enum PLASTICITY_NSN_IPARAM {
   /** index in iparam to store the strategy for computing rho */
-  PLASTICITY_NSN_RHO_STRATEGY = 9,
+  PLASTICITY_NSN_RHO_STRATEGY = SICONOS_NSN_IPARAM_RHO_STRATEGY,
   /** index in iparam to store the formulation */
-  PLASTICITY_NSN_FORMULATION = 10,
+  PLASTICITY_NSN_FORMULATION = SICONOS_NSN_IPARAM_FORMULATION,
   /** index in iparam to store the line-search */
-  PLASTICITY_NSN_LINESEARCH = 11,
+  PLASTICITY_NSN_LINESEARCH = SICONOS_NSN_IPARAM_LINESEARCH,
   /** index in iparam to store the maximum number of iterations */
-  PLASTICITY_NSN_LINESEARCH_MAX_ITER = 12,
+  PLASTICITY_NSN_LINESEARCH_MAX_ITER = SICONOS_NSN_IPARAM_LINESEARCH_MAX_ITER,
   /** index in iparam of the sparse linear solver of the Newton matrices of PLASTICITY_2D_NSN
       and MIXED_NSN (see enum PLASTICITY_NSN_LINEAR_SOLVER; read since 2026-12-25) */
-  PLASTICITY_NSN_LINEAR_SOLVER = 13,
+  PLASTICITY_NSN_LINEAR_SOLVER = SICONOS_NSN_IPARAM_LINEAR_SOLVER,
   /** index in iparam to store the strategy for the hybrid solver */
-  PLASTICITY_NSN_HYBRID_STRATEGY = 14,
+  PLASTICITY_NSN_HYBRID_STRATEGY = SICONOS_NSN_IPARAM_HYBRID_STRATEGY,
   /** index in iparam to store the maximum number of loop for the hybrid solver */
-  PLASTICITY_NSN_HYBRID_MAX_LOOP = 15,
+  PLASTICITY_NSN_HYBRID_MAX_LOOP = SICONOS_NSN_IPARAM_HYBRID_MAX_LOOP,
   /** index in iparam to store the maximum number of iterations for the projection solver */
-  PLASTICITY_NSN_HYBRID_MAX_ITER = 16,
+  PLASTICITY_NSN_HYBRID_MAX_ITER = SICONOS_NSN_IPARAM_HYBRID_MAX_ITER,
   /** index in iparam used to check if memory allocation has already be done (if true/1) or not
      (if 0/false) for internal work array. */
-  PLASTICITY_NSN_MEMORY_ALLOCATED = 17,
+  PLASTICITY_NSN_MEMORY_ALLOCATED = SICONOS_NSN_IPARAM_MEMORY_ALLOCATED,
   /** index in iparam to store the boolean to know if allocation of dwork is needed */
-  PLASTICITY_NSN_MPI_COM = 18
+  PLASTICITY_NSN_MPI_COM = SICONOS_NSN_IPARAM_MPI_COM
 
 };
 
@@ -258,10 +244,10 @@ enum PLASTICITY_NSN_LINEAR_SOLVER {
 
 enum PLASTICITY_NSN_DPARAM {
   /** index in dparam to store the rho value for projection formulation */
-  PLASTICITY_NSN_RHO = 3,
+  PLASTICITY_NSN_RHO = SICONOS_NSN_DPARAM_RHO,
   /** PLASTICITY_2D_NSN: coefficient c of the Levenberg-Marquardt damping
       lambda = c ||Phi|| (default 1) */
-  PLASTICITY_NSN_LM_COEF = 28,
+  PLASTICITY_NSN_LM_COEF = SICONOS_NSN_DPARAM_LM_COEF,
   /** PLASTICITY_2D_NSN: factor c of rho_e = c ||M_ee^{-1}||_2 (or c/||M_ee||_2, see
       PLASTICITY_NSN_RHO_STRATEGY) for the full Newton steps, default 10. The merit phase
       uses c = 1, and with
@@ -273,7 +259,7 @@ enum PLASTICITY_NSN_DPARAM {
     merit (1: used when the iteration stalls or the Newton system is singular, default;
     0: never) */
 enum PLASTICITY_NSN_GLOBAL_IPARAM {
-  PLASTICITY_NSN_LM_FALLBACK = 28,
+  PLASTICITY_NSN_LM_FALLBACK = SICONOS_NSN_IPARAM_LM_FALLBACK,
   /** PLASTICITY_2D_NSN: index in iparam of the globalization strategy
       (PLASTICITY_NSN_GLOBALIZATION_ENUM) */
   PLASTICITY_NSN_GLOBALIZATION = 29,
@@ -294,7 +280,7 @@ enum PLASTICITY_NSN_GLOBAL_IPARAM {
   PLASTICITY_NSN_CONTINUATION_FIRST_MAX_ITER = 22,
   /** PLASTICITY_2D_NSN: index in iparam of the factorization of the Newton matrix on the
       velocities (PLASTICITY_NSN_NEWTON_FACTORIZATION_ENUM) */
-  PLASTICITY_NSN_NEWTON_FACTORIZATION = 23
+  PLASTICITY_NSN_NEWTON_FACTORIZATION = SICONOS_NSN_IPARAM_NEWTON_FACTORIZATION
 };
 
 /** PLASTICITY_2D_NSN: index in dparam of the smallest increment of t of the continuation

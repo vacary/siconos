@@ -93,12 +93,9 @@ int fc3d_nonsmooth_Newton_NaturalMap_compute_error(FrictionContactProblem* probl
 }
 
 void fc3d_nonsmooth_newton_jean_moreau_set_default(SolverOptions* options) {
-  options->iparam[1] = 1;
-  options->iparam[3] = 100000; /* nzmax*/
-  options->iparam[5] = 1;
   /* the maximum number of iterations is the registered default (200); the former
-     "erritermax" (iparam[7]) is the error evaluation frequency below */
-  options->iparam[SICONOS_FRICTION_3D_IPARAM_ERROR_EVALUATION_FREQUENCY] = 1;
+     "erritermax" (iparam[7]) and the error evaluation frequency are not read by the fc3d NSN
+     solvers (the frequency, iparam 14, is their SICONOS_FRICTION_3D_NSN_HYBRID_STRATEGY) */
 
   options->dparam[SICONOS_FRICTION_3D_NSN_RHO] = 1.;
 
@@ -150,8 +147,6 @@ void fc3d_nonsmooth_Newton_NaturalMap(FrictionContactProblem* problem, double* r
   assert(problem->q);
   assert(problem->mu);
   assert(problem->M);
-
-  assert(!options->iparam[4]);  // only host
 
   NaturalMapParams acparams;
 

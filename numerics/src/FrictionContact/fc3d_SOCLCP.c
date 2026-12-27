@@ -104,7 +104,7 @@ void fc3d_SOCLCP(FrictionContactProblem* problem, double* reaction, double* velo
   free(soclcp->coneIndex);
   free(soclcp);
   dparam[SICONOS_DPARAM_RESIDU] = error;
-  dparam[2] = fabs(real_error - error);
+  dparam[SICONOS_FRICTION_3D_SOCLCP_DPARAM_ERROR_GAP] = fabs(real_error - error);
 }
 
 /* ===========================================================================

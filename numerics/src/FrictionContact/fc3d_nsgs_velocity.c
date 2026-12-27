@@ -114,17 +114,18 @@ void fc3d_nsgs_velocity(FrictionContactProblem* problem, double* reaction, doubl
   int hasNotConverged = 1;
   int contact; /* Number of the current row of blocks in M */
 
-  dparam[SICONOS_DPARAM_TOL] = dparam[2];  // set the tolerance for the local solver
   while ((iter < itermax) && (hasNotConverged > 0)) {
     ++iter;
     /* Loop through the contact points */
     // cblas_dcopy( n , q , incx , velocity , incy );
     for (contact = 0; contact < nc; ++contact) {
       (*local_solver)(localproblem, velocity, localsolver_options);
-      for (int ncc = 0; ncc < 3; ncc++) {
-        printf("velocity[%i]=%14.7e\t", ncc, velocity[contact * 3 + ncc]);
+      if (verbose > 1) {
+        for (int ncc = 0; ncc < 3; ncc++) {
+          printf("velocity[%i]=%14.7e\t", ncc, velocity[contact * 3 + ncc]);
+        }
+        printf("\n");
       }
-      printf("\n");
     }
 
     /* **** Criterium convergence **** */
@@ -139,9 +140,8 @@ void fc3d_nsgs_velocity(FrictionContactProblem* problem, double* reaction, doubl
   }
   numerics_printf("---- FC3D - NSGS_VELOCITY - | %3d | %14.7e | %7.3e | (final)", iter, error,
                   tolerance);
-  dparam[SICONOS_DPARAM_TOL] = tolerance;
   dparam[SICONOS_DPARAM_RESIDU] = error;
-  iparam[7] = iter;
+  iparam[SICONOS_IPARAM_ITER_DONE] = iter;
 
   /***** Free memory *****/
   (*freeSolver)(problem, localproblem, options);

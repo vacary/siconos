@@ -42,7 +42,7 @@ void fc3d_HyperplaneProjection(FrictionContactProblem* problem, double* reaction
   /* Maximum number of iterations */
   int itermax = iparam[SICONOS_IPARAM_MAX_ITER];
   /* Maximum number of iterations in Line--search */
-  int lsitermax = iparam[SICONOS_FRICTION_3D_NSN_LINESEARCH_MAX_ITER];
+  int lsitermax = iparam[SICONOS_FRICTION_3D_HP_IPARAM_LINESEARCH_MAX_ITER];
   /* Tolerance */
   double tolerance = dparam[SICONOS_DPARAM_TOL];
 
@@ -70,9 +70,9 @@ void fc3d_HyperplaneProjection(FrictionContactProblem* problem, double* reaction
   /*   printf("Hyperplane Projection method. rho is set to 1.0\n"); */
 
   /* } */
-  if (dparam[SICONOS_FRICTION_3D_PROXIMAL_DPARAM_SIGMA] > 0.0 &&
-      dparam[SICONOS_FRICTION_3D_PROXIMAL_DPARAM_SIGMA] < 1.0) {
-    sigma = dparam[SICONOS_FRICTION_3D_PROXIMAL_DPARAM_SIGMA];
+  if (dparam[SICONOS_FRICTION_3D_HP_DPARAM_SIGMA] > 0.0 &&
+      dparam[SICONOS_FRICTION_3D_HP_DPARAM_SIGMA] < 1.0) {
+    sigma = dparam[SICONOS_FRICTION_3D_HP_DPARAM_SIGMA];
   } else {
     printf("Hyperplane Projection method. 0<sigma <1  is not well defined\n");
     printf("Hyperplane Projection method. sigma is set to 0.99\n");
@@ -194,9 +194,9 @@ void fc3d_HyperplaneProjection(FrictionContactProblem* problem, double* reaction
 }
 
 void fc3d_hyperplane_projection_set_default(SolverOptions* options) {
-  options->iparam[SICONOS_FRICTION_3D_NSN_LINESEARCH_MAX_ITER] = 50;
+  options->iparam[SICONOS_FRICTION_3D_HP_IPARAM_LINESEARCH_MAX_ITER] = 50;
   options->dparam[SICONOS_DPARAM_TOL] = 1e-3;
-  options->dparam[SICONOS_FRICTION_3D_PROXIMAL_DPARAM_SIGMA] = 0.99;
+  options->dparam[SICONOS_FRICTION_3D_HP_DPARAM_SIGMA] = 0.99;
 }
 
 /* ===========================================================================

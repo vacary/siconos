@@ -528,7 +528,7 @@ def test_gfc_rho_from_diagonal_enums():
     )
     assert (
         int(p.SICONOS_FRICTION_2D_NSN_IPARAM_enum.SICONOS_FRICTION_2D_NSN_FORMULATION)
-        == 23
+        == 10  # SICONOS_NSN_IPARAM_FORMULATION, 23 before 2026-12-27
     )
 
 

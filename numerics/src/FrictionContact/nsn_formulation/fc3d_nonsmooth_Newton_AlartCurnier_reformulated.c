@@ -99,8 +99,6 @@ void fc3d_nonsmooth_Newton_AlartCurnier_reformulated(FrictionContactProblem* pro
   assert(problem->mu);
   assert(problem->M);
 
-  assert(!options->iparam[4]);  // only host
-
   AlartCurnierParams acparams;
 
   switch (options->iparam[SICONOS_FRICTION_3D_NSN_FORMULATION]) {
@@ -194,7 +192,6 @@ void fc3d_nonsmooth_newton_alart_curnier_reformulated_set_default(SolverOptions*
    * - iparam[3] = nzmax removed - index 3 is SICONOS_IPARAM_LSA_NONMONOTONE_LS in newton_LSA
    */
   /* Note: nzmax is not used in the new implementation, skip setting iparam[3] */
-  options->iparam[SICONOS_FRICTION_3D_IPARAM_ERROR_EVALUATION_FREQUENCY] = 1;
   options->iparam[SICONOS_FRICTION_3D_NSN_RHO_STRATEGY] =
       SICONOS_FRICTION_3D_NSN_FORMULATION_RHO_STRATEGY_SPECTRAL_NORM;
   options->dparam[SICONOS_FRICTION_3D_NSN_RHO] = 1; /* default rho */

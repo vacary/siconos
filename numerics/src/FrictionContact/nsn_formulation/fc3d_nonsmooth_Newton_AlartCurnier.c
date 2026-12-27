@@ -93,8 +93,6 @@ void fc3d_nonsmooth_Newton_AlartCurnier(FrictionContactProblem* problem, double*
     NV_axpy(num_dofs, 1.0, problem->q, velocity);
   }
 
-  assert(!options->iparam[4]);  // only host
-
   AlartCurnierParams acparams;
 
   switch (options->iparam[SICONOS_FRICTION_3D_NSN_FORMULATION]) {
@@ -145,9 +143,6 @@ void fc3d_nonsmooth_Newton_AlartCurnier(FrictionContactProblem* problem, double*
 }
 
 void fc3d_nonsmooth_newton_alart_curnier_set_default(SolverOptions* options) {
-  options->iparam[3] = 100000; /* nzmax*/
-  options->iparam[5] = 1;
-  options->iparam[SICONOS_FRICTION_3D_IPARAM_ERROR_EVALUATION_FREQUENCY] = 1;
   options->iparam[SICONOS_FRICTION_3D_NSN_RHO_STRATEGY] =
       SICONOS_FRICTION_3D_NSN_FORMULATION_RHO_STRATEGY_SPECTRAL_NORM;
   options->dparam[SICONOS_FRICTION_3D_NSN_RHO] = 1; /* default rho */

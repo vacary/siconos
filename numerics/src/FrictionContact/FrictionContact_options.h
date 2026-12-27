@@ -28,7 +28,8 @@
 #ifndef FRICTION_CST_H
 #define FRICTION_CST_H
 
-#include "natural_map_error.h"  // for the NATURAL_MAP_ERROR_* scaling options
+#include "natural_map_error.h"         // for the NATURAL_MAP_ERROR_* scaling options
+#include "nonsmooth_newton_options.h"  // for the SICONOS_NSN_* indices
 
 /* ===========================================================================
  * Solver IDs (enum FRICTION_SOLVER)
@@ -485,28 +486,28 @@ enum SICONOS_FRICTION_3D_NSN_IPARAM {
    * dparam[SICONOS_FRICTION_3D_NSN_RHO] (see
    * docs/devel/GLOBAL_FRICTION_CONTACT.md#nsn-fem-profile).
    */
-  SICONOS_FRICTION_3D_NSN_RHO_STRATEGY = 9,
+  SICONOS_FRICTION_3D_NSN_RHO_STRATEGY = SICONOS_NSN_IPARAM_RHO_STRATEGY,
   /** Complementarity formulation (see SICONOS_FRICTION_3D_NSN_FORMULATION_ENUM) */
-  SICONOS_FRICTION_3D_NSN_FORMULATION = 10,
+  SICONOS_FRICTION_3D_NSN_FORMULATION = SICONOS_NSN_IPARAM_FORMULATION,
   /** Line-search strategy (see SICONOS_FRICTION_3D_NSN_LINESEARCH_ENUM) */
-  SICONOS_FRICTION_3D_NSN_LINESEARCH = 11,
+  SICONOS_FRICTION_3D_NSN_LINESEARCH = SICONOS_NSN_IPARAM_LINESEARCH,
   /** Maximum iterations for line-search */
-  SICONOS_FRICTION_3D_NSN_LINESEARCH_MAX_ITER = 12,
+  SICONOS_FRICTION_3D_NSN_LINESEARCH_MAX_ITER = SICONOS_NSN_IPARAM_LINESEARCH_MAX_ITER,
   /** Linear solver for Newton systems (see SICONOS_FC3D_NSN_LINEAR_SOLVER) */
-  SICONOS_FRICTION_3D_NSN_LINEAR_SOLVER = 13,
+  SICONOS_FRICTION_3D_NSN_LINEAR_SOLVER = SICONOS_NSN_IPARAM_LINEAR_SOLVER,
   /** Hybrid solver strategy (see SICONOS_FRICTION_3D_NSN_HYBRID_ENUM) */
-  SICONOS_FRICTION_3D_NSN_HYBRID_STRATEGY = 14,
+  SICONOS_FRICTION_3D_NSN_HYBRID_STRATEGY = SICONOS_NSN_IPARAM_HYBRID_STRATEGY,
   /** Maximum outer loops for hybrid solver */
-  SICONOS_FRICTION_3D_NSN_HYBRID_MAX_LOOP = 15,
+  SICONOS_FRICTION_3D_NSN_HYBRID_MAX_LOOP = SICONOS_NSN_IPARAM_HYBRID_MAX_LOOP,
   /** Maximum iterations for projection solver in hybrid mode */
-  SICONOS_FRICTION_3D_NSN_HYBRID_MAX_ITER = 16,
+  SICONOS_FRICTION_3D_NSN_HYBRID_MAX_ITER = SICONOS_NSN_IPARAM_HYBRID_MAX_ITER,
   /** Flag: internal work array allocated (1=yes, 0=no) */
-  SICONOS_FRICTION_3D_NSN_MEMORY_ALLOCATED = 17,
+  SICONOS_FRICTION_3D_NSN_MEMORY_ALLOCATED = SICONOS_NSN_IPARAM_MEMORY_ALLOCATED,
   /** MPI communicator for distributed solving */
-  SICONOS_FRICTION_3D_NSN_MPI_COM = 18,
+  SICONOS_FRICTION_3D_NSN_MPI_COM = SICONOS_NSN_IPARAM_MPI_COM,
   /** Factorization of the Newton matrix of SICONOS_GLOBAL_FRICTION_3D_NSN_AC (see
      SICONOS_FRICTION_3D_NSN_NEWTON_FACTORIZATION; default KLU_REFACTORIZE) */
-  SICONOS_FRICTION_3D_NSN_NEWTON_FACTORIZATION = 19,
+  SICONOS_FRICTION_3D_NSN_NEWTON_FACTORIZATION = SICONOS_NSN_IPARAM_NEWTON_FACTORIZATION,
   /** Warm-start strategy for SICONOS_GLOBAL_FRICTION_3D_NSN_AC (see
      SICONOS_FRICTION_3D_NSN_WARM_START) */
   SICONOS_FRICTION_3D_NSN_WARM_START_STRATEGY = 20,
@@ -527,7 +528,7 @@ enum SICONOS_FRICTION_3D_NSN_IPARAM {
    * (Marquardt's scaling) and one LM iteration at a time (the next one tries Newton again);
    * reduced solvers: D = I, LM as long as stalled.
    */
-  SICONOS_FRICTION_3D_NSN_LM_FALLBACK = 23,
+  SICONOS_FRICTION_3D_NSN_LM_FALLBACK = SICONOS_NSN_IPARAM_LM_FALLBACK,
   /** GFC3D_NSN_AC: proximal point rescue after a Newton stall (0: no; 1: yes, default).
    *  When the iteration stalls (and, with SICONOS_FRICTION_3D_NSN_LM_FALLBACK, a
    *  Levenberg--Marquardt step did not help), the rest of the run solves
@@ -549,7 +550,7 @@ enum SICONOS_FRICTION_2D_NSN_IPARAM {
   /** Factorization of the Newton matrix (values of
    * SICONOS_FRICTION_3D_NSN_NEWTON_FACTORIZATION, default KLU_REFACTORIZE), same index as
    * SICONOS_FRICTION_3D_NSN_NEWTON_FACTORIZATION */
-  SICONOS_FRICTION_2D_NSN_NEWTON_FACTORIZATION = 19,
+  SICONOS_FRICTION_2D_NSN_NEWTON_FACTORIZATION = SICONOS_NSN_IPARAM_NEWTON_FACTORIZATION,
   /** Warm-start strategy: run a few SICONOS_GLOBAL_FRICTION_2D_VI_FPP iterations before NSN
    *  (see SICONOS_FRICTION_2D_NSN_WARM_START)
    */
@@ -562,12 +563,12 @@ enum SICONOS_FRICTION_2D_NSN_IPARAM {
   /** Complementarity formulation for the 2D NSN solver
    *  (see SICONOS_FRICTION_2D_NSN_FORMULATION_ENUM)
    */
-  SICONOS_FRICTION_2D_NSN_FORMULATION = 23,
+  SICONOS_FRICTION_2D_NSN_FORMULATION = SICONOS_NSN_IPARAM_FORMULATION,
   /** Levenberg--Marquardt fallback of SICONOS_GLOBAL_FRICTION_2D_NSN_AC (0: off, 1: on,
    * default 0), as SICONOS_FRICTION_3D_NSN_LM_FALLBACK (index 28: 24 to 26 are the
    * error-scaling options)
    */
-  SICONOS_FRICTION_2D_NSN_LM_FALLBACK = 28,
+  SICONOS_FRICTION_2D_NSN_LM_FALLBACK = SICONOS_NSN_IPARAM_LM_FALLBACK,
 };
 
 /** Warm-start strategy values for SICONOS_GLOBAL_FRICTION_2D_NSN_AC */
@@ -685,16 +686,16 @@ enum SICONOS_FC3D_NSN_LINEAR_SOLVER {
 
 enum SICONOS_FRICTION_3D_NSN_DPARAM {
   /** index in dparam to store the rho value for projection formulation */
-  SICONOS_FRICTION_3D_NSN_RHO = 3,
+  SICONOS_FRICTION_3D_NSN_RHO = SICONOS_NSN_DPARAM_RHO,
   /** Jacobian regularization coefficient (default 1e-6): regul * I added to the Jacobian
    * (REGULARIZATION_YES) or regul on its zero diagonal entries (REGULARIZATION_ZERO_DIAGONAL)
    */
-  SICONOS_FRICTION_3D_NSN_REGUL = 4,
+  SICONOS_FRICTION_3D_NSN_REGUL = SICONOS_NSN_DPARAM_REGULARIZATION,
   /** Weight for SICONOS_FRICTION_3D_SCALING_CONE_WEIGHTED (default 1.0) */
   SICONOS_FRICTION_3D_SCALING_ALPHA = NATURAL_MAP_ERROR_DPARAM_ALPHA,
   /** Coefficient c of the Levenberg--Marquardt fallback of SICONOS_GLOBAL_FRICTION_3D_NSN_AC:
    *  \f$ \lambda = c \|\Psi\| \f$ (default 1.0, see SICONOS_FRICTION_3D_NSN_LM_FALLBACK) */
-  SICONOS_FRICTION_3D_NSN_LM_COEF = 6,
+  SICONOS_FRICTION_3D_NSN_LM_COEF = SICONOS_NSN_DPARAM_LM_COEF,
   /** Coefficient c of the proximal term of SICONOS_GLOBAL_FRICTION_3D_NSN_AC,
    *  \f$ \tau_k = \min(1, c\, \varepsilon_{k-1}) \f$ (default 1.0, see
    *  SICONOS_FRICTION_3D_NSN_REGULARIZATION_PROXIMAL) */
@@ -706,12 +707,12 @@ enum SICONOS_FRICTION_2D_NSN_DPARAM {
   /** Jacobian regularization coefficient (default 1e-6): regul * I added to the Jacobian
    * (REGULARIZATION_YES) or regul on its zero diagonal entries (REGULARIZATION_ZERO_DIAGONAL)
    */
-  SICONOS_FRICTION_2D_NSN_REGUL = 4,
+  SICONOS_FRICTION_2D_NSN_REGUL = SICONOS_NSN_DPARAM_REGULARIZATION,
   /** Weight for SICONOS_FRICTION_2D_SCALING_CONE_WEIGHTED (default 1.0) */
   SICONOS_FRICTION_2D_SCALING_ALPHA = NATURAL_MAP_ERROR_DPARAM_ALPHA,
   /** Coefficient c of the Levenberg--Marquardt fallback of SICONOS_GLOBAL_FRICTION_2D_NSN_AC:
    *  \f$ \lambda = c \|\Psi\| \f$ (default 1.0, see SICONOS_FRICTION_2D_NSN_LM_FALLBACK) */
-  SICONOS_FRICTION_2D_NSN_LM_COEF = 6,
+  SICONOS_FRICTION_2D_NSN_LM_COEF = SICONOS_NSN_DPARAM_LM_COEF,
 };
 
 enum SICONOS_FRICTION_3D_NSN_RHO_STRATEGY {
@@ -781,6 +782,22 @@ enum SICONOS_FRICTION_3D_PROXIMAL_DPARAM {
   SICONOS_FRICTION_3D_PROXIMAL_DPARAM_NU = 5,
   SICONOS_FRICTION_3D_PROXIMAL_DPARAM_RELAXATION = 8,
 
+};
+
+/** Indices of the parameters of SICONOS_FRICTION_3D_HP (hyperplane projection,
+    fc3d_HyperplaneProjection.c); they used the names of the PROXIMAL and NSN parameters with
+    the same indices before 2026-12-27 */
+enum SICONOS_FRICTION_3D_HP_PARAM {
+  /** iparam: largest number of steps of the line search (default 50) */
+  SICONOS_FRICTION_3D_HP_IPARAM_LINESEARCH_MAX_ITER = 12,
+  /** dparam: sigma of the line search, in (0, 1) (default 0.99) */
+  SICONOS_FRICTION_3D_HP_DPARAM_SIGMA = 4
+};
+
+/** Index of the output of SICONOS_FRICTION_3D_SOCLCP in dparam */
+enum SICONOS_FRICTION_3D_SOCLCP_DPARAM {
+  /** dparam (output): |error of the friction problem - error of the SOCLCP| at the end */
+  SICONOS_FRICTION_3D_SOCLCP_DPARAM_ERROR_GAP = 2
 };
 
 enum SICONOS_FRICTION_3D_PROXIMAL {

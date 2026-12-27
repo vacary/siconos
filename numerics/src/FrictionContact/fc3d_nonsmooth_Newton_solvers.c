@@ -434,8 +434,6 @@ void fc3d_nonsmooth_Newton_solvers_solve(fc3d_nonsmooth_Newton_solvers* equation
 
   assert(problem->M->dense || problem->M->sparse_block || problem->M->sparse);
 
-  assert(!options->iparam[4]);  // only host
-
   int problemSize = 3 * problem->numberOfContacts;
 
   int iter = 0;
@@ -645,13 +643,15 @@ void fc3d_nonsmooth_Newton_solvers_solve(fc3d_nonsmooth_Newton_solvers* equation
         /* Goldstein Price */
         info_ls = fc3d_nonsmooth_Newton_linesearch_GoldsteinPrice_bounded(
             equation, reaction, velocity, problem->mu, rho, F, Ax, Bx, problem->M, problem->q,
-            AWpB, direction, reaction_ls_tmp, &alpha, options->iparam[12], lm_ok ? 1.0 : 1e10);
+            AWpB, direction, reaction_ls_tmp, &alpha,
+            options->iparam[SICONOS_FRICTION_3D_NSN_LINESEARCH_MAX_ITER], lm_ok ? 1.0 : 1e10);
         break;
       case SICONOS_FRICTION_3D_NSN_LINESEARCH_ARMIJO:
         /* FBLSA */
         info_ls = fc3d_nonsmooth_Newton_linesearch_FBLSA(
             equation, reaction, velocity, problem->mu, rho, F, Ax, Bx, problem->M, problem->q,
-            AWpB, direction, reaction_ls_tmp, &alpha, options->iparam[12]);
+            AWpB, direction, reaction_ls_tmp, &alpha,
+            options->iparam[SICONOS_FRICTION_3D_NSN_LINESEARCH_MAX_ITER]);
         break;
       default: {
         *info = numerics_error("fc3d_nonsmooth_Newton_solvers_solve",

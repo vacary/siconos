@@ -21,8 +21,10 @@
 #ifndef MIXEDPROBLEMS_OPTIONS_H
 #define MIXEDPROBLEMS_OPTIONS_H
 
+#include "NonSmoothGaussSeidel_options.h"  // for the SICONOS_NSGS_* indices
 #include "SolverOptions.h"
-#include "natural_map_error.h"  // for the NATURAL_MAP_ERROR_* scaling options
+#include "natural_map_error.h"         // for the NATURAL_MAP_ERROR_* scaling options
+#include "nonsmooth_newton_options.h"  // for the SICONOS_NSN_* indices
 
 #if defined(__cplusplus) && !defined(BUILD_AS_CPP)
 extern "C" {
@@ -72,13 +74,13 @@ enum SICONOS_MIXED_IPARAM {
   SICONOS_MIXED_IPARAM_ITER_DONE = 1,
 
   /** Error evaluation method (see SICONOS_MIXED_ERROR_EVALUATION) */
-  SICONOS_MIXED_IPARAM_ERROR_EVALUATION = 2,
+  SICONOS_MIXED_IPARAM_ERROR_EVALUATION = SICONOS_NSGS_ERROR_EVALUATION_TYPE,
 
   /** Frequency of error evaluation */
-  SICONOS_MIXED_IPARAM_ERROR_EVALUATION_FREQUENCY = 3,
+  SICONOS_MIXED_IPARAM_ERROR_EVALUATION_FREQUENCY = SICONOS_NSGS_ERROR_EVALUATION_FREQUENCY,
 
   /** Shuffle strategy (0=none, 1=once, 2=each iteration) */
-  SICONOS_MIXED_IPARAM_SHUFFLE = 4,
+  SICONOS_MIXED_IPARAM_SHUFFLE = SICONOS_NSGS_SHUFFLE,
 
   /** Current block number (for debugging) */
   SICONOS_MIXED_IPARAM_CURRENT_BLOCK = 5,
@@ -111,7 +113,7 @@ enum SICONOS_MIXED_DPARAM {
   SICONOS_MIXED_DPARAM_RESIDU = 1,
 
   /** Relaxation parameter (omega) */
-  SICONOS_MIXED_DPARAM_RELAXATION = 2
+  SICONOS_MIXED_DPARAM_RELAXATION = SICONOS_NSGS_RELAXATION_VALUE
 };
 
 /* ===========================================================================
@@ -126,12 +128,12 @@ enum SICONOS_MIXED_DPARAM {
 /** iparam indices of SICONOS_MIXED_NSN */
 enum SICONOS_MIXED_NSN_IPARAM {
   /** rho_e of the natural map (SICONOS_MIXED_NSN_RHO_STRATEGY_ENUM) */
-  SICONOS_MIXED_NSN_IPARAM_RHO_STRATEGY = 9,
+  SICONOS_MIXED_NSN_IPARAM_RHO_STRATEGY = SICONOS_NSN_IPARAM_RHO_STRATEGY,
   /** largest number of steps of the line searches (default 30) */
-  SICONOS_MIXED_NSN_IPARAM_LINESEARCH_MAX_ITER = 12,
+  SICONOS_MIXED_NSN_IPARAM_LINESEARCH_MAX_ITER = SICONOS_NSN_IPARAM_LINESEARCH_MAX_ITER,
   /** sparse linear solver of the Newton matrices: 0 the default solver, otherwise 1 + the
       NSM_linear_solver id (values of PLASTICITY_NSN_LINEAR_SOLVER, same index) */
-  SICONOS_MIXED_NSN_IPARAM_LINEAR_SOLVER = 13,
+  SICONOS_MIXED_NSN_IPARAM_LINEAR_SOLVER = SICONOS_NSN_IPARAM_LINEAR_SOLVER,
   /** linear system of the Newton steps (SICONOS_MIXED_NSN_NEWTON_SYSTEM_ENUM) */
   SICONOS_MIXED_NSN_IPARAM_NEWTON_SYSTEM = 20,
   /** continuation on q when the first solve fails (1, default: on; 0: off), see
@@ -142,9 +144,9 @@ enum SICONOS_MIXED_NSN_IPARAM {
   SICONOS_MIXED_NSN_IPARAM_CONTINUATION_FIRST_MAX_ITER = 22,
   /** factorization of the bordered Newton system on the velocities
       (SICONOS_MIXED_NSN_NEWTON_FACTORIZATION_ENUM) */
-  SICONOS_MIXED_NSN_IPARAM_NEWTON_FACTORIZATION = 23,
+  SICONOS_MIXED_NSN_IPARAM_NEWTON_FACTORIZATION = SICONOS_NSN_IPARAM_NEWTON_FACTORIZATION,
   /** Levenberg-Marquardt fallback when a merit line search fails (1, default) */
-  SICONOS_MIXED_NSN_IPARAM_LM_FALLBACK = 28,
+  SICONOS_MIXED_NSN_IPARAM_LM_FALLBACK = SICONOS_NSN_IPARAM_LM_FALLBACK,
   /** globalization (SICONOS_MIXED_NSN_GLOBALIZATION_ENUM) */
   SICONOS_MIXED_NSN_IPARAM_GLOBALIZATION = 29
 };
@@ -154,7 +156,7 @@ enum SICONOS_MIXED_NSN_DPARAM {
   /** smallest increment of t of the continuation on q (default 1/64) */
   SICONOS_MIXED_NSN_DPARAM_CONTINUATION_MIN_INCREMENT = 23,
   /** coefficient of the Levenberg-Marquardt regularization (default 1) */
-  SICONOS_MIXED_NSN_DPARAM_LM_COEF = 28,
+  SICONOS_MIXED_NSN_DPARAM_LM_COEF = SICONOS_NSN_DPARAM_LM_COEF,
   /** factor c of rho_e = c ||M_ee^-1||_2 of the full Newton steps (default 1: c = 10, the
       default of PLASTICITY_2D_NSN, cycles between active sets with contacts) */
   SICONOS_MIXED_NSN_DPARAM_RHO_FACTOR = 29

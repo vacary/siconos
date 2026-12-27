@@ -128,8 +128,10 @@ enum NATURAL_MAP_ERROR_OPTIONS {
   NATURAL_MAP_ERROR_IPARAM_SCOPE = 25,
   /** iparam: reduction (::NATURAL_MAP_ERROR_REDUCTION) */
   NATURAL_MAP_ERROR_IPARAM_REDUCTION = 26,
-  /** dparam: weight alpha of ::NATURAL_MAP_ERROR_NORM_CONE_WEIGHTED */
-  NATURAL_MAP_ERROR_DPARAM_ALPHA = 5,
+  /** dparam: weight alpha of ::NATURAL_MAP_ERROR_NORM_CONE_WEIGHTED (index 24 since
+      2026-12-27, mirror of the norm in iparam; it was 5, the tau of the ADMM residual
+      balancing and the nu of FC3D_PROXIMAL, whose error is computed with their options) */
+  NATURAL_MAP_ERROR_DPARAM_ALPHA = 24,
   /** iparam: balance of the units of r and v (::NATURAL_MAP_ERROR_RHO) */
   NATURAL_MAP_ERROR_IPARAM_RHO = 30,
   /** dparam: safeguard delta of the scale, \f$ s_{\min} = \delta \max_j s_j \f$ with

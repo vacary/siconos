@@ -1673,6 +1673,18 @@ void wrap_friction_contact(py::module_& m, py::module_& params, py::module_& sol
              SICONOS_FRICTION_3D_PROXIMAL_DPARAM_RELAXATION)
       .export_values();
 
+  py::enum_<SICONOS_FRICTION_3D_HP_PARAM>(params, "SICONOS_FRICTION_3D_HP_PARAM_enum")
+      .value("SICONOS_FRICTION_3D_HP_IPARAM_LINESEARCH_MAX_ITER",
+             SICONOS_FRICTION_3D_HP_IPARAM_LINESEARCH_MAX_ITER)
+      .value("SICONOS_FRICTION_3D_HP_DPARAM_SIGMA", SICONOS_FRICTION_3D_HP_DPARAM_SIGMA)
+      .export_values();
+
+  py::enum_<SICONOS_FRICTION_3D_SOCLCP_DPARAM>(params,
+                                               "SICONOS_FRICTION_3D_SOCLCP_DPARAM_enum")
+      .value("SICONOS_FRICTION_3D_SOCLCP_DPARAM_ERROR_GAP",
+             SICONOS_FRICTION_3D_SOCLCP_DPARAM_ERROR_GAP)
+      .export_values();
+
   py::enum_<SICONOS_FRICTION_3D_PROXIMAL>(params, "SICONOS_FRICTION_3D_PROXIMAL_enum")
       .value("SICONOS_FRICTION_3D_PROXIMAL_PROX", SICONOS_FRICTION_3D_PROXIMAL_PROX)
       .value("SICONOS_FRICTION_3D_PROXIMAL_REGULARIZATION",

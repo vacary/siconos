@@ -609,7 +609,7 @@ void fc2d_nsgs_dense(FrictionContactProblem* problem, double* reaction, double* 
   while ((iter < maxit) && (normr > errmax)) {
     iter = iter + 1;
 
-    if (options->iparam[SICONOS_IPARAM_NSGS_SHUFFLE] > 0) {
+    if (options->iparam[SICONOS_FRICTION_3D_NSGS_SHUFFLE] > 0) {
       shuffle(nc, randomContactList);
     }
 
@@ -826,7 +826,7 @@ void fc2d_nsgs_dense(FrictionContactProblem* problem, double* reaction, double* 
 }
 
 void fc2d_nsgs_set_default(SolverOptions* options) {
-  options->iparam[SICONOS_IPARAM_NSGS_SHUFFLE] = 0;
+  options->iparam[SICONOS_FRICTION_3D_NSGS_SHUFFLE] = 0;
   options->iparam[SICONOS_FRICTION_3D_IPARAM_ERROR_EVALUATION] =
       SICONOS_FRICTION_3D_NSGS_ERROR_EVALUATION_LIGHT_WITH_FULL_FINAL;
   //  useful only for the sparse nsgs case.

@@ -101,11 +101,6 @@ int fc3d_nonsmooth_Newton_FischerBurmeister_compute_error(FrictionContactProblem
 }
 
 void fc3d_nonsmooth_newton_fischer_burmeister_set_default(SolverOptions* options) {
-  options->iparam[1] = 1;
-  options->iparam[3] = 100000; /* nzmax*/
-  options->iparam[5] = 1;
-  options->iparam[SICONOS_FRICTION_3D_IPARAM_ERROR_EVALUATION_FREQUENCY] = 1;
-
   options->dparam[SICONOS_FRICTION_3D_NSN_RHO] = 1; /* default rho */
 
   options->iparam[SICONOS_FRICTION_3D_NSN_MPI_COM] = -1; /* mpi com fortran */
@@ -160,8 +155,6 @@ void fc3d_nonsmooth_Newton_FischerBurmeister(FrictionContactProblem* problem, do
   assert(problem->q);
   assert(problem->mu);
   assert(problem->M);
-
-  assert(!options->iparam[4]);  // only host
 
   FischerBurmeisterParams acparams;
 
