@@ -476,8 +476,6 @@ int FrictionContactProblem_compute_strict_complementarity_3d_bnrt(
               "cone %04zu: (u+r)_0 = %9.2e,  |(u+r)_bar| = %9.2e, (u+r)_0 - |(u+r)_bar| = "
               "%9.40e\n",
               i, somme0, somme_tang, somme0 - somme_tang);
-        } else {
-          printf("cone %zu %9.2e %9.2e\n", i, somme0, somme_tang);
         }
       }
     }
