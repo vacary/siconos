@@ -191,6 +191,9 @@ void siconos::integrators::MoreauJeanOSI::initializeWorkVectorsForDS(
   allocate(wk_ds::vfree, sods->dimension());
   allocate(wk_ds::v_iter, sods->dimension());
   allocate(wk_ds::buffer, sods->q()->size());  // a position
+  if (sods->boundaryConditions())
+    allocate(wk_ds::residu_bc,
+             static_cast<siconos::algebra::Index>(sods->boundaryConditions()->size()));
 
   // Compute a first value of dotq, to store it in memory
   if (auto neds = std::dynamic_pointer_cast<siconos::modeling::NewtonEulerDS>(ds))
@@ -537,6 +540,14 @@ double siconos::integrators::MoreauJeanOSI::computeResidu() {
     auto& ds =
         static_cast<siconos::modeling::SecondOrderDS&>(*_dynamicalSystemsGraph->bundle(*dsi));
     auto& ds_work_vectors = *_dynamicalSystemsGraph->properties(*dsi).workVectors;
+    // The rows of the prescribed velocities, overwritten by applyBoundaryConditions, give the
+    // reaction to the boundary conditions (computeIteration).
+    auto saveBoundaryRows = [&ds, &ds_work_vectors](const auto& residu) {
+      if (!ds.boundaryConditions()) return;
+      auto& residuBC = *ds_work_vectors[tools::enum_to_index(wk_ds::residu_bc)];
+      siconos::algebra::Index column = 0;
+      for (auto j : ds.boundaryConditions()->velocityIndices()) residuBC(column++) = residu(j);
+    };
     const auto& v_iter = *ds_work_vectors[tools::enum_to_index(wk_ds::v_iter)];
     auto& residuFree = *ds_work_vectors[tools::enum_to_index(wk_ds::residu_free)];
     auto& free = *ds_work_vectors[tools::enum_to_index(wk_ds::vfree)];
@@ -552,6 +563,7 @@ double siconos::integrators::MoreauJeanOSI::computeResidu() {
       ds.addStiffnessTimes(vold, h * h * _theta, residuFree);
       ds.addStiffnessTimes(ds.qMemory().getSiconosVector(0), h, residuFree);
       addExternalImpulse(ds, told, t, -1., residuFree);
+      saveBoundaryRows(residuFree);
       applyBoundaryConditions(ds, residuFree, dsi, t, vold);
       free = residuFree;
       if (ds.p(1)) free -= ds.p_read(1);
@@ -568,6 +580,7 @@ double siconos::integrators::MoreauJeanOSI::computeResidu() {
         ds.computeForces(v_iter, q, t);
         ds.addForces(-h * _theta, residuFree);
       }
+      saveBoundaryRows(residuFree);
       applyBoundaryConditions(ds, residuFree, dsi, t, v_iter);
       free = residuFree;
       if (ds.p(1)) free -= ds.p_read(1);  // the residual is saved in vfree
@@ -932,6 +945,21 @@ void siconos::integrators::MoreauJeanOSI::computeIteration() {
     const auto& bc = ds.boundaryConditions();
     const bool hasInput = ds.p(_levelMaxForInput) && ds.p(_levelMaxForInput)->size() > 0;
 
+    // Rows j of the prescribed velocities: W_j (v - v^a) = -residu_j(v^a) + p_j + r_j, with
+    // W_j the rows of the unconstrained matrix, v^a the velocity at which the residual was
+    // computed and r the impulse of the supports on the system. The reaction to the boundary
+    // conditions is -r = p_j - residu_j(v^a) - W_j (v - v^a).
+    // W is assumed symmetric: W_j is the saved column j. For the nonlinear systems, v - v^a
+    // vanishes when the Newton iterations converge, and so does the error of this assumption.
+    if (bc) {
+      const auto& Wbc = *props.iterationMatrixBoundaryConditions;
+      const auto& residuBC = *ds_work_vectors[tools::enum_to_index(wk_ds::residu_bc)];
+      ds.reactionToBoundaryConditions()->noalias() =
+          Wbc.transpose() *
+              (ds.isLinear() ? ds.velocityMemory().getSiconosVector(0) : v_iter) -
+          residuBC;
+    }
+
     if (hasInput) {
       v_iter = ds.p_read(_levelMaxForInput);
       if (bc)
@@ -944,13 +972,9 @@ void siconos::integrators::MoreauJeanOSI::computeIteration() {
     if (bc) {
       siconos::algebra::Index column = 0;
       for (auto itindex : bc->velocityIndices()) {
-        /* \warning we assume that W is symmetric */
-        double value = -1. * props.iterationMatrixBoundaryConditions->col(column).dot(v_iter);
-        if (hasInput) value += ds.p_read(_levelMaxForInput)(itindex);
-        /* \warning the computation of reactionToBoundaryConditions take into
-           account the contact impulse but not the external and internal
-           forces. A complete computation of the residu should be better */
-        (*ds.reactionToBoundaryConditions())(column) = value;
+        double& reaction = (*ds.reactionToBoundaryConditions())(column);
+        reaction -= props.iterationMatrixBoundaryConditions->col(column).dot(v_iter);
+        if (hasInput) reaction += ds.p_read(_levelMaxForInput)(itindex);
         column++;
       }
     }

@@ -123,7 +123,7 @@ class SecondOrderDS : public DynamicalSystem {
   /** Boundary condition applied to a dynamical system*/
   std::shared_ptr<siconos::modeling::BoundaryCondition> boundaryConditions_{nullptr};
 
-  /** Reaction to an applied  boundary condition */
+  /** Reaction to an applied boundary condition, see reactionToBoundaryConditions() */
   std::shared_ptr<siconos::algebra::SiconosVector> reactionToBoundaryConditions_{nullptr};
 
   // Rule of five
@@ -245,17 +245,24 @@ class SecondOrderDS : public DynamicalSystem {
     reactionToBoundaryConditions_ = newrbd;
   };
 
-  /** get Reaction to  Boundary Conditions
+  /** get the reaction to the boundary conditions, one value per prescribed velocity j.
    *
-   *  \return pointer on a BoundaryConditions
+   *  It is the impulse exerted by the system on its supports over the last time step
+   *  (computed by MoreauJeanOSI; divide by the time step to get a mean force):
+   *  \f$ p_j + h F_{\theta,j} - (M (v_{k+1} - v_k))_j \f$
+   *  with F the sum of the internal and external forces and p the impulse of the contacts.
+   *  The impulse of the supports on the system is the opposite. For a body at rest held
+   *  against its weight, the value is h times the weight. Zero before the first step.
+   *
+   *  \return pointer on the vector of the reactions
    */
   inline std::shared_ptr<siconos::algebra::SiconosVector> reactionToBoundaryConditions() {
     return reactionToBoundaryConditions_;
   };
 
-  /** get Reaction to  Boundary Conditions
+  /** get the reaction to the boundary conditions, see reactionToBoundaryConditions()
    *
-   *  \return pointer on a BoundaryConditions
+   *  \return the vector of the reactions
    */
   inline siconos::algebra::SiconosVector& reactionToBoundaryConditions_python() {
     return *reactionToBoundaryConditions_;

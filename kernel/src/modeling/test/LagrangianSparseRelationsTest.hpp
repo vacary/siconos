@@ -17,10 +17,12 @@ class LagrangianSparseRelationsTest : public CppUnit::TestFixture {
 
   // tests to be done ...
   CPPUNIT_TEST(testBuildLagrangianSparseRheonomousR);
+  CPPUNIT_TEST(testOutputWithoutdhdt);
   CPPUNIT_TEST(testBuildLagrangianSparseScleronomousR);
   CPPUNIT_TEST_SUITE_END();
 
   void testBuildLagrangianSparseRheonomousR();
+  void testOutputWithoutdhdt();
   void testBuildLagrangianSparseScleronomousR();
 
  public:

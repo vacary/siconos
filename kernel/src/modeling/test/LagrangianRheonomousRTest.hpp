@@ -23,11 +23,13 @@ class LagrangianRheonomousRTest : public CppUnit::TestFixture {
   // tests to be done ...
 
   CPPUNIT_TEST(testBuildLagrangianRheonomousR0);
+  CPPUNIT_TEST(testOutputWithoutdhdt);
   CPPUNIT_TEST_SUITE_END();
 
   // \todo exception test
 
   void testBuildLagrangianRheonomousR0();
+  void testOutputWithoutdhdt();
 
  public:
   void setUp();

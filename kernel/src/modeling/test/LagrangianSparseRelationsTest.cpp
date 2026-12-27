@@ -7,7 +7,11 @@
 
 #include "LagrangianSparseRelationsTest.hpp"
 
+#include <memory>
+#include <vector>
+
 #include "BlockVector.hpp"
+#include "EqualityConditionNSL.hpp"
 #include "Interaction.hpp"
 #include "LagrangianSparseDS.hpp"
 #include "LagrangianSparseRheonomousR.hpp"
@@ -337,4 +341,33 @@ void LagrangianSparseRelationsTest::testBuildLagrangianSparseScleronomousR() {
   // For a complete test/example with initialize(inter), compute call and so on
   // see CamFollower-Scleronomous
   std::cout << "✅  scleronomous (sparse storage) relation test ok" << std::endl;
+}
+
+void LagrangianSparseRelationsTest::testOutputWithoutdhdt() {
+  // without function for dh/dt, y[1] = H v: dh/dt must be zero, not the content of the memory
+  using siconos::algebra::SiconosVector;
+  const siconos::algebra::Index size = 8;
+  const SiconosVector v0 = SiconosVector::LinSpaced(size, 1.0, 2.0);
+  auto ds = std::make_shared<siconos::modeling::LagrangianSparseDS>(
+      SiconosVector::Zero(size), v0, siconos::algebra::copy_t);
+  auto rel = std::make_shared<siconos::modeling::LagrangianSparseRheonomousR>();
+  rel->setComputehFunction(
+      [](const siconos::algebra::BlockVector&, double,
+         Eigen::Ref<siconos::algebra::MapVectorType> result) { result.setZero(); });
+  rel->setComputeContactMatrixFunction(
+      [](const siconos::algebra::BlockVector&, double,
+         siconos::algebra::SiconosSparseMatrix& result) { result.setIdentity(); });
+  auto inter = std::make_shared<siconos::modeling::Interaction>(
+      std::make_shared<siconos::modeling::EqualityConditionNSL>(size), rel);
+  siconos::modeling::NonSmoothDynamicalSystem nsds(0., 1.);
+  nsds.insertDynamicalSystem(ds);
+  nsds.link(inter, ds);
+  inter->initializeMemory(1);
+  {  // fill the memory that the relation is likely to get
+    std::vector<std::unique_ptr<SiconosVector>> blocks;
+    for (int i = 0; i < 100; ++i)
+      blocks.push_back(std::make_unique<SiconosVector>(SiconosVector::Constant(size, 1e3)));
+  }
+  inter->computeOutput(0., 1);
+  CPPUNIT_ASSERT_DOUBLES_EQUAL(0., (*inter->y(1) - v0).norm(), 1e-14);
 }

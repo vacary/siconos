@@ -262,7 +262,7 @@ class MoreauJeanOSI : public OneStepIntegrator {
    *  - a container saved in the graph of ds
    *  - a container associated to a specific ds
    */
-  enum class wk_ds : std::size_t { residu_free, vfree, v_iter, buffer, size };
+  enum class wk_ds : std::size_t { residu_free, vfree, v_iter, buffer, residu_bc, size };
 
   /** This enum is used to get access to work vectors relared to an Interaction
    *  It corresponds to:

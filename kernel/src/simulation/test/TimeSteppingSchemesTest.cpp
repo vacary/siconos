@@ -520,8 +520,9 @@ Case twoOscillators(Model model1, Model model2) {
   return c;
 }
 
-/* Chain of 3 masses, the first one clamped by a boundary condition, against a wall. */
-Case clampedChain(Model model) {
+/* Chain of 3 masses, the first one clamped by a boundary condition and submitted to the force
+   f0 (balanced by its support), against a wall. */
+Case clampedChain(Model model, double f0 = 0.0) {
   Case c;
   c.nsds = std::make_shared<NonSmoothDynamicalSystem>(0.0, 1.0);
   SiconosDenseMatrix K(3, 3), M = SiconosDenseMatrix::Identity(3, 3);
@@ -530,6 +531,7 @@ Case clampedChain(Model model) {
       0.0, -100.0, 100.0;
   SiconosVector q = SiconosVector::Zero(3), v{3}, f = SiconosVector::Zero(3);
   v << 0.0, 1.0, 1.0;
+  f(0) = f0;
   auto ds = linearSystem(model, q, v, M, 0.01 * K, K, f);
   ds->setBoundaryConditions(
       std::make_shared<mod::BoundaryCondition>(mod::BoundaryCondition::Indices{0}));
@@ -1789,12 +1791,29 @@ void TimeSteppingSchemesTest::movingBoundaryMoreauJean() {
     const SiconosVector b = SiconosVector::LinSpaced(2, 0.5, 0.3).head(n);
     const SiconosVector omega = SiconosVector::LinSpaced(2, 20.0, 35.0).head(n);
     auto trajectory = [&](Model model, const std::string& name) {
-      auto c = clampedChain(model);
+      const double f0 = 7.0;
+      auto c = clampedChain(model, f0);
       mod::BoundaryCondition::Indices dofs;
       for (int i = 0; i < n; ++i) dofs.push_back(i);
-      std::static_pointer_cast<mod::SecondOrderDS>(c.dss[0])->setBoundaryConditions(
-          std::make_shared<mod::HarmonicBC>(dofs, a, b, omega, phi));
+      auto ds = std::static_pointer_cast<mod::SecondOrderDS>(c.dss[0]);
+      ds->setBoundaryConditions(std::make_shared<mod::HarmonicBC>(dofs, a, b, omega, phi));
       setupSimulation(c, Scheme::moreau_jean, h);
+      // reaction to the boundary conditions: balance of the impulses over the step, with
+      // M = Id, C = 0.01 K and theta = 1/2, checked at each step and recorded
+      c.extra = [ds, n, h, f0, name](std::vector<double>& row) {
+        SiconosDenseMatrix K(3, 3);
+        K << 100.0, -100.0, 0.0, -100.0, 200.0, -100.0, 0.0, -100.0, 100.0;
+        const SiconosVector q = ds->q_read(), v = ds->velocity_read();
+        const auto& qk = ds->qMemory().getSiconosVector(0);
+        const auto& vk = ds->velocityMemory().getSiconosVector(0);
+        SiconosVector r = ds->p_read(1) - (v - vk) - 0.5 * h * K * (q + qk + 0.01 * (v + vk));
+        r(0) += h * f0;
+        for (int i = 0; i < n; ++i) {
+          const double value = (*ds->reactionToBoundaryConditions())(i);
+          CPPUNIT_ASSERT_DOUBLES_EQUAL_MESSAGE(name + ": reaction", r(i), value, 1e-11);
+          row.push_back(value);
+        }
+      };
       return run(c, 400, name + std::to_string(n));
     };
     auto ref = trajectory(Model::nonlinear, "movingBoundaryNonlinear");

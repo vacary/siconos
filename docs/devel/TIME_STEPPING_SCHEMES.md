@@ -69,6 +69,26 @@ residuals only:
 
 The boundary conditions are applied to `W` before its factorization.
 
+<a id="bc-reaction"></a>**Reaction to the boundary conditions**
+(`SecondOrderDS::reactionToBoundaryConditions`). With the prescribed velocities, the equation of
+the step is `M (v_{k+1} − v_k) = h F_θ + p + r`, where `r` is the impulse of the supports,
+non-zero on the prescribed rows `j` only. `MoreauJeanOSI` stores the opposite, the impulse of the
+system on its supports:
+
+`−r_j = p_j + h F_θ,j − (M (v_{k+1} − v_k))_j = p_j − r_j^res(v^α) − W_j (v_{k+1} − v^α)`
+
+with `r^res(v^α)` the residual above before the boundary conditions are applied (its rows `j` are
+saved in the work vector `residu_bc`), `v^α = v_k` for the linear systems and the Newton iterate
+for the others, and `W_j` the row of the unconstrained matrix. `W` is assumed symmetric (its
+columns are stored); for the nonlinear systems the last term vanishes at convergence. The value is
+an impulse: divide it by `h` to get a mean force. A body held against its weight gives `h m g`.
+
+Until 2026-12-27 the value was `p_j − W_j v`, without the forces nor `v_k`, with `v = v_{k+1}` for
+the Lagrangian systems and `v_k` for the `NewtonEulerDS`: it was dominated by the momentum `−M v`
+and was not a reaction. Not computed by `MoreauJeanGOSI` (which rejects the boundary conditions)
+nor by `fem::MoreauJeanGOSI`. Test: `movingBoundaryMoreauJean` (balance of the impulses at each
+step).
+
 The FEM solid (`SolidLinearTIDS`) is a linear system with the unknown `x = [v; σ]`:
 `M = diag(M, S)`, `C = [0 Bᵀ; −B 0]`, `K = 0`. `assembleIterationMatrix` then gives
 `W = [M hθBᵀ; −hθB S]`, without any special case in the assembly

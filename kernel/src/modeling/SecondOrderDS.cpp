@@ -23,6 +23,7 @@ void siconos::modeling::SecondOrderDS::setBoundaryConditions(
   boundaryConditions_ = newbd;
   reactionToBoundaryConditions_ =
       std::make_shared<siconos::algebra::SiconosVector>(boundaryConditions_->size());
+  reactionToBoundaryConditions_->setZero();
 };
 
 void siconos::modeling::SecondOrderDS::addDampingTimes(

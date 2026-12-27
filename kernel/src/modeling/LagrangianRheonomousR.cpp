@@ -31,6 +31,7 @@ void siconos::modeling::LagrangianRheonomousR::initialize(Interaction& inter) {
     // Ensure that memory is properly allocated for dhdt_
     if (!dhdt_) {
       dhdt_ = std::make_shared<siconos::algebra::SiconosVector>(sizeY);
+      dhdt_->setZero();
     }
   }
 }
@@ -110,6 +111,7 @@ void siconos::modeling::LagrangianRheonomousR::computeOutput(
       if (!dhdt_) {
         auto sizeY = inter.dimension();
         dhdt_ = std::make_shared<siconos::algebra::SiconosVector>(sizeY);
+        dhdt_->setZero();  // stays zero if no function is given for dh/dt
       }
       // Computation of the partial derivative w.r.t time of h(q,t)
       computedhdt(*ds_vars[tools::enum_to_index(ds_var::q0)], time);
