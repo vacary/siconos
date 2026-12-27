@@ -11,7 +11,6 @@
 
 #include "LagrangianR.hpp"
 #include "NewtonEulerDS.hpp"
-#include "NonSmoothDynamicalSystem.hpp"
 #include "SecondOrderDS.hpp"
 #include "SiconosException.hpp"
 
@@ -25,11 +24,10 @@ std::shared_ptr<siconos::modeling::SecondOrderDS> lagrangian(
 }
 }  // namespace
 
-void siconos::simulation::saveProjectionOrigin(
-    const siconos::modeling::NonSmoothDynamicalSystem& nsds, ProjectionOrigin& a) {
-  auto dsGraph = nsds.dynamicalSystems();
-  for (auto vi : *dsGraph) {
-    auto ds = dsGraph->bundle(vi);
+void siconos::simulation::saveProjectionOrigin(siconos::graphs::DynamicalSystemsGraph& dsGraph,
+                                               ProjectionOrigin& a) {
+  for (auto vi : dsGraph) {
+    auto ds = dsGraph.bundle(vi);
     auto lds = lagrangian(ds);
     if (!lds)
       THROW_EXCEPTION(
@@ -86,12 +84,11 @@ void siconos::simulation::shiftProjectionRhs(siconos::graphs::InteractionsGraph&
 }
 
 double siconos::simulation::updatePositionsAfterProjection(
-    const siconos::modeling::NonSmoothDynamicalSystem& nsds, const ProjectionOrigin& a,
+    siconos::graphs::DynamicalSystemsGraph& dsGraph, const ProjectionOrigin& a,
     ProjectionUpdate mode) {
   double dqmax = 0.0;
-  auto dsGraph = nsds.dynamicalSystems();
-  for (auto vi : *dsGraph) {
-    auto ds = dsGraph->bundle(vi);
+  for (auto vi : dsGraph) {
+    auto ds = dsGraph.bundle(vi);
     if (auto neds = std::dynamic_pointer_cast<siconos::modeling::NewtonEulerDS>(ds)) {
       if (mode != ProjectionUpdate::incremental)
         THROW_EXCEPTION(

@@ -264,6 +264,16 @@ class Simulation : public std::enable_shared_from_this<Simulation> {
   void associate(std::shared_ptr<siconos::integrators::OneStepIntegrator> osi,
                  std::shared_ptr<siconos::modeling::DynamicalSystem> ds);
 
+  /** \return the graphs used by the simulation: dynamical systems, index sets, work data.
+   *
+   *  Single access point of the simulation, the integrators and the one-step problems to the
+   *  graphs. They are still those of the model (NonSmoothDynamicalSystem::topology()); use
+   *  graphs() for the data of a simulation (index sets of level > 0, integrators, iteration
+   *  matrices, work vectors, hasChanged), nonSmoothDynamicalSystem()->topology() for those of
+   *  the model (names, links, control data). See docs/devel/KERNEL_MODEL_SIMULATION_SPLIT.md.
+   */
+  siconos::simulation::Topology& graphs() const;
+
   /**
       get a pointer to indexSets[i]
 
@@ -320,8 +330,8 @@ class Simulation : public std::enable_shared_from_this<Simulation> {
    */
   void setNonSmoothDynamicalSystemPtr(
       std::shared_ptr<siconos::modeling::NonSmoothDynamicalSystem> newPtr) {
-    _nsdsChangeLogPosition = nonSmoothDynamicalSystem()->changeLog().begin();
     _nsds = newPtr;
+    _nsdsChangeLogPosition = _nsds->changeLog().begin();
   }
 
   /** get tolerance

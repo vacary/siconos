@@ -48,9 +48,6 @@ siconos::simulation::Topology::__addInteractionInIndexSet0(
   // Expected result : all interaction methods can be safely called after a call
   // to this function (whatever the simulation is, if it exists or not).
 
-  // Update total number of constraints
-  _numberOfConstraints += inter->nonSmoothLaw()->size();
-
   auto ds2_ = ds2;
   // _DSG is the hyper forest : (vertices : dynamical systems, edges :
   // Interactions)
@@ -375,6 +372,15 @@ void siconos::simulation::Topology::buildInteractionEdges() {
     inserted.insert(inter.get());
   }
   _interactionEdges = true;
+}
+
+siconos::algebra::Index siconos::simulation::Topology::numberOfConstraints() const {
+  siconos::algebra::Index size = 0;
+  if (_IG.empty()) return size;
+  siconos::graphs::InteractionsGraph::VIterator vi, viend;
+  for (std::tie(vi, viend) = _IG[0]->vertices(); vi != viend; ++vi)
+    size += _IG[0]->bundle(*vi)->nonSmoothLaw()->size();
+  return size;
 }
 
 void siconos::simulation::Topology::clear() {

@@ -29,6 +29,7 @@ class TimeSteppingSchemesTest : public CppUnit::TestFixture {
 
   // Column of beads (linear Lagrangian, 4 unilateral contacts, multiple impacts)
   CPPUNIT_TEST(beadsMoreauJean);
+  CPPUNIT_TEST(beadsReplacedModelMoreauJean);
   CPPUNIT_TEST(beadsCombinedProjection);
   CPPUNIT_TEST(beadsDirectProjection);
   CPPUNIT_TEST(beadsD1MinusAccelerationLevel);
@@ -108,6 +109,7 @@ class TimeSteppingSchemesTest : public CppUnit::TestFixture {
 
  public:
   void beadsMoreauJean();
+  void beadsReplacedModelMoreauJean();
   void beadsCombinedProjection();
   void beadsDirectProjection();
   void beadsD1MinusAccelerationLevel();

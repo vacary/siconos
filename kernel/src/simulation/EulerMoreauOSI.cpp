@@ -668,7 +668,7 @@ void siconos::integrators::EulerMoreauOSI::prepareNewtonIteration(double time) {
     sim->nonSmoothDynamicalSystem()->computeInteractionJacobians(time);
 
     siconos::graphs::InteractionsGraph::VIterator ui, uiend;
-    auto indexSet0 = sim->nonSmoothDynamicalSystem()->topology()->indexSet0();
+    auto indexSet0 = sim->graphs().indexSet0();
 
     for (std::tie(ui, uiend) = indexSet0->vertices(); ui != uiend; ++ui) {
       auto& inter = *indexSet0->bundle(*ui);
@@ -694,7 +694,7 @@ void siconos::integrators::EulerMoreauOSI::prepareNewtonIteration(double time) {
   }
   // update alpha variables
   siconos::graphs::InteractionsGraph::VIterator ui, uiend;
-  auto indexSet0 = sim->nonSmoothDynamicalSystem()->topology()->indexSet0();
+  auto indexSet0 = sim->graphs().indexSet0();
 
   for (std::tie(ui, uiend) = indexSet0->vertices(); ui != uiend; ++ui) {
     auto& inter = *indexSet0->bundle(*ui);
@@ -961,7 +961,7 @@ void siconos::integrators::EulerMoreauOSI::updateOutput(double time, unsigned in
   /** VA. 16/02/2017 This should normally be done only for interaction managed by the osi */
   // simulation()->nonSmoothDynamicalSystem()->updateOutput(time,level);
   siconos::graphs::InteractionsGraph::VIterator ui, uiend;
-  auto indexSet0 = simulation()->nonSmoothDynamicalSystem()->topology()->indexSet0();
+  auto indexSet0 = simulation()->graphs().indexSet0();
   for (std::tie(ui, uiend) = indexSet0->vertices(); ui != uiend; ++ui) {
     auto& inter = *indexSet0->bundle(*ui);
     assert(inter.lowerLevelForOutput() <= level);
@@ -1049,7 +1049,7 @@ void siconos::integrators::EulerMoreauOSI::updateInput(double time, unsigned int
 
   siconos::graphs::InteractionsGraph::VIterator ui, uiend;
 
-  auto& indexSet0 = *simulation()->nonSmoothDynamicalSystem()->topology()->indexSet0();
+  auto& indexSet0 = *simulation()->graphs().indexSet0();
   for (std::tie(ui, uiend) = indexSet0.vertices(); ui != uiend; ++ui) {
     if (!checkInteractionOSI(indexSet0, ui)) continue;
     auto& inter = *indexSet0.bundle(*ui);

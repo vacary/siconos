@@ -1,6 +1,6 @@
 # Kernel: separating the model graph from the simulation graphs
 
-**Status: plan of step 3, not implemented** (2026-12-27); steps 1 and 2 of the
+**Status: stages 0 and 1 of step 3 done, the next ones not started** (2026-12-27); steps 1 and 2 of the
 [roadmap](#roadmap) are done on the branch `feature/kernel_split_adaptive_hybrid` (see
 [TIME_STEPPING_SCHEMES.md](TIME_STEPPING_SCHEMES.md#operators)). Written from a reading of the sources at
 `e82e6cfcf` (branch `features/FEM_contact_python`); line numbers refer to that commit. The
@@ -203,14 +203,24 @@ reads the model graph only.
 
 Each stage can be merged alone, with the [validation](#validation) passing.
 
-### Stage 0: safety net
+### Stage 0: safety net (done)
 
 - Fix the mixed descriptors of `TimeStepping.cpp:249` ([below](#care)).
 - Save full-precision reference trajectories of `TimeSteppingSchemesTest`
   (`SICONOS_TEST_DUMP_TRAJECTORIES=1`) and of a case with contacts created and removed (Bullet).
 - Fix the [defects](#defects) in separate commits, before the baseline if they change results.
 
-### Stage 1: access point, no change of behaviour
+### Stage 1: access point, no change of behaviour (done)
+
+`Simulation::graphs()` returns a reference to the `Topology` of the model. The simulations, the
+integrators, the one-step problems, `ProjectionOnConstraintsTools`, `OccTimeStepping` and
+`MBTB_internalTool.cpp` go through it, including where they used
+`nonSmoothDynamicalSystem()->dynamicalSystems()`. Still on `topology()`, on purpose: the collision
+managers and the control component (model data), `numberOfConstraints` (model), and `MechanicsIO`
+and `mechanics_run.py`, which have no access to the simulation (signatures changed in stage 2).
+Checked: the 73 trajectories of `TimeSteppingSchemesTest` and two Bullet runs (boxes and spheres,
+births and deaths, `MoreauJeanOSI` and `MoreauJeanGOSI`) are bitwise unchanged.
+
 
 - Add `Simulation::graphs()`, forwarding to `nsds->topology()`.
 - Replace the uses of `topology()` in `kernel/src/simulation` (about 120 lines), then in
@@ -283,9 +293,9 @@ all of them use index sets. The vkernel examples and backend (Maurice) need a co
 <a name="care"></a>
 ## Points needing care
 
-- **Descriptors are not shared between graphs.** They are pointers (`listS`). `TimeStepping.cpp:249`
-  calls `indexSet1->properties(*ui0)` with a descriptor of `indexSet0`: it works only because the
-  two graphs have the same type. A descriptor of the model graph used on a simulation graph would
+- **Descriptors are not shared between graphs.** They are pointers (`listS`).
+  `TimeStepping::updateIndexSet` called `indexSet1->properties(*ui0)` with a descriptor of
+  `indexSet0` (fixed in stage 0): it worked only because the two graphs have the same type. A descriptor of the model graph used on a simulation graph would
   compile (the descriptors come from a common proxy type) and read or write the wrong object.
   Always go through `descriptor(object)`; an assert in debug (`bundle(vd)` belongs to this graph)
   would catch the errors.
@@ -310,12 +320,14 @@ Found by reading.
   the block D set before the loop is overwritten. **Fixed** by step 1 (test
   `diagonalSystemMoreauJean`).
 - `Topology::_numberOfConstraints` is increased by `link` and never decreased on removal: the
-  default `_maxSize` of an OSNS created after removals is too large.
+  default `_maxSize` of an OSNS created after removals was too large. **Fixed**: computed from the
+  interactions present.
 - `Simulation::setNonSmoothDynamicalSystemPtr` (`Simulation.hpp:323`) takes the changelog position
-  from the *old* NSDS before replacing it. Harmless only if both are the same object.
+  from the *old* NSDS before replacing it. Harmless only if both are the same object. **Fixed**
+  (test `beadsReplacedModelMoreauJean`).
 - `friction_contact_trace.py` calls `topology().numberOfInvolvedDS`, and a code string of
-  `mechanics_run.py:746` calls `numberOfConstraints`: neither is in the pybind11 bindings of
-  `Topology`.
+  `mechanics_run.py:746` calls `numberOfConstraints`: neither was in the pybind11 bindings of
+  `Topology`. **Fixed**.
 - No use found for `DynamicalSystem::DSWorkVectorId`, no caller for
   `NonSmoothLaw::isActiveAtLevel`.
 

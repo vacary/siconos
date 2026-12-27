@@ -201,10 +201,24 @@ void NonSmoothDynamicalSystemTest::testremoveInteraction() {
   CPPUNIT_ASSERT_EQUAL_MESSAGE(
       " testremoveInteractionD: ", nsds->getNumberOfInteractions() == 1, true);
 
+  // the numbers of constraints and of involved ds follow the links and the removals
+  using siconos::algebra::Index;
+  auto& topology = *nsds->topology();
+  auto inter2 = std::make_shared<siconos::modeling::Interaction>(
+      nsl, std::make_shared<siconos::modeling::LagrangianLinearTIR>(Cmat));
+  nsds->link(inter2, ds);
+  nsds->link(inter, ds);  // already linked: replaced
+  CPPUNIT_ASSERT_EQUAL(Index(2), topology.numberOfConstraints());
+  CPPUNIT_ASSERT_EQUAL(size_t(1), topology.numberOfInvolvedDS(0));
+  nsds->removeInteraction(inter2);
+  CPPUNIT_ASSERT_EQUAL(Index(1), topology.numberOfConstraints());
+
   nsds->removeInteraction(inter);
 
   CPPUNIT_ASSERT_EQUAL_MESSAGE(
       " testremoveInteractionE: ", nsds->getNumberOfInteractions() == 0, true);
+  CPPUNIT_ASSERT_EQUAL(Index(0), topology.numberOfConstraints());
+  CPPUNIT_ASSERT_EQUAL(size_t(0), topology.numberOfInvolvedDS(0));
 
   std::cout << "------- test removeInteraction ok -------" << std::endl;
 }

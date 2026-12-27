@@ -85,7 +85,7 @@ void siconos::nonsmooth_formulations::GenericMechanical::computeDiagonalInteract
     const siconos::graphs::InteractionsGraph::VDescriptor& vd) {
   auto indexSet = simulation()->indexSet(indexSetLevel());
   // bool isTimeInvariant =
-  // simulation()->nonSmoothDynamicalSystem()->topology()->isTimeInvariant();
+  // simulation()->graphs().isTimeInvariant();
 
   /*Build the corresponding numerics problems*/
 

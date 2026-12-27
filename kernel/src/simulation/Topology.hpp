@@ -57,10 +57,6 @@ class Topology : public std::enable_shared_from_this<Topology> {
   /** check if topology is static or  not */
   bool _hasChanged = true;
 
-  /** Total number of (scalar) constraints in the problem, ie sum of
-      all nslaw sizes of Interactions of IndexSet0.*/
-  siconos::algebra::Index _numberOfConstraints = 0;
-
   /** symmetry in the blocks computation */
   bool _symmetric = false;
 
@@ -310,8 +306,10 @@ class Topology : public std::enable_shared_from_this<Topology> {
    */
   inline bool hasChanged() const { return _hasChanged; }
 
-  /** \return the total number of scalar constraints  */
-  inline siconos::algebra::Index numberOfConstraints() const { return _numberOfConstraints; };
+  /** \return the number of scalar constraints of the interactions of indexSet0: sum of the
+   *  sizes of their nonsmooth laws. Computed at each call.
+   */
+  siconos::algebra::Index numberOfConstraints() const;
 
   void clear();
 

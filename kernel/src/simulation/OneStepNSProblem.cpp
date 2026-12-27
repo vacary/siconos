@@ -21,11 +21,7 @@
 // --- CONSTRUCTORS/DESTRUCTOR ---
 
 bool siconos::nonsmooth_formulations::OneStepNSProblem::hasInteractions() const {
-  return simulation()
-             ->nonSmoothDynamicalSystem()
-             ->topology()
-             ->indexSet(_indexSetLevel)
-             ->size() > 0;
+  return simulation()->graphs().indexSet(_indexSetLevel)->size() > 0;
 }
 
 void siconos::nonsmooth_formulations::OneStepNSProblem::updateInteractionBlocks(

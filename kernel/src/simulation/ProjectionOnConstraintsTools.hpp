@@ -21,7 +21,6 @@
 #include "SimulationGraphs.hpp"
 
 namespace siconos::modeling {
-class NonSmoothDynamicalSystem;
 class DynamicalSystem;
 }  // namespace siconos::modeling
 
@@ -73,12 +72,12 @@ using ProjectionOrigin = std::unordered_map<const siconos::modeling::DynamicalSy
     Called once per time step, before the projection loop, when the positions are the
     result of the velocity step (q = a).
 
-    \param nsds the nonsmooth dynamical system
+    \param dsGraph the dynamical systems of the simulation
     \param[out] a the saved positions
     \throw if a NewtonEulerDS is present (ProjectionUpdate::from_origin is not implemented
     for quaternion-based coordinates)
  */
-void saveProjectionOrigin(const siconos::modeling::NonSmoothDynamicalSystem& nsds,
+void saveProjectionOrigin(siconos::graphs::DynamicalSystemsGraph& dsGraph,
                           ProjectionOrigin& a);
 
 /** Shift the right-hand side of the linearized projection for
@@ -110,13 +109,13 @@ void shiftProjectionRhs(siconos::graphs::InteractionsGraph& indexSet,
     For a NewtonEulerDS (incremental only): \f$ q \leftarrow q + p^0 \f$, then the
     quaternion is normalized and T(q) recomputed.
 
-    \param nsds the nonsmooth dynamical system
+    \param dsGraph the dynamical systems of the simulation
     \param a the origin of the projection (only used for from_origin)
     \param mode the update rule
     \return \f$ \max_{ds} \|q_{j+1} - q_j\|_\infty \f$, used as stopping test of the
     from_origin fixed point
  */
-double updatePositionsAfterProjection(const siconos::modeling::NonSmoothDynamicalSystem& nsds,
+double updatePositionsAfterProjection(siconos::graphs::DynamicalSystemsGraph& dsGraph,
                                       const ProjectionOrigin& a, ProjectionUpdate mode);
 
 }  // namespace siconos::simulation

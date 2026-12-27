@@ -23,7 +23,6 @@
 
 void siconos::simulation::TimeSteppingD1Minus::initializeOneStepNSProblem() {
   // initialize OSNS for InteractionsGraph from Topology
-  auto topo = nonSmoothDynamicalSystem()->topology();
 
   // there is at least one OSNP
   if (!_allNSProblems->empty()) {
@@ -59,11 +58,10 @@ void siconos::simulation::TimeSteppingD1Minus::updateIndexSet(
   // this set, depending on y values.
   auto nsds = nonSmoothDynamicalSystem();
   assert(nsds);
-  assert(nsds->topology());
 
-  auto topo = nsds->topology();
+  auto& topo = graphs();
 
-  assert(i < topo->indexSetsSize() &&
+  assert(i < topo.indexSetsSize() &&
          "siconos::simulation::TimeSteppingD1Minus::updateIndexSet(i), "
          "indexSets[i] does not "
          "exist.");
@@ -76,17 +74,17 @@ void siconos::simulation::TimeSteppingD1Minus::updateIndexSet(
 
   // For all Interactions in indexSet[i-1], compute y[i-1] and
   // update the indexSet[i].
-  auto indexSet0 = topo->indexSet(0);        // ALL Interactions : formula (8.30) of Acary2008
-  auto indexSetCurrent = topo->indexSet(i);  // ACTIVE Interactions for IMPACTS
+  auto indexSet0 = topo.indexSet(0);        // ALL Interactions : formula (8.30) of Acary2008
+  auto indexSetCurrent = topo.indexSet(i);  // ACTIVE Interactions for IMPACTS
   assert(indexSet0);
   assert(indexSetCurrent);
-  auto& DSG0 = *nonSmoothDynamicalSystem()->dynamicalSystems();
-  topo->setHasChanged(false);  // only with changed topology, OSNS will be
-                               // forced to update themselves
+  auto& DSG0 = *graphs().dSG(0);
+  topo.setHasChanged(false);  // only with changed topology, OSNS will be
+                              // forced to update themselves
 
   DEBUG_PRINTF("\nINDEXSETS BEFORE UPDATE for level i = %i\n", i);
   DEBUG_PRINTF(" indexSet0 size : %ld\n", indexSet0->size());
-  DEBUG_PRINTF(" indexSet(%i) size : %ld\n", i, topo->indexSet(i)->size());
+  DEBUG_PRINTF(" indexSet(%i) size : %ld\n", i, topo.indexSet(i)->size());
 
   siconos::graphs::InteractionsGraph::VIterator uipend, uip;
   for (std::tie(uip, uipend) = indexSet0->vertices(); uip != uipend; ++uip)
@@ -101,11 +99,11 @@ void siconos::simulation::TimeSteppingD1Minus::updateIndexSet(
     auto levelMaxForInput = osi->levelMaxForInput();
     if ((!indexSetCurrent->is_vertex(inter)) and (osi->addInteractionInIndexSet(inter, i))) {
       indexSetCurrent->copy_vertex(inter, *indexSet0);
-      topo->setHasChanged(true);
+      topo.setHasChanged(true);
     } else if ((indexSetCurrent->is_vertex(inter)) and
                !(osi->addInteractionInIndexSet(inter, i))) {
       indexSetCurrent->remove_vertex(inter);
-      topo->setHasChanged(true);
+      topo.setHasChanged(true);
       if (i <= levelMaxForInput) {
         DEBUG_PRINTF("Reset to zero inter->lambda(%i)", i);
         inter->lambda(i)->setZero();
@@ -125,7 +123,7 @@ void siconos::simulation::TimeSteppingD1Minus::updateIndexSet(
   }
   DEBUG_PRINTF("\nINDEXSETS AFTER UPDATE for level i = %i\n", i);
   DEBUG_PRINTF(" indexSet0 size : %ld\n", indexSet0->size());
-  DEBUG_PRINTF(" indexSet(%i) size : %ld\n", i, topo->indexSet(i)->size());
+  DEBUG_PRINTF(" indexSet(%i) size : %ld\n", i, topo.indexSet(i)->size());
 }
 
 void siconos::simulation::TimeSteppingD1Minus::run() {
@@ -159,8 +157,7 @@ void siconos::simulation::TimeSteppingD1Minus::advanceToEvent() {
   // * indexset (I_{k+1}^+)
 
   // Initialize lambdas of all interactions.
-  auto nsds = nonSmoothDynamicalSystem();
-  auto indexSet0 = nsds->topology()->indexSet(0);
+  auto indexSet0 = graphs().indexSet(0);
   siconos::graphs::InteractionsGraph::VIterator ui, uiend, vnext;
   std::tie(ui, uiend) = indexSet0->vertices();
   for (vnext = ui; ui != uiend; ui = vnext) {
@@ -191,10 +188,10 @@ void siconos::simulation::TimeSteppingD1Minus::advanceToEvent() {
   // this should be done in updateIndexSet(i) for all integrators only
   // if a graph has changed
   // updateIndexSet(1);
-  // nsds->topology()->indexSet(1)->update_vertices_indices();
-  // nsds->topology()->indexSet(1)->update_edges_indices();
+  // graphs().indexSet(1)->update_vertices_indices();
+  // graphs().indexSet(1)->update_edges_indices();
 
-  // if(nsds->topology()->hasChanged())
+  // if(graphs().hasChanged())
   //{
   //   for(auto osns: *_allNSProblems)
   //   {
@@ -212,7 +209,7 @@ void siconos::simulation::TimeSteppingD1Minus::advanceToEvent() {
   if (!_allNSProblems->empty() && solveImpact)
     computeOneStepNSProblem(siconos::simulation::SICONOS_OSNSP_TS_VELOCITY);
 
-  DEBUG_EXPR(if (nsds->topology()->indexSet(1)->size() > 0) siconos::algebra::print(
+  DEBUG_EXPR(if (graphs().indexSet(1)->size() > 0) siconos::algebra::print(
                  *((*_allNSProblems)[siconos::simulation::SICONOS_OSNSP_TS_VELOCITY]));)
 
   // update on impulse level

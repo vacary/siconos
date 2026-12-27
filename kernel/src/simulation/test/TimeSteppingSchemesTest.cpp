@@ -1226,6 +1226,19 @@ void TimeSteppingSchemesTest::beadsMoreauJean() {
   check("beadsMoreauJean", run(c, 300, "beadsMoreauJean"));
 }
 
+void TimeSteppingSchemesTest::beadsReplacedModelMoreauJean() {
+  // simulation built on a model which is then replaced by another one: the systems and the
+  // interactions of the new model must be initialized
+  auto c = beads();
+  auto other = std::make_shared<NonSmoothDynamicalSystem>(0.0, 1.0);
+  auto model = c.nsds;
+  c.nsds = other;
+  setupSimulation(c, Scheme::moreau_jean, 2e-3);
+  c.nsds = model;
+  c.simulation->setNonSmoothDynamicalSystemPtr(model);
+  check("beadsMoreauJean", run(c, 300, "beadsReplacedModelMoreauJean"));
+}
+
 void TimeSteppingSchemesTest::beadsCombinedProjection() {
   auto c = beads();
   setupSimulation(c, Scheme::combined_projection, 2e-3);

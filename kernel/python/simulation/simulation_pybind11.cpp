@@ -46,6 +46,9 @@ PYBIND11_MODULE(simulation, m) {
   py::class_<siconos::simulation::Topology, py::smart_holder>(m, "Topology")
       .def("indexSetsSize", &siconos::simulation::Topology::indexSetsSize)
       .def("numberOfIndexSet", &siconos::simulation::Topology::numberOfIndexSet)
+      .def("numberOfConstraints", &siconos::simulation::Topology::numberOfConstraints)
+      .def("numberOfInvolvedDS", &siconos::simulation::Topology::numberOfInvolvedDS,
+           py::arg("inumber"))
       .def("getDynamicalSystem",
            py::overload_cast<std::string>(&siconos::simulation::Topology::getDynamicalSystem,
                                           py::const_))

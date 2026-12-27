@@ -124,8 +124,8 @@ double siconos::integrators::D1MinusLinearOSI::computeResiduHalfExplicitVelocity
   double told = sim->startingTime();        // beginning of the time step
   double h = sim->timeStep();               // time step length
   auto allOSNS = sim->oneStepNSProblems();  // all OSNSP
-  auto topo = sim->nonSmoothDynamicalSystem()->topology();
-  auto indexSet1 = topo->indexSet(1);
+  auto& topo = sim->graphs();
+  auto indexSet1 = topo.indexSet(1);
 
   /******************************************************************************************
    *  Step 1-  solve a LCP at velocity level for lambda^+_{k} for the last set indices
@@ -204,7 +204,7 @@ double siconos::integrators::D1MinusLinearOSI::computeResiduHalfExplicitVelocity
         inter->relation()->computeJacg(told, *inter);
       }
 
-      if (sim->nonSmoothDynamicalSystem()->topology()->hasChanged()) {
+      if (sim->graphs().hasChanged()) {
         for (auto osns : *allOSNS) {
           osns->setHasBeenUpdated(false);
         }
@@ -335,8 +335,8 @@ double siconos::integrators::D1MinusLinearOSI::computeResiduHalfExplicitVelocity
     }
     sim->updateIndexSets();
 
-    auto topo = sim->nonSmoothDynamicalSystem()->topology();
-    auto indexSet2 = topo->indexSet(2);
+    auto& topo = sim->graphs();
+    auto indexSet2 = topo.indexSet(2);
 
     if (indexSet2->size() > 0) {
       _isThereImpactInTheTimeStep = true;
@@ -489,7 +489,7 @@ double siconos::integrators::D1MinusLinearOSI::computeResiduHalfExplicitVelocity
 
       sim->nonSmoothDynamicalSystem()->computeInteractionJacobians(t, *indexSet1);
 
-      if (sim->nonSmoothDynamicalSystem()->topology()->hasChanged()) {
+      if (sim->graphs().hasChanged()) {
         for (auto osns : *allOSNS) {
           osns->setHasBeenUpdated(false);
         }

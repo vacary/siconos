@@ -95,13 +95,13 @@ void siconos::nonsmooth_formulations::GlobalFrictionContact::initialize(
   initVectorsMemory();
 
   // get topology
-  auto topology = simulation()->nonSmoothDynamicalSystem()->topology();
+  auto& topology = simulation()->graphs();
 
   // Note that interactionBlocks is up to date since updateInteractionBlocks has been called
   // during OneStepNSProblem::initialize()
 
   // Fill vector of friction coefficients
-  auto I0 = topology->indexSet0();
+  auto I0 = topology.indexSet0();
   _mu = std::make_shared<std::vector<double>>();
   _mu->reserve(I0->size());
 
@@ -157,7 +157,7 @@ void siconos::nonsmooth_formulations::GlobalFrictionContact::compute_q() {
 
   siconos::algebra::Index offset = 0;
   siconos::graphs::DynamicalSystemsGraph::VIterator dsi, dsend;
-  auto& DSG0 = *simulation()->nonSmoothDynamicalSystem()->dynamicalSystems();
+  auto& DSG0 = *simulation()->graphs().dSG(0);
   for (std::tie(dsi, dsend) = DSG0.vertices(); dsi != dsend; ++dsi) {
     auto ds = DSG0.bundle(*dsi);
     auto ds_size = ds->real_size();
@@ -183,7 +183,7 @@ void siconos::nonsmooth_formulations::GlobalFrictionContact::compute_nslaw_contr
 
     // Both ds of the interaction must be integrated by a global integrator (compute_q has
     // already checked it: globalRhs throws otherwise)
-    auto& DSG0 = *simulation()->nonSmoothDynamicalSystem()->dynamicalSystems();
+    auto& DSG0 = *simulation()->graphs().dSG(0);
     auto osi = DSG0.properties(DSG0.descriptor(indexSet.properties(*ui).source)).osi();
     osi->NonSmoothLawContributionToOutput(inter, *this);
     auto vd = *ui;
@@ -205,8 +205,6 @@ bool siconos::nonsmooth_formulations::GlobalFrictionContact::preCompute(double t
   // If the topology is time-invariant, only q needs to be computed at each time step.
   // M, _sizeOutput have been computed in initialize and are uptodate.
 
-  // Get topology
-  auto topology = simulation()->nonSmoothDynamicalSystem()->topology();
   DEBUG_PRINTF("indexSetLevel = %i\n", indexSetLevel());
   if (indexSetLevel() == siconos::internal::LEVELMAX) {
     DEBUG_END(
@@ -214,9 +212,8 @@ bool siconos::nonsmooth_formulations::GlobalFrictionContact::preCompute(double t
     return false;
   }
   if (!_hasBeenUpdated) {
-    auto& indexSet =
-        *simulation()->nonSmoothDynamicalSystem()->topology()->indexSet(_indexSetLevel);
-    auto& DSG0 = *simulation()->nonSmoothDynamicalSystem()->dynamicalSystems();
+    auto& indexSet = *simulation()->graphs().indexSet(_indexSetLevel);
+    auto& DSG0 = *simulation()->graphs().dSG(0);
 
     // compute size and nnz of M and collect all matrices
     // compute nnz of H and collect H blocks
@@ -419,7 +416,7 @@ int siconos::nonsmooth_formulations::GlobalFrictionContact::solve() {
 }
 
 void siconos::nonsmooth_formulations::GlobalFrictionContact::update_dynamicalsystems_state() {
-  auto& DSG0 = *simulation()->nonSmoothDynamicalSystem()->dynamicalSystems();
+  auto& DSG0 = *simulation()->graphs().dSG(0);
 
   siconos::graphs::DynamicalSystemsGraph::VIterator dsi, dsend;
   for (std::tie(dsi, dsend) = DSG0.vertices(); dsi != dsend; ++dsi) {
@@ -440,8 +437,7 @@ void siconos::nonsmooth_formulations::GlobalFrictionContact::postCompute() {
   // are concerned.
 
   // === Get index set from Topology ===
-  auto& indexSet =
-      *simulation()->nonSmoothDynamicalSystem()->topology()->indexSet(_indexSetLevel);
+  auto& indexSet = *simulation()->graphs().indexSet(_indexSetLevel);
   // y and lambda vectors
   //   // === Loop through "active" Interactions (ie present in indexSets[1]) ===
 

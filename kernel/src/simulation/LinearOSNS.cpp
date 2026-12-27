@@ -81,8 +81,7 @@ void siconos::nonsmooth_formulations::LinearOSNS::initOSNSMatrix() {
         case NM_SPARSE_BLOCK: {
           // = number of Interactionin the largest considered indexSet
           if (indexSetLevel() != siconos::internal::LEVELMAX &&
-              simulation()->nonSmoothDynamicalSystem()->topology()->indexSetsSize() >
-                  indexSetLevel()) {
+              simulation()->graphs().indexSetsSize() > indexSetLevel()) {
             auto mSize = simulation()->indexSet(indexSetLevel())->size();
             _M = std::make_shared<OSNSMatrix>(mSize, mSize, _numericsMatrixStorageType);
           } else {
@@ -113,7 +112,7 @@ void siconos::nonsmooth_formulations::LinearOSNS::initOSNSMatrix() {
           break;
         }
         case NM_SPARSE_BLOCK: {
-          auto wSize = simulation()->nonSmoothDynamicalSystem()->dynamicalSystems()->size();
+          auto wSize = simulation()->graphs().dSG(0)->size();
           _W = std::make_shared<OSNSMatrix>(wSize, wSize, NM_SPARSE_BLOCK);
           break;
         }
@@ -138,9 +137,9 @@ void siconos::nonsmooth_formulations::LinearOSNS::initOSNSMatrix() {
           break;
         }
         case NM_SPARSE_BLOCK: {
-          _H = std::make_shared<OSNSMatrix>(
-              simulation()->nonSmoothDynamicalSystem()->dynamicalSystems()->size(),
-              simulation()->indexSet(_indexSetLevel)->size(), NM_SPARSE_BLOCK);
+          _H = std::make_shared<OSNSMatrix>(simulation()->graphs().dSG(0)->size(),
+                                            simulation()->indexSet(_indexSetLevel)->size(),
+                                            NM_SPARSE_BLOCK);
           break;
         }
           {
@@ -165,7 +164,7 @@ void siconos::nonsmooth_formulations::LinearOSNS::initOSNSMatrix() {
           break;
         }
         case NM_SPARSE_BLOCK: {
-          auto Wsize = simulation()->nonSmoothDynamicalSystem()->dynamicalSystems()->size();
+          auto Wsize = simulation()->graphs().dSG(0)->size();
           _W_inverse = std::make_shared<OSNSMatrix>(Wsize, Wsize, NM_SPARSE_BLOCK);
           break;
         }
@@ -190,9 +189,9 @@ void siconos::nonsmooth_formulations::LinearOSNS::initOSNSMatrix() {
           break;
         }
         case NM_SPARSE_BLOCK: {
-          _H = std::make_shared<OSNSMatrix>(
-              simulation()->nonSmoothDynamicalSystem()->dynamicalSystems()->size(),
-              simulation()->indexSet(_indexSetLevel)->size(), NM_SPARSE_BLOCK);
+          _H = std::make_shared<OSNSMatrix>(simulation()->graphs().dSG(0)->size(),
+                                            simulation()->indexSet(_indexSetLevel)->size(),
+                                            NM_SPARSE_BLOCK);
           break;
         }
           {
@@ -217,7 +216,7 @@ void siconos::nonsmooth_formulations::LinearOSNS::initOSNSMatrix() {
           break;
         }
         case NM_SPARSE_BLOCK: {
-          auto Wsize = simulation()->nonSmoothDynamicalSystem()->dynamicalSystems()->size();
+          auto Wsize = simulation()->graphs().dSG(0)->size();
           _W = std::make_shared<OSNSMatrix>(Wsize, Wsize, NM_SPARSE_BLOCK);
           break;
         }
@@ -241,7 +240,7 @@ void siconos::nonsmooth_formulations::LinearOSNS::initOSNSMatrix() {
           break;
         }
         case NM_SPARSE_BLOCK: {
-          auto Wsize = simulation()->nonSmoothDynamicalSystem()->dynamicalSystems()->size();
+          auto Wsize = simulation()->graphs().dSG(0)->size();
           _W_inverse = std::make_shared<OSNSMatrix>(Wsize, Wsize, NM_SPARSE_BLOCK);
           break;
         }
@@ -266,9 +265,9 @@ void siconos::nonsmooth_formulations::LinearOSNS::initOSNSMatrix() {
           break;
         }
         case NM_SPARSE_BLOCK: {
-          _H = std::make_shared<OSNSMatrix>(
-              simulation()->nonSmoothDynamicalSystem()->dynamicalSystems()->size(),
-              simulation()->indexSet(_indexSetLevel)->size(), NM_SPARSE_BLOCK);
+          _H = std::make_shared<OSNSMatrix>(simulation()->graphs().dSG(0)->size(),
+                                            simulation()->indexSet(_indexSetLevel)->size(),
+                                            NM_SPARSE_BLOCK);
           break;
         }
           {
@@ -346,7 +345,7 @@ void siconos::nonsmooth_formulations::LinearOSNS::computeDiagonalInteractionBloc
   pos1 = indexSet->properties(vd).source_pos;
   pos2 = indexSet->properties(vd).target_pos;
 
-  auto& DSG0 = *simulation()->nonSmoothDynamicalSystem()->dynamicalSystems();
+  auto& DSG0 = *simulation()->graphs().dSG(0);
   auto nslaw = inter->nonSmoothLaw();
 
   // --- Check compatible nslaws ----
@@ -455,7 +454,7 @@ void siconos::nonsmooth_formulations::LinearOSNS::computeInteractionBlock(
   auto inter2 = indexSet->bundle(indexSet->target(ed));
   // Once again we assume that inter1 and inter2 have the same osi ...
   // auto Osi = indexSet->properties(indexSet->source(ed)).osi();
-  auto& DSG0 = *simulation()->nonSmoothDynamicalSystem()->dynamicalSystems();
+  auto& DSG0 = *simulation()->graphs().dSG(0);
   auto osi = DSG0.properties(DSG0.descriptor(ds)).osi();
 
   // For the edge 'ds', we need to find relative position of this ds
@@ -631,7 +630,7 @@ void siconos::nonsmooth_formulations::LinearOSNS::compute_q() {
 
 void siconos::nonsmooth_formulations::LinearOSNS::computeM() {
   auto& indexSet = *simulation()->indexSet(indexSetLevel());
-  auto DSG0 = simulation()->nonSmoothDynamicalSystem()->dynamicalSystems();
+  auto DSG0 = simulation()->graphs().dSG(0);
   if (_assemblyType == LinearOSNSAssemblyType::REDUCED_BLOCK) {
     // Computes new _interactionBlocks if required
     updateInteractionBlocks(indexSet);
@@ -708,8 +707,6 @@ bool siconos::nonsmooth_formulations::LinearOSNS::preCompute(double time) {
   // each time step.  M, _sizeOutput have been computed in initialize
   // and are uptodate.
 
-  // Get topology
-  auto topology = simulation()->nonSmoothDynamicalSystem()->topology();
   bool isLinear = simulation()->nonSmoothDynamicalSystem()->isLinear();
   // auto elapsed =0;
   //    std::cout << "!b || !isLinear :"  << boolalpha <<  (!b || !isLinear) <<  std::endl;

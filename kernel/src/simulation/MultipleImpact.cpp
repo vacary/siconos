@@ -121,7 +121,7 @@ siconos::algebra::Index siconos::nonsmooth_formulations::MultipleImpact::Estimat
     numberCols = numberCols + (indexSet->bundle(*ui)->dimension());
   }
   // Number of columns for data at particles
-  auto DSG = simulation()->nonSmoothDynamicalSystem()->dynamicalSystems();
+  auto DSG = simulation()->graphs().dSG(0);
   siconos::graphs::DynamicalSystemsGraph::VIterator dsi, dsiend;
   for (std::tie(dsi, dsiend) = DSG->vertices(); dsi != dsiend; ++dsi) {
     numberCols = numberCols + (DSG->bundle(*dsi)->dimension());
@@ -256,7 +256,6 @@ void siconos::nonsmooth_formulations::MultipleImpact::PreComputeImpact() {
   auto& indexSet = *simulation()->indexSet(indexSetLevel());  // get indexSet[1]
   _nContact = siconos::algebra::to_index(indexSet.size());
   // 2. Compute matrix _M
-  auto topology = simulation()->nonSmoothDynamicalSystem()->topology();
   bool isLinear = simulation()->nonSmoothDynamicalSystem()->isLinear();
   if (!_hasBeenUpdated || !isLinear) {
     // Computes new _unitaryBlocks if required
@@ -383,8 +382,6 @@ void siconos::nonsmooth_formulations::MultipleImpact::initialize(
   OneStepNSProblem::initialize(sim);
   // Allocate the memory
   AllocateMemory();
-  // get topology
-  auto topology = simulation()->nonSmoothDynamicalSystem()->topology();
   // Note that _interactionBlocks is up to date since updateInteractionBlocks
   // has been called during OneStepNSProblem::initialize()
 
@@ -798,7 +795,7 @@ void siconos::nonsmooth_formulations::MultipleImpact::SaveDataOneStep(
     // WriteVectorIntoMatrix(*E_inter, _ithPoint, col_pos);
     col_pos = col_pos + F_inter->size();
   }  // Save the data related to DS
-  auto DSG = simulation()->nonSmoothDynamicalSystem()->dynamicalSystems();
+  auto DSG = simulation()->graphs().dSG(0);
   siconos::graphs::DynamicalSystemsGraph::VIterator dsi, dsiend;
   for (std::tie(dsi, dsiend) = DSG->vertices(); dsi != dsiend; ++dsi) {
     auto ds = DSG->bundle(*dsi);  // DS
@@ -992,7 +989,7 @@ void siconos::nonsmooth_formulations::MultipleImpact::display() const {
   std::cout << "Primary impulse at the end of impact: " << _impulseVariable << std::endl;
   std::cout << "Duration of the multiple impacs process: " << _timeVariable << std::endl;
   // Display post-impact velocities
-  auto DSG0 = simulation()->nonSmoothDynamicalSystem()->topology()->dSG(0);
+  auto DSG0 = simulation()->graphs().dSG(0);
   siconos::graphs::DynamicalSystemsGraph::VIterator ui, uiend;
   for (std::tie(ui, uiend) = DSG0->vertices(); ui != uiend; ++ui) {
     auto ds = DSG0->bundle(*ui);
@@ -1004,7 +1001,7 @@ void siconos::nonsmooth_formulations::MultipleImpact::display() const {
     siconos::algebra::print((lag_ds->velocity_read()));
   }
   // Display impulses at contact points
-  auto IndexSet0 = simulation()->nonSmoothDynamicalSystem()->topology()->indexSet(0);
+  auto IndexSet0 = simulation()->graphs().indexSet(0);
   siconos::graphs::InteractionsGraph::VIterator vi, viend;
   for (std::tie(vi, viend) = IndexSet0->vertices(); vi != viend; ++vi) {
     auto inter = IndexSet0->bundle(*vi);

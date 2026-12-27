@@ -49,10 +49,10 @@ void siconos::nonsmooth_formulations::GlobalRollingFrictionContact::initialize(
     std::shared_ptr<siconos::simulation::Simulation> sim) {
   GlobalFrictionContact::initialize(sim);
   // get topology
-  auto topology = simulation()->nonSmoothDynamicalSystem()->topology();
+  auto& topology = simulation()->graphs();
 
   // Fill vector of rolling friction coefficients
-  auto I0 = topology->indexSet0();
+  auto I0 = topology.indexSet0();
   _mu_r = std::make_shared<std::vector<double>>();
   _mu_r->reserve(I0->size());
   _mu_s = std::make_shared<std::vector<double>>();
@@ -114,8 +114,6 @@ bool siconos::nonsmooth_formulations::GlobalRollingFrictionContact::preCompute(d
   // If the topology is time-invariant, only q needs to be computed at each time step.
   // M, _sizeOutput have been computed in initialize and are uptodate.
 
-  // Get topology
-  auto topology = simulation()->nonSmoothDynamicalSystem()->topology();
   DEBUG_PRINTF("indexSetLevel = %i\n", indexSetLevel());
   if (indexSetLevel() == siconos::internal::LEVELMAX) {
     DEBUG_END(
@@ -124,9 +122,8 @@ bool siconos::nonsmooth_formulations::GlobalRollingFrictionContact::preCompute(d
     return false;
   }
   if (!_hasBeenUpdated) {
-    auto& indexSet =
-        *simulation()->nonSmoothDynamicalSystem()->topology()->indexSet(_indexSetLevel);
-    auto& DSG0 = *simulation()->nonSmoothDynamicalSystem()->dynamicalSystems();
+    auto& indexSet = *simulation()->graphs().indexSet(_indexSetLevel);
+    auto& DSG0 = *simulation()->graphs().dSG(0);
 
     // compute size and nnz of M and collect all matrices
     // compute nnz of H and collect H blocks

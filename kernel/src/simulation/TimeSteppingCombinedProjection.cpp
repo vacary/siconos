@@ -85,8 +85,7 @@ void siconos::simulation::TimeSteppingCombinedProjection::updateAndSwapAllOutput
     return;
   }
   // Restart the step: DS states back to their beginning-of-step values ...
-  auto nsds = nonSmoothDynamicalSystem();
-  auto dsGraph = nsds->dynamicalSystems();
+  auto dsGraph = graphs().dSG(0);
   for (auto vi : *dsGraph) {
     auto ds = dsGraph->bundle(vi);
     if (auto neds = std::dynamic_pointer_cast<siconos::modeling::NewtonEulerDS>(ds)) {
@@ -108,7 +107,7 @@ void siconos::simulation::TimeSteppingCombinedProjection::updateAndSwapAllOutput
   updateWorldFromDS();
   // ... and outputs/Jacobians recomputed there, but not saved in memory (y_k is kept).
   double tkp1 = getTkp1();
-  auto indexSet0 = nsds->topology()->indexSet0();
+  auto indexSet0 = graphs().indexSet0();
   siconos::graphs::InteractionsGraph::VIterator ui, uiend;
   for (std::tie(ui, uiend) = indexSet0->vertices(); ui != uiend; ++ui) {
     auto inter = indexSet0->bundle(*ui);
@@ -134,10 +133,10 @@ void siconos::simulation::TimeSteppingCombinedProjection::advanceToEvent() {
   // Update interactions if a manager was provided
   updateInteractions();
 
-  auto topo = nonSmoothDynamicalSystem()->topology();
-  if (topo->numberOfIndexSet() > _indexSetLevelForProjection) {
-    auto indexSet1 = topo->indexSet(1);
-    auto indexSet2 = topo->indexSet(2);
+  auto& topo = graphs();
+  if (topo.numberOfIndexSet() > _indexSetLevelForProjection) {
+    auto indexSet1 = topo.indexSet(1);
+    auto indexSet2 = topo.indexSet(2);
     assert(indexSet1);
     assert(indexSet2);
 
@@ -198,7 +197,7 @@ void siconos::simulation::TimeSteppingCombinedProjection::advanceToEvent() {
                  _nbIndexSetsIteration);
 
 #ifdef TSPROJ_DEBUG_LEVEL1
-    auto indexSet0 = topo->indexSet(0);
+    auto indexSet0 = topo.indexSet(0);
     std::cout << "indexSet0->size() " << indexSet0->size() << std::endl;
     unsigned int level;
     std::shared_ptr<siconos::modeling::Interaction> inter;
@@ -206,9 +205,9 @@ void siconos::simulation::TimeSteppingCombinedProjection::advanceToEvent() {
 
 #ifdef TSPROJ_DEBUG_LEVEL2
 
-    if (topo->numberOfIndexSet() > _indexSetLevelForProjection) {
-      auto indexSet1 = topo->indexSet(1);
-      auto indexSet2 = topo->indexSet(2);
+    if (topo.numberOfIndexSet() > _indexSetLevelForProjection) {
+      auto indexSet1 = topo.indexSet(1);
+      auto indexSet2 = topo.indexSet(2);
       std::cout << "indexSet1->size() " << indexSet1->size() << std::endl;
       std::cout << "indexSet2->size() " << indexSet2->size() << std::endl;
     }
@@ -294,7 +293,7 @@ void siconos::simulation::TimeSteppingCombinedProjection::advanceToEvent() {
 
     // Zeroing Lambda Muliplier of indexSet()
     auto nsds = nonSmoothDynamicalSystem();
-    auto indexSet = nsds->topology()->indexSet(0);
+    auto indexSet = graphs().indexSet(0);
     for (std::tie(ui, uiend) = indexSet->vertices(); ui != uiend; ++ui) {
       auto inter = indexSet->bundle(*ui);
       inter->lambda(0)->setZero();
@@ -310,19 +309,19 @@ void siconos::simulation::TimeSteppingCombinedProjection::advanceToEvent() {
         "begin "
         "projection:\n");
 
-    auto dsGraph = nsds->dynamicalSystems();
+    auto dsGraph = graphs().dSG(0);
 
     bool runningProjection = false;
     _nbProjectionIteration = 0;
 
-    if (nsds->topology()->numberOfIndexSet() > _indexSetLevelForProjection) {
+    if (graphs().numberOfIndexSet() > _indexSetLevelForProjection) {
       updateIndexSet(2);
       computeCriteria(&runningProjection);
 
 #ifdef TSPROJ_DEBUG_LEVEL1
 
-      auto indexSet2 = topo->indexSet(2);
-      auto indexSet1 = topo->indexSet(1);
+      auto indexSet2 = topo.indexSet(2);
+      auto indexSet1 = topo.indexSet(1);
       if (indexSet2->size() > 1) {
         printf("indexSet2->size() = %i >1 \n", (int)indexSet2->size());
       }
@@ -336,7 +335,7 @@ void siconos::simulation::TimeSteppingCombinedProjection::advanceToEvent() {
     if (!runningProjection) {
       // Zeroing Lambda Muliplier of indexSet()
 
-      auto indexSet = nsds->topology()->indexSet(0);
+      auto indexSet = graphs().indexSet(0);
       siconos::graphs::InteractionsGraph::VIterator ui, uiend;
       for (std::tie(ui, uiend) = indexSet->vertices(); ui != uiend; ++ui) {
         auto inter = indexSet->bundle(*ui);
@@ -350,7 +349,7 @@ void siconos::simulation::TimeSteppingCombinedProjection::advanceToEvent() {
     // iteration projects from a, q_{j+1} = a + G(q_j)^T mu_j (see ProjectionUpdate).
     const bool fromOrigin = _projectionUpdate == ProjectionUpdate::from_origin;
     if (fromOrigin && runningProjection && _doCombinedProj)
-      saveProjectionOrigin(*nsds, _projectionOrigin);
+      saveProjectionOrigin(*graphs().dSG(0), _projectionOrigin);
 
     _nbProjectionIteration = 0;
 
@@ -363,7 +362,7 @@ void siconos::simulation::TimeSteppingCombinedProjection::advanceToEvent() {
 
       // Zeroing Lambda Muliplier of indexSet()
 
-      auto indexSet = nsds->topology()->indexSet(0);
+      auto indexSet = graphs().indexSet(0);
       siconos::graphs::InteractionsGraph::VIterator ui, uiend;
       for (std::tie(ui, uiend) = indexSet->vertices(); ui != uiend; ++ui) {
         auto inter = indexSet->bundle(*ui);
@@ -377,8 +376,7 @@ void siconos::simulation::TimeSteppingCombinedProjection::advanceToEvent() {
       // Right-hand side of the linearized projection: y0 = g(q_j) (computeCriteria),
       // shifted to g(q_j) + G(q_j)(a - q_j) for from_origin.
       if (fromOrigin)
-        shiftProjectionRhs(*nsds->topology()->indexSet(_indexSetLevelForProjection),
-                           _projectionOrigin);
+        shiftProjectionRhs(*graphs().indexSet(_indexSetLevelForProjection), _projectionOrigin);
 
       info = computeOneStepNSProblem(siconos::simulation::SICONOS_OSNSP_TS_POS);
 
@@ -394,7 +392,8 @@ void siconos::simulation::TimeSteppingCombinedProjection::advanceToEvent() {
 
       // Position update with p0 = G(q_j)^T lambda (updateInput(0) above):
       // q += p0 (incremental) or q = a + p0 (from_origin).
-      double dq = updatePositionsAfterProjection(*nsds, _projectionOrigin, _projectionUpdate);
+      double dq = updatePositionsAfterProjection(*graphs().dSG(0), _projectionOrigin,
+                                                 _projectionUpdate);
 
       updateWorldFromDS();
 
@@ -411,14 +410,14 @@ void siconos::simulation::TimeSteppingCombinedProjection::advanceToEvent() {
 
 #ifdef TSPROJ_DEBUG_LEVEL1
 
-      // auto indexSet1 = _nsds->topology()->indexSet(1);
+      // auto indexSet1 = graphs().indexSet(1);
       // std ::cout << "lambda(1) in IndexSet1\n";
       // for (std::tie(ui, uiend) = indexSet1->vertices(); ui != uiend; ++ui)
       // {
       //   auto inter = indexSet1->bundle(*ui);
       //   siconos::algebra::print(*inter->lambda(1));
       // }
-      auto indexSet2 = _nsds->topology()->indexSet(2);
+      auto indexSet2 = graphs().indexSet(2);
       std::cout << "lambda(0) in indexSet2\n";
       for (std::tie(ui, uiend) = indexSet2->vertices(); ui != uiend; ++ui) {
         auto inter = indexSet2->bundle(*ui);
@@ -483,16 +482,16 @@ void siconos::simulation::TimeSteppingCombinedProjection::advanceToEvent() {
             "not from NewtonEulerDS neither from LagrangianDS.");
     }
 
-    if (nsds->topology()->numberOfIndexSet() > _indexSetLevelForProjection) {
+    if (graphs().numberOfIndexSet() > _indexSetLevelForProjection) {
       updateIndexSet(1);
     } else {
       _isIndexSetsStable = true;
     }
 #ifdef TSPROJ_DEBUG_LEVEL1
 
-    if (topo->numberOfIndexSet() > _indexSetLevelForProjection) {
-      auto indexSet1 = topo->indexSet(1);
-      auto indexSet2 = topo->indexSet(2);
+    if (topo.numberOfIndexSet() > _indexSetLevelForProjection) {
+      auto indexSet1 = topo.indexSet(1);
+      auto indexSet2 = topo.indexSet(2);
       std::cout << "indexSet1->size() " << indexSet1->size() << std::endl;
       std::cout << "indexSet2->size() " << indexSet2->size() << std::endl;
     }
@@ -542,9 +541,8 @@ void siconos::simulation::TimeSteppingCombinedProjection::computeCriteria(
       "siconos::simulation::TimeSteppingCombinedProjection::computeCriteria("
       "bool * "
       "runningProjection)\n");
-  // auto indexSet = _nsds->topology()->indexSet(_indexSetLevelForProjection);
-  auto indexSet =
-      nonSmoothDynamicalSystem()->topology()->indexSet(_indexSetLevelForProjection);
+  // auto indexSet = graphs().indexSet(_indexSetLevelForProjection);
+  auto indexSet = graphs().indexSet(_indexSetLevelForProjection);
 
   siconos::graphs::InteractionsGraph::VIterator aVi, viend;
 
@@ -636,11 +634,10 @@ void siconos::simulation::TimeSteppingCombinedProjection::updateIndexSet(
   // descendants
   auto nsds = nonSmoothDynamicalSystem();
   assert(nsds);
-  assert(nsds->topology());
 
-  auto topo = nsds->topology();
+  auto& topo = graphs();
 
-  assert(i < topo->indexSetsSize() &&
+  assert(i < topo.indexSetsSize() &&
          "TimeStepping::updateIndexSet(i), indexSets[i] does not exist.");
   // IndexSets[0] must not be updated in simulation, since it belongs to
   // Topology.
@@ -649,15 +646,15 @@ void siconos::simulation::TimeSteppingCombinedProjection::updateIndexSet(
   // For all Interactions in indexSet[i-1], compute y[i-1] and
   // update the indexSet[i].
 
-  auto indexSet0 = topo->indexSet(0);
-  auto indexSet1 = topo->indexSet(1);
-  auto indexSet2 = topo->indexSet(2);
-  auto& DSG0 = *nonSmoothDynamicalSystem()->dynamicalSystems();
+  auto indexSet0 = topo.indexSet(0);
+  auto indexSet1 = topo.indexSet(1);
+  auto indexSet2 = topo.indexSet(2);
+  auto& DSG0 = *graphs().dSG(0);
   assert(indexSet0);
   assert(indexSet1);
   assert(indexSet2);
 
-  topo->setHasChanged(false);
+  topo.setHasChanged(false);
 
   DEBUG_PRINTF("update indexSets start : indexSet0 size : %i\n", (int)(indexSet0->size()));
 
@@ -685,7 +682,7 @@ void siconos::simulation::TimeSteppingCombinedProjection::updateIndexSet(
       //   // Interactions is not in indexSet0 anymore.
       //   // ui1 becomes invalid
       //   indexSet1->remove_vertex(inter1);
-      //   topo->setHasChanged(true);
+      //   topo.setHasChanged(true);
       //   _isIndexSetsStable=false;
       // }
     }
@@ -729,7 +726,7 @@ void siconos::simulation::TimeSteppingCombinedProjection::updateIndexSet(
 
             // vertex and edges insertion in indexSet1
             indexSet1->copy_vertex(inter0, *indexSet0);
-            topo->setHasChanged(true);
+            topo.setHasChanged(true);
             _isIndexSetsStable = false;
             assert(indexSet1->is_vertex(inter0));
           }
@@ -788,7 +785,7 @@ void siconos::simulation::TimeSteppingCombinedProjection::updateIndexSet(
 
         // vertex and edges insertion in indexSet2
         indexSet2->copy_vertex(inter1, *indexSet1);
-        topo->setHasChanged(true);
+        topo.setHasChanged(true);
         assert(indexSet2->is_vertex(inter1));
       }
     }

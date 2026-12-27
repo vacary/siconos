@@ -40,7 +40,7 @@ double siconos::integrators::D1MinusLinearOSI::computeResiduHalfExplicitAccelera
   double told = sim->startingTime();        // beginning of the time step
   double h = sim->timeStep();               // time step length
   auto allOSNS = sim->oneStepNSProblems();  // all OSNSP
-  auto topo = sim->nonSmoothDynamicalSystem()->topology();
+  auto& topo = sim->graphs();
 
   // The index sets I^+_k must be computed with the state at the beginning of the step
   // (q_k, v^+_k), i.e. after the impact of the previous step: the outputs y have been
@@ -48,7 +48,7 @@ double siconos::integrators::D1MinusLinearOSI::computeResiduHalfExplicitAccelera
   // updated before the impact (decision of the strategy, below). Without this, contacts
   // that separate after an impact (g <= 0, dot g > 0) stay in I_2 and get a contact force.
   if (!allOSNS->empty()) sim->updateIndexSets();
-  auto indexSet2 = topo->indexSet(2);
+  auto indexSet2 = topo.indexSet(2);
 
   /**************************************************************************************************************
    *  Step 1-  solve a LCP at acceleration level for lambda^+_{k} for the last set indices
@@ -184,7 +184,7 @@ double siconos::integrators::D1MinusLinearOSI::computeResiduHalfExplicitAccelera
         inter->relation()->computeJacg(told, *inter);
       }
 
-      if (sim->nonSmoothDynamicalSystem()->topology()->hasChanged()) {
+      if (sim->graphs().hasChanged()) {
         for (auto osns : *allOSNS) {
           osns->setHasBeenUpdated(false);
         }
@@ -370,8 +370,8 @@ double siconos::integrators::D1MinusLinearOSI::computeResiduHalfExplicitAccelera
     }
     sim->updateIndexSets();
 
-    auto topo = sim->nonSmoothDynamicalSystem()->topology();
-    auto indexSet3 = topo->indexSet(3);
+    auto& topo = sim->graphs();
+    auto indexSet3 = topo.indexSet(3);
 
     if (indexSet3->size() > 0) {
       _isThereImpactInTheTimeStep = true;
@@ -520,7 +520,7 @@ double siconos::integrators::D1MinusLinearOSI::computeResiduHalfExplicitAccelera
 
       sim->nonSmoothDynamicalSystem()->computeInteractionJacobians(t, *indexSet2);
 
-      if (sim->nonSmoothDynamicalSystem()->topology()->hasChanged()) {
+      if (sim->graphs().hasChanged()) {
         for (auto osns : *allOSNS) {
           osns->setHasBeenUpdated(false);
         }

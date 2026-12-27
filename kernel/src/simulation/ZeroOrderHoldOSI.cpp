@@ -45,7 +45,7 @@ void siconos::integrators::ZeroOrderHoldOSI::initializeWorkVectorsForDS(
   ds_work_vectors.resize(siconos::integrators::ZeroOrderHoldOSI::WORK_LENGTH);
   auto sim = simulation();
   auto& DSG0 = *_dynamicalSystemsGraph;
-  auto& IG0 = *sim->nonSmoothDynamicalSystem()->topology()->indexSet0();
+  auto& IG0 = *sim->graphs().indexSet0();
 
   if (not std::dynamic_pointer_cast<siconos::modeling::FirstOrderLinearDS>(ds))
     THROW_EXCEPTION(
@@ -517,14 +517,14 @@ bool siconos::integrators::ZeroOrderHoldOSI::removeInteractionFromIndexSet(
 
 const siconos::algebra::SiconosMatrix& siconos::integrators::ZeroOrderHoldOSI::Ad(
     std::shared_ptr<siconos::modeling::DynamicalSystem> ds) const {
-  auto& DSG0 = *simulation()->nonSmoothDynamicalSystem()->topology()->dSG(0);
+  auto& DSG0 = *simulation()->graphs().dSG(0);
   auto dsgVD = DSG0.descriptor(ds);
   return DSG0.Ad.at(dsgVD)->mat();
 }
 
 const siconos::algebra::SiconosMatrix& siconos::integrators::ZeroOrderHoldOSI::Bd(
     std::shared_ptr<siconos::modeling::DynamicalSystem> ds) const {
-  auto& DSG0 = *simulation()->nonSmoothDynamicalSystem()->topology()->dSG(0);
+  auto& DSG0 = *simulation()->graphs().dSG(0);
   auto dsgVD = DSG0.descriptor(ds);
   return DSG0.Bd.at(dsgVD)->mat();
 }

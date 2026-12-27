@@ -75,10 +75,9 @@ void siconos::simulation::EventDriven::updateIndexSet(
   DEBUG_PRINTF("with i = %i\n", i);
   auto nsds = nonSmoothDynamicalSystem();
   assert(nsds);
-  assert(nsds->topology());
-  auto topo = nsds->topology();
+  auto& topo = graphs();
 
-  assert(i < topo->indexSetsSize() &&
+  assert(i < topo.indexSetsSize() &&
          "siconos::simulation::EventDriven::updateIndexSet(i), indexSets[i] "
          "does not exist.");
   // IndexSets[0] must not be updated in simulation, since it belongs to
@@ -90,8 +89,8 @@ void siconos::simulation::EventDriven::updateIndexSet(
 
   // For all Interactions in indexSet[i-1], compute y[i-1] and
   // update the indexSet[i].
-  auto indexSet1 = topo->indexSet(1);
-  auto indexSet2 = topo->indexSet(2);
+  auto indexSet1 = topo.indexSet(1);
+  auto indexSet2 = topo.indexSet(2);
   assert(_indexSet0);
   assert(indexSet1);
   assert(indexSet2);
@@ -175,14 +174,13 @@ void siconos::simulation::EventDriven::updateIndexSet(
 void siconos::simulation::EventDriven::updateIndexSetsWithDoubleCondition() {
   auto nsds = nonSmoothDynamicalSystem();
   assert(nsds);
-  assert(nsds->topology());
 
   // for all Interactions in indexSet[i-1], compute y[i-1] and
   // update the indexSet[i]
 
-  auto topo = nsds->topology();
+  auto& topo = graphs();
 
-  auto indexSet2 = topo->indexSet(2);
+  auto indexSet2 = topo.indexSet(2);
 
   siconos::graphs::InteractionsGraph::VIterator ui, uiend, vnext;
   std::tie(ui, uiend) = indexSet2->vertices();
@@ -218,12 +216,10 @@ void siconos::simulation::EventDriven::initializeOneStepNSProblem() {
   DEBUG_BEGIN("siconos::simulation::EventDriven::initializeOneStepNSProblem()\n");
   auto nsds = nonSmoothDynamicalSystem();
   assert(nsds);
-  assert(nsds->topology());
   // for all Interactions in indexSet[i-1], compute y[i-1] and
   // update the indexSet[i]
   // Note that interactions set may be empty.
   siconos::graphs::InteractionsGraph::VIterator ui, uiend;
-  auto topo = nsds->topology();
 
   // === update all index sets ===
   // updateIndexSets();
@@ -291,9 +287,9 @@ void siconos::simulation::EventDriven::initializeOneStepNSProblem() {
         shared_from_this());
     //
     // // Detect NonSmoothEvent at the beginning of the simulation
-    // if(topo->indexSetsSize() > 1)
+    // if(topo.indexSetsSize() > 1)
     // {
-    //   auto indexSet1 = nsds->topology()->indexSet(1);
+    //   auto indexSet1 = graphs().indexSet(1);
     //   if(indexSet1->size() != 0)  // There is one non-smooth event to be
     //   added
     //   {
@@ -360,10 +356,10 @@ void siconos::simulation::EventDriven::firstInitialize() {
     //  - currentEvent of the simu. corresponds to _tinit and nextEvent
     //  - to _tend.
 
-    auto topo = nsds->topology();
+    auto& topo = graphs();
     // Detect NonSmoothEvent at the beginning of the simulation
-    if (topo->indexSetsSize() > 1) {
-      auto indexSet1 = nsds->topology()->indexSet(1);
+    if (topo.indexSetsSize() > 1) {
+      auto indexSet1 = graphs().indexSet(1);
       if (indexSet1->size() != 0)  // There is one non-smooth event to be added
       {
         DEBUG_PRINT("Schedule an event at starting time\n");
@@ -379,10 +375,9 @@ void siconos::simulation::EventDriven::initialize() {
   DEBUG_BEGIN("void siconos::simulation::EventDriven::initialize()\n");
 
   // Initialization for Simulation
-  auto nsds = nonSmoothDynamicalSystem();
 
-  _indexSet0 = nsds->topology()->indexSet(0);
-  _DSG0 = nsds->topology()->dSG(0);
+  _indexSet0 = graphs().indexSet(0);
+  _DSG0 = graphs().dSG(0);
 
   Simulation::initialize();
 
@@ -520,10 +515,9 @@ void siconos::simulation::EventDriven::computeg(
   auto nsds = nonSmoothDynamicalSystem();
 
   assert(nsds);
-  assert(nsds->topology());
   siconos::graphs::InteractionsGraph::VIterator ui, uiend;
-  auto topo = nsds->topology();
-  auto indexSet2 = topo->indexSet(2);
+  auto& topo = graphs();
+  auto indexSet2 = topo.indexSet(2);
   siconos::algebra::Index nsLawSize, k = 0;
   std::shared_ptr<siconos::algebra::SiconosVector> y, ydot, yddot, lambda;
   auto cvode = std::dynamic_pointer_cast<siconos::integrators::CvodeOSI>(osi);
@@ -655,7 +649,7 @@ void siconos::simulation::EventDriven::advanceToEvent() {
     if (fabs(_tend - _tinit) >= 10 * siconos::internal::MACHINE_PREC) {
       newtonSolve(_newtonTolerance, _newtonMaxIteration);
     } else {
-      auto indexSet2 = nsds->topology()->indexSet(2);
+      auto indexSet2 = graphs().indexSet(2);
       if (indexSet2->size() != 0)  // if indexSet2 is not empty, solve LCP to
                                    // determine contact forces
       {
@@ -762,7 +756,7 @@ void siconos::simulation::EventDriven::advanceToEvent() {
       if (!_allNSProblems->empty()) {
         // Solve LCP at acceleration level
         if (((*_allNSProblems)[SICONOS_OSNSP_ED_SMOOTH_ACC]->hasInteractions())) {
-          auto indexSet2 = nsds->topology()->indexSet(2);
+          auto indexSet2 = graphs().indexSet(2);
           if (indexSet2->size() != 0) {
             (*_allNSProblems)[SICONOS_OSNSP_ED_SMOOTH_ACC]->compute(_tout);
             nsds->updateInput(_tout, 2);
@@ -792,9 +786,8 @@ void siconos::simulation::EventDriven::advanceToEvent() {
 double siconos::simulation::EventDriven::computeResiduConstraints() {
   // Make sure that the state of all Dynamical Systems was updated
   double t = nextTime();  // time at the end of the step
-  auto nsds = nonSmoothDynamicalSystem();
 
-  auto indexSet2 = nsds->topology()->indexSet(2);
+  auto indexSet2 = graphs().indexSet(2);
   double _y;
   // Loop over all interactions of indexSet2
   siconos::graphs::InteractionsGraph::VIterator ui, uiend;
@@ -922,7 +915,6 @@ void siconos::simulation::EventDriven::newtonSolve(double criterion, unsigned in
   _istate = 1;  // beginning of time integration
   // Prediction
   predictionNewtonIteration();
-  auto nsds = nonSmoothDynamicalSystem();
 
   while (1 != 0) {
     _newtonNbIterations++;
@@ -946,7 +938,7 @@ void siconos::simulation::EventDriven::newtonSolve(double criterion, unsigned in
                 << maxStep << "\n";
     }
     // If no convergence, proceed iteration
-    auto indexSet2 = nsds->topology()->indexSet(2);
+    auto indexSet2 = graphs().indexSet(2);
     if (indexSet2->size() !=
         0)  // if indexSet2 is not empty, solve LCP to determine contact forces
     {
@@ -981,8 +973,8 @@ double siconos::simulation::EventDriven::detectEvents(bool updateIstate) {
   bool _IsFirstTime = true;
   siconos::graphs::InteractionsGraph::VIterator ui, uiend;
   std::shared_ptr<siconos::algebra::SiconosVector> y, ydot, lambda;
-  auto topo = nonSmoothDynamicalSystem()->topology();
-  auto indexSet2 = topo->indexSet(2);
+  auto& topo = graphs();
+  auto indexSet2 = topo.indexSet(2);
   for (std::tie(ui, uiend) = _indexSet0->vertices(); ui != uiend; ++ui) {
     auto inter = _indexSet0->bundle(*ui);
     auto nsLawSize = inter->nonSmoothLaw()->size();
