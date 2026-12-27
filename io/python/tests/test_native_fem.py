@@ -315,3 +315,59 @@ def test_cube_on_rigid_box_native_fem(tmp_path):
     w_cube, w_all = RHO * G, (RHO + 2000.0) * G
     assert abs(np.mean(f_box) - w_cube) < 1e-2 * w_cube
     assert abs(np.mean(f_ground) - w_all) < 1e-2 * w_all
+
+
+def test_rigid_box_on_cube_native_fem(tmp_path):
+    """a small rigid box (Box primitive, 10 kg) on the top face of a finite element cube
+    (cube_lower.msh, [0, 1]^3) over (0.05, 0.25)^2, where no node of the face is under it:
+    its corners stand on the faces of the cube (rigid vertex to finite element face
+    contacts); the cube on the static ground box (a plane for it)."""
+    config = RunnerConfig(backend="native_fem")
+    filename = str(tmp_path / "box_on_cube.hdf5")
+    m = 10.0
+    with MechanicsHdf5Runner(io_filename=filename, mode="w", config=config) as io:
+        io.add_shape_data_from_file("cube_mesh", os.path.join(DATA, "cube_lower.msh"))
+        io.add_primitive_shape("Small", "Box", (0.2, 0.2, 0.2))
+        io.add_primitive_shape("Ground", "Box", (4.0, 4.0, 1.0))
+        io.add_Newton_impact_friction_nsl("contact", mu=0.5, e=0.0)
+        io.add_object("ground", [Contactor("Ground")], translation=[0.5, 0.5, -0.511])
+        io.add_object(
+            "box", [Contactor("Small")], translation=[0.15, 0.15, 1.105], mass=m
+        )
+        io.add_object("cube", [Contactor("cube_mesh")], material=(RHO, 1e8, 0.3))
+
+    solver = sn.SolverOptions(sn.solver_ids.SICONOS_GLOBAL_FRICTION_3D_NSN_AC)
+    solver.dparam[sn.params.SICONOS_DPARAM_TOL] = 1e-10
+    options = MechanicsHdf5Runner_run_options()
+    options.update(
+        T=T,
+        h=H,
+        theta=1.0,
+        osi=si.MoreauJeanGOSI,
+        solver_options=solver,
+        native_fem_options={"activation_distance": 0.02, "edge_tolerance": 0.05},
+        Newton_max_iter=1,
+        output_frequency=10,
+        verbose=False,
+        verbose_progress=False,
+    )
+    with MechanicsHdf5Runner(io_filename=filename, mode="r+", config=config) as io:
+        io.run(options)
+
+    with h5py.File(filename, "r") as f:
+        ids = {
+            name: int(f[f"data/input/{name}"].attrs["id"])
+            for name in ("ground", "box", "cube")
+        }
+        cf = f["data/cf"][()]
+    times = np.unique(cf[:, 0])
+    last = times[times > T - 0.1 + 1e-9]
+    f_box = []
+    for t in last:
+        rows = cf[np.abs(cf[:, 0] - t) < 1e-6]
+        on_cube = rows[(rows[:, 24] == ids["box"]) & (rows[:, 25] == ids["cube"])]
+        assert len(on_cube) == 4
+        assert not np.any((rows[:, 24] == ids["cube"]) & (rows[:, 25] == ids["box"]))
+        assert np.allclose(on_cube[:, 8:11], [0.0, 0.0, 1.0], atol=1e-3)
+        f_box.append(on_cube[:, 20].sum() / H)
+    assert abs(np.mean(f_box) - m * G) < 1e-2 * m * G

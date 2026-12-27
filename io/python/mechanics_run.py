@@ -125,8 +125,9 @@ class NativeFEMSceneBuilder:
     shapes or boxes are the rigid bodies of the detection: contacts between their convex
     pieces (cxd broad phase, separating axis and clipping: ContactR), with the laws of
     their collision groups (none: no contact). The boundary nodes of the finite element
-    bodies touch the faces of the rigid pieces (NodePlane3DR on the rigid body), except
-    those of the static boxes, which are planes for them.
+    bodies touch the faces of the rigid pieces (NodePlane3DR on the rigid body), and the
+    vertices of the rigid pieces touch the boundary faces of the finite element bodies
+    (RigidPointFace3DR), except for the static boxes, which are planes for them.
 
     options (run option native_fem_options, a dict):
       activation_distance: a contact is created when the gap is below it (default 1e-3)
@@ -138,6 +139,9 @@ class NativeFEMSceneBuilder:
         per pair (the ones that span the contact area best; default 0: all the points)
       edge_bias: a face is preferred to an edge pair as the contact normal unless the
         edge pair separates more by this length (default 1e-6)
+      rigid_vertex_contacts: the vertices of the rigid pieces touch the faces of the finite
+        element bodies (default True; False: only the finite element nodes on the rigid
+        faces)
     """
 
     def __init__(self, options=None):
@@ -148,6 +152,7 @@ class NativeFEMSceneBuilder:
             "plane_candidate_distance": None,
             "max_points": 0,
             "edge_bias": 1e-6,
+            "rigid_vertex_contacts": True,
         }
         unknown = set(options or {}) - set(self.options)
         if unknown:
@@ -240,6 +245,7 @@ class NativeFEMSceneBuilder:
         rigid_options = detection.rigidContactOptions()
         rigid_options.max_points = int(o["max_points"])
         rigid_options.edge_bias = float(o["edge_bias"])
+        detection.setRigidVertexContacts(bool(o["rigid_vertex_contacts"]))
         for (g1, g2), nslaw in self._nslaws.items():
             detection.insertNonSmoothLaw(nslaw, g1, g2)
         for k, (_name, ds, pieces, position, orientation, group, _number) in enumerate(
@@ -3356,7 +3362,9 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
         the plane), the reaction impulse in the world frame, the gap and relative velocity
         (y(0), y(1) in the local frame), the reaction impulse in the local frame, the
         interaction number, then ds1, ds2: the ids of the objects of the node and of the
-        face, or of the node and of the static object of the plane."""
+        face, or of the node and of the static object of the plane. Rigid vertex on a finite
+        element face: the vertex (point a), its projection on the face, the outward normal
+        of the face, ds1 the rigid object, ds2 the finite element object."""
         from siconos.mechanics import fem
 
         detection = self._interman
@@ -3438,6 +3446,26 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
                     r.tangent2(),
                     ids[c.solid],
                     rigid_ids[c.body],
+                )
+            )
+        # contacts between rigid vertices and finite element faces (RigidPointFace3DR): the
+        # vertex, its projection on the face, the outward normal of the face
+        for c in detection.rigidVertexContacts():
+            r = c.interaction.relation()
+            solid = bodies[c.fe_body].solid
+            rows.append(
+                row(
+                    c.interaction,
+                    detection.nonSmoothLaw(
+                        scene.solids[solid][2], scene.rigids[c.body][5]
+                    ).mu(),
+                    r.position(),
+                    r.contactPoint(),
+                    r.nc(),
+                    r.tangent1(),
+                    r.tangent2(),
+                    rigid_ids[c.body],
+                    ids[solid],
                 )
             )
         for c in detection.rigidContacts():
