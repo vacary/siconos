@@ -67,9 +67,7 @@ The scene
   * between an object and a plane: the law of their groups; without one, the object does
     not touch the plane.
 
-Current limitations: an object placed by its mesh (no translation or rotation), and no
-contact between a vertex of a rigid body and a face of a finite element body (the contacts
-between them are those of the finite element nodes on the rigid faces).
+Current limitation: an object is placed by its mesh (no translation or rotation).
 
 
 Rigid objects
@@ -98,8 +96,17 @@ that does not depend on margins:
 * the interactions are ``ContactR``, as with Bullet: point a on the first body (dynamic),
   point b on the second, normal from the second towards the first.
 
-The nodes of the finite element bodies touch the faces of the rigid pieces (``NodePlane3DR``
-on the rigid body); a static box remains a plane for them. The laws come from the collision
+Between a finite element body and a rigid piece, two kinds of contacts:
+
+* the boundary nodes of the finite element body touch the faces of the piece
+  (``NodePlane3DR`` on the rigid body): a node is a contact when its largest signed distance
+  to the planes of the faces is below the activation distance;
+* the vertices of the piece touch the boundary faces of the finite element body
+  (``RigidPointFace3DR``), with the face chosen as for a node against another finite element
+  body: the corners of a rigid block stand on a deformable face even where no node of the
+  face is under the block (option ``rigid_vertex_contacts``).
+
+A static box remains a plane for the finite element bodies. The laws come from the collision
 groups as above; without a law between two groups, their objects do not touch.
 
 Two options set the contact points of the rigid pairs: ``max_points`` and ``edge_bias``
@@ -153,6 +160,9 @@ option                         default meaning
                                        pieces (the ones spanning the contact area best; 0: all)
 ``edge_bias``                  1e-6    the normal of a rigid pair is that of a face unless an
                                        edge pair separates the pieces more by this length
+``rigid_vertex_contacts``      True    the vertices of the rigid pieces touch the faces of the
+                                       finite element bodies (False: only the finite element
+                                       nodes on the rigid faces)
 ============================== ======= =========================================================
 
 External forces. By default the weight is applied as body forces consistent with the mass
@@ -198,7 +208,9 @@ dataset                         content
                                 velocity in the local frame, the reaction impulse in the local
                                 frame, the interaction number, then the ids of the objects
                                 of the node and of the face (or of the static object of the
-                                plane)
+                                plane); a rigid vertex on a finite element face: the vertex,
+                                its projection, the outward normal of the face, the ids of the
+                                rigid object and of the finite element object
 =============================== ===============================================================
 
 The columns of ``fem_displacements_`` and ``fem_velocities_`` follow the nodes in the order of
