@@ -322,7 +322,7 @@ Options (`FrictionContact_options.h`):
 |---|---|---|---|
 | `SICONOS_FRICTION_3D_NSN_LM_FALLBACK` | iparam 23 | 1 (GFC3D_NSN_AC), 0 (FC3D_NSN_AC/FB/NM) | 0: off, 1: on |
 | `SICONOS_FRICTION_3D_NSN_LM_COEF` | dparam 6 | 1.0 | c in λ = c‖Ψ‖ |
-| `SICONOS_FRICTION_2D_NSN_LM_FALLBACK` | iparam 28 | 0 | GFC2D_NSN_AC |
+| `SICONOS_FRICTION_2D_NSN_LM_FALLBACK` | iparam 23 (28 before 2026-12-27) | 0 | GFC2D_NSN_AC |
 | `SICONOS_FRICTION_2D_NSN_LM_COEF` | dparam 6 | 1.0 | GFC2D_NSN_AC |
 
 The direction and the stall test are shared (`numerics/src/NonSmoothSolvers/nonsmooth_newton_levenberg_marquardt.{h,c}`:

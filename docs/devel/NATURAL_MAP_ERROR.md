@@ -106,14 +106,17 @@ Options, the same indices for all the problems:
 | `iparam[25]` | scope | `PER_BLOCK` = 0, `PER_VECTOR` = 1 |
 | `iparam[26]` | reduction | `MIXED` = 0 (default), `MEAN` = 1, `MAX` = 2 (renumbered 2026-11-30: set them by name) |
 | `iparam[30]` | balance rho | `NATURAL_MAP_ERROR_RHO_BLOCK` = 0 (rho_i = 1/‖M_ii‖_F), `ONE` = 1, `GLOBAL` = 2 (min over the blocks) |
-| `dparam[5]` | alpha of `CONE_WEIGHTED` | |
+| `dparam[24]` | alpha of `CONE_WEIGHTED` (5 before 2026-12-27) | |
 | `dparam[30]` | safeguard delta | 0: default (1e-8), > 0: delta, < 0: absolute safeguard 1 |
 
 The `SICONOS_FRICTION_3D_SCALING_*`, `SICONOS_FRICTION_2D_SCALING_*` and
 `PLASTICITY_SCALING_*` enumerators are aliases with unchanged values.
 `natural_map_error_scaling(options, defaults)` reads them; `OPTIONS_PARAM_SIZE` is 32 (was 30)
-for `iparam[30]`. Plasticity keeps its own balance `iparam[PLASTICITY_SCALING_RHO]` (27),
-computed in the variables of its solvers, and passes `rho = NULL`.
+for `iparam[30]`. Plasticity computes its own balance (option `PLASTICITY_SCALING_RHO`, an
+alias of `NATURAL_MAP_ERROR_IPARAM_RHO` with the same values since 2026-12-27; it was index 27
+with the values of `BLOCK` and `ONE` swapped) in the variables of its solvers, and passes
+`rho = NULL`. The weight alpha of `CONE_WEIGHTED` is `dparam[24]` since 2026-12-27 (it was
+`dparam[5]`, also the tau of the ADMM residual balancing and the nu of `FC3D_PROXIMAL`).
 
 Defaults (zero-initialized options, and `options == NULL`): Euclidean norm, per block,
 `MIXED`, rho per block, delta = 1e-8, for every problem. See section 6 for the choice.

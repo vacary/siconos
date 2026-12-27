@@ -440,8 +440,8 @@ the former max(1, ·)):
 | `iparam[PLASTICITY_SCALING_NORM]` (24) | `EUCLIDEAN` (default); `NO` (no scaling); `CONE` \|x_N\| + \|\|x_T\|\|; `CONE_ETA` \|x_N\| + eta \|\|x_T\|\| (Von Mises: eta = 1); `CONE_WEIGHTED` sqrt(x_N² + alpha \|\|x_T\|\|²) |
 | `iparam[PLASTICITY_SCALING_REDUCTION]` (26) | `MIXED` (default, value 0 since 2026-11-30): \|r\| + \|v\|; `MEAN` (1): geometric mean; `MAX` (2): min(max(s_min, \|r\|), max(s_min, \|v\|)) |
 | `iparam[PLASTICITY_SCALING_SCOPE]` (25) | `PER_CONE` (default), `PER_VECTOR` |
-| `iparam[PLASTICITY_SCALING_RHO]` (27) | `ELEMENT` (default): rho_e = 1/\|\|M_ee\|\|_2; `GLOBAL`: rho = 1/max_e \|\|M_ee\|\|_2; `ONE`: rho = 1 (as in fc3d) |
-| `dparam[PLASTICITY_SCALING_ALPHA]` (5) | alpha of `CONE_WEIGHTED` |
+| `iparam[PLASTICITY_SCALING_RHO]` (30, `NATURAL_MAP_ERROR_IPARAM_RHO`; 27 before 2026-12-27) | `ELEMENT` (default): rho_e = 1/\|\|M_ee\|\|_2; `GLOBAL`: rho = 1/max_e \|\|M_ee\|\|_2; `ONE`: rho = 1 (as in fc3d) |
+| `dparam[PLASTICITY_SCALING_ALPHA]` (24) | alpha of `CONE_WEIGHTED` |
 
 **Defaults.** `plasticity_2d_nsgs_set_default` (used by `PLASTICITY_2D_NSGS` and
 `PLASTICITY_2D_NSGS_GENERIC`) sets `EUCLIDEAN`, `PER_CONE`, `MIXED` and `ELEMENT`, and
@@ -449,9 +449,10 @@ the former max(1, ·)):
 element, and it does not depend on the units of the strain rate. The NSGS passes its options
 to the error, so these options are set on the NSGS options. The enum values are those of
 fc3d (`natural_map_error.h`): options created for another solver (zero-initialized) give
-`EUCLIDEAN`, `PER_CONE`, `MIXED`, but rho = 1 (`PLASTICITY_SCALING_RHO_ONE` is the value 0 of
-the plasticity rho option, which is computed in the variables of the solvers and distinct from
-the generic `NATURAL_MAP_ERROR_IPARAM_RHO`). `NO` with `ONE` gives the former absolute error. Python: `sn.params.PLASTICITY_SCALING_*`, and
+`EUCLIDEAN`, `PER_CONE`, `MIXED` and rho per element. Since 2026-12-27 the plasticity rho
+option is the generic `NATURAL_MAP_ERROR_IPARAM_RHO` (index 30, values `ELEMENT` = `BLOCK` = 0,
+`ONE` = 1, `GLOBAL` = 2); it was index 27 with `ONE` = 0, so zero-initialized options gave
+rho = 1. The rho itself is still computed by plasticity in the variables of its solvers. `NO` with `ONE` gives the former absolute error. Python: `sn.params.PLASTICITY_SCALING_*`, and
 `plasticity_2d_compute_error(problem, stress, w, tol, options=None)`.
 
 **Scaling on the footing problems.** There, |sigma_e| ~ 3e2–5e3 while |w_e| < 4e-4 (M is a
@@ -817,7 +818,7 @@ Now (`plasticity_2d_nsn.c`, `NSNVelocityMatrix`):
   at each call: 11 % of the run below. The kept structure carries the factorization from
   one time step to the next: KLU analyzes the pattern once per simulation.
 
-Option `iparam[PLASTICITY_NSN_NEWTON_FACTORIZATION]` (23): REUSE (default) or NEW (the
+Option `iparam[PLASTICITY_NSN_NEWTON_FACTORIZATION]` (19; 23 before 2026-12-27): REUSE (default) or NEW (the
 previous behaviour). Same solutions: forces within 1e-11, stresses within 1e-7 of the
 largest (the differences between CSparse and KLU before the change); the test
 `plasticity_2d_nsn_test` solves each problem again with the kept factorization and with
@@ -887,7 +888,7 @@ Until 2026-12-06 the bordered system above was rebuilt at each iteration: its si
 with the set K of the contacts kept (D_e singular), it was assembled by sparse products,
 `NM_add` and a triplet grown with `NM_zentry`, and factorized from scratch (KLU: analysis
 and factorization at each iteration). Now (`iparam[SICONOS_MIXED_NSN_IPARAM_NEWTON_FACTORIZATION]`
-= 23, REUSE by default, NEW for the previous behaviour):
+= 19 (23 before 2026-12-27), REUSE by default, NEW for the previous behaviour):
 
 - **K fixed: every frictional contact (C_e = 0) is kept**, open ones (D_e = I, then
   d_e = -Phi_e) included; the other elements are eliminated. The system has the size n_v +

@@ -10,6 +10,7 @@ storage versions gives the rules of the storages of a `NumericsMatrix`.
 Contents:
 
 - [Solver registry](#solver-registry)
+- [Indices of iparam and dparam](#option-indices)
 - [Error codes and check macros](#error-codes)
 - [Generic NSGS](#generic-nsgs)
 - [Matrix storage versions](#storage-versions)
@@ -59,6 +60,75 @@ are written once, next to the solver.
 What a solver keeps in its options between calls (`solverState`), and who owns `dWork`, `iWork`
 and `solverData`: [SOLVER_STATE.md](SOLVER_STATE.md). The registry free function of a solver
 with a state calls `solver_state_free(options)`.
+
+<a id="option-indices"></a>
+
+## Indices of iparam and dparam
+
+`SolverOptions::iparam` and `dparam` (`OPTIONS_PARAM_SIZE` = 32) are read by the solver, but
+also by code shared by a whole family of solvers: the drivers (rescaling of `gfc3d_driver.c`),
+the error functions (natural map error, `natural_map_error.h`), the Gauss–Seidel adapters,
+the internal tolerance of the inner solvers. A parameter of a solver must therefore not sit at
+an index that such shared code reads with another meaning. Rule: **one meaning per index for
+everything that reads the options of a solver**; a concept shared by several families has one
+index, given by a shared enum, and the names of the families are aliases of it.
+
+| index | iparam | dparam | defined in |
+|---|---|---|---|
+| 0, 1 | max iterations, iterations done | tolerance, residual | `SICONOS_IPARAM`, `SICONOS_DPARAM` (`SolverOptions.h`) |
+| 2–5 | family: internal error strategy (2), rescaling (3), rescaling of the cone (4), current block of a local solver (5) | solver | `SICONOS_FRICTION_3D_IPARAM`, `PLASTICITY_IPARAM` |
+| 9–19, 23 | nonsmooth Newton (NSN) | 3, 4, 6: NSN | `SICONOS_NSN_IPARAM`, `SICONOS_NSN_DPARAM` (`nonsmooth_newton_options.h`) |
+| 10–19 | Gauss–Seidel (NSGS) | 10, 11: NSGS | `SICONOS_NSGS_IPARAM`, `SICONOS_NSGS_DPARAM` (`NonSmoothGaussSeidel_options.h`) |
+| 24–26, 30, 31 | error: norm, scope, reduction, rho, local residual | 24: alpha, 30: safeguard, 31: local s_min | `NATURAL_MAP_ERROR_OPTIONS` (`natural_map_error.h`) |
+| 27 | sparse storage (fc3d family) | free | `SICONOS_FRICTION_3D_IPARAM_SPARSE_STORAGE` |
+| 20–22 | solver | timings (`SICONOS_DPARAM_TIME_*`) | |
+| other | solver | solver | the options header of the solver |
+
+The NSN and NSGS ranges overlap because a solver is either one or the other; the options of
+the local solver of an NSGS (`internalSolvers`) are a separate object, so an NSGS and its NSN
+local solver may use the same indices. The indices a solver reads that are not in a shared
+range are its own (IPM, ADMM, APGD, PROXIMAL, fc3d warm start and regularization, plasticity
+continuation and globalization...).
+
+Shared NSN indices (`SICONOS_NSN_*`): rho strategy 9, formulation 10, line search 11 and its
+largest number of steps 12, sparse linear solver 13, hybrid strategy 14–16, memory flag 17,
+MPI 18, Newton factorization 19, Levenberg–Marquardt fallback 23; dparam rho 3, regularization
+4, LM coefficient 6. Only the indices are shared: the values keep the enums of each family. The
+global `GFC3D_NSN_AC` and `GFC2D_NSN_AC`, which have no hybrid strategy, read index 14 as their
+error evaluation frequency (the NSGS index).
+
+Shared NSGS indices (`SICONOS_NSGS_*`): relaxation 10, shuffle 11, seed 12, error evaluation
+13, its frequency 14, freezing 15, filter of the local solution 16, printing 17, trivial
+solution of the local solver 18; dparam relaxation value 10, internal error ratio 11.
+
+**Renumbering of 2026-12-27** (`fix/solver_options_indices`). The names did not change, so
+code that uses them is unaffected; code that sets raw numbers must be updated.
+
+| parameter | before | now |
+|---|---|---|
+| `NATURAL_MAP_ERROR_DPARAM_ALPHA` (and the `*_SCALING_ALPHA` aliases) | d5 (also the ADMM tau of the residual balancing and the nu of `FC3D_PROXIMAL`, whose error is computed with their options) | d24 |
+| `PLASTICITY_SCALING_RHO` | 27, `ONE` = 0, `ELEMENT` = 1 | 30 (`NATURAL_MAP_ERROR_IPARAM_RHO`), `ELEMENT` = 0, `ONE` = 1, `GLOBAL` = 2 |
+| plasticity NSGS: relaxation, shuffle, seed, error evaluation, frequency, freezing, filter; dparam relaxation value, internal error ratio | 4, 5, 6, 7, 8, 19, 14; d8, d2 | 10, 11, 12, 13, 14, 15, 16; d10, d11 |
+| mixed NSGS: error evaluation, frequency, shuffle; dparam relaxation | 2, 3, 4; d2 | 13, 14, 11; d10 |
+| `FC2D_NSGS` shuffle | 5 (`SICONOS_IPARAM_NSGS_SHUFFLE`) | 11 (`SICONOS_FRICTION_3D_NSGS_SHUFFLE`, as fc3d) |
+| plasticity and mixed NSN: Newton factorization, LM fallback; dparam LM coefficient | 23, 28; d28 | 19, 23; d6 |
+| gfc2d NSN: formulation, LM fallback | 23, 28 | 10, 23 |
+
+Fixed at the same time: `fc3d_nsgs_velocity` stored its iterations in `iparam[7]` (never in
+`ITER_DONE`) and wrote `dparam[2]` into its tolerance during the loop (the function is not
+registered: `SICONOS_FRICTION_3D_NSGSV` is refused by `solver_options_create`, so only direct
+calls reached it); the fc3d NSN
+set_defaults wrote dead values at `iparam[1]`, `[3]` (`nzmax` = 100000, the rescaling index),
+`[5]` and their error evaluation frequency at index 14, their hybrid strategy (overwritten
+afterwards); `FC3D_HP` and `FC3D_SOCLCP` got their own names
+(`SICONOS_FRICTION_3D_HP_*`, `SICONOS_FRICTION_3D_SOCLCP_DPARAM_ERROR_GAP`) instead of those of
+PROXIMAL and NSN and a bare `dparam[2]`. Removed: the plasticity rescaling indices and values
+(never implemented) and `PLASTICITY_NUMBER_OF_CONES`.
+
+Check: every `iparam[...]`/`dparam[...]` access of the sources resolved to its index (enum
+values, `#define` aliases, multi-line ones included), then grouped per file; an index reached
+under two names that are not aliases is listed and checked by hand (the remaining pairs are an
+NSGS and the options of its local solver).
 
 ### Drivers
 
