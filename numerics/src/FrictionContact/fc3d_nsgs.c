@@ -722,7 +722,10 @@ void fc3d_nsgs_with_hooks(FrictionContactProblem* problem, double* reaction, dou
       natural_map_error_pass_local_smin(options, local_opts);
 
       int number_of_freezed_contact = 0;
-      double tmp = (double)nc * (double)nc / 1000.;
+      /* freezing thresholds tol^2 / (1000 nc^2) and |r|^2 / (1000 nc^2) (5238f2619), in double
+         (nc * nc * 1000 overflows int from 1466 contacts); dc402044b had inverted the factor
+         (nc^2 / 1000: 10^6 times looser), fixed 2026-12-28 */
+      double tmp = 1000. * (double)nc * (double)nc;
       double tmp_criteria1 = tolerance * tolerance / tmp;
       double tmp_criteria2 = *norm_r * *norm_r / tmp;
 
@@ -908,7 +911,10 @@ void fc3d_nsgs_with_hooks(FrictionContactProblem* problem, double* reaction, dou
       natural_map_error_pass_local_smin(options, local_opts);
 
       int number_of_freezed_contact = 0;
-      double tmp = (double)nc * (double)nc / 1000.;
+      /* freezing thresholds tol^2 / (1000 nc^2) and |r|^2 / (1000 nc^2) (5238f2619), in double
+         (nc * nc * 1000 overflows int from 1466 contacts); dc402044b had inverted the factor
+         (nc^2 / 1000: 10^6 times looser), fixed 2026-12-28 */
+      double tmp = 1000. * (double)nc * (double)nc;
       double tmp_criteria1 = tolerance * tolerance / tmp;
       double tmp_criteria2 = *norm_r * *norm_r / tmp;
 

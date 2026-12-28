@@ -75,8 +75,9 @@ int main (int argc, char *argv[])
 #elif defined(TEST_NSGS_COLLECTION_2)
     const int capsules_fail[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 14, 19, 24, 29};
 #elif defined(TEST_NSGS_COLLECTION_FREEZE_1)
-    /* 9: freezing + Nesterov (freezing ignored), 3.5e-5 after 10000 sweeps */
-    const int capsules_fail[] = {4, 9, 14, 19, 24, 29};
+    /* Capsules-i122-1617 with freezing (no acceleration since 2026-12-28): ~3.5e-5 after 10000
+       sweeps; with Nesterov (9, freezing ignored) it converges (~3100 sweeps) */
+    const int capsules_fail[] = {4, 14, 19, 24, 29};
 #elif defined(TEST_ADMM_COLLECTION_1)
     const int capsules_fail[] = {7, 8, 32, 33, 57};
 #elif defined(TEST_ADMM_COLLECTION_2)
