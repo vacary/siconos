@@ -18,7 +18,7 @@
 
 TestCase* build_test_collection(int n_data, const char** data_collection,
                                 int* number_of_tests) {
-  int n_solvers = 7;
+  int n_solvers = 15;
   *number_of_tests = n_data * n_solvers + 1;
   TestCase* collection = (TestCase*)calloc((size_t)(*number_of_tests), sizeof(TestCase));
 
@@ -92,6 +92,67 @@ TestCase* build_test_collection(int n_data, const char** data_collection,
     collection[current].options->dparam[SICONOS_DPARAM_TOL] = 1e-05;
     collection[current].options->iparam[SICONOS_FRICTION_3D_IPARAM_INTERNAL_ERROR_STRATEGY] =
         SICONOS_FRICTION_3D_INTERNAL_ERROR_STRATEGY_ADAPTIVE;
+    current++;
+  }
+
+  /* shuffled sweeps, a new order at each sweep (the order was never allocated before
+     2026-12-28: SHUFFLE_TRUE dereferenced NULL) */
+  for (int d = 0; d < n_data; d++) {
+    collection[current].filename = data_collection[d];
+    collection[current].options = solver_options_create(SICONOS_ROLLING_FRICTION_3D_NSGS);
+    collection[current].options->dparam[SICONOS_DPARAM_TOL] = 1e-03;
+    solver_options_update_internal(
+        collection[current].options, 0,
+        SICONOS_ROLLING_FRICTION_3D_ONECONTACT_ProjectionOnConeWithLocalIteration);
+    collection[current].options->iparam[SICONOS_FRICTION_3D_NSGS_SHUFFLE] =
+        SICONOS_FRICTION_3D_NSGS_SHUFFLE_TRUE_EACH_LOOP;
+    collection[current].options->iparam[SICONOS_FRICTION_3D_NSGS_SHUFFLE_SEED] = 1;
+    current++;
+  }
+
+  /* local nonsmooth Newton: full steps (default) and damped steps (Goldstein-Price line
+     search, since 2026-12-28) */
+  for (int ls = 0; ls < 2; ls++)
+    for (int d = 0; d < n_data; d++) {
+      collection[current].filename = data_collection[d];
+      collection[current].options = solver_options_create(SICONOS_ROLLING_FRICTION_3D_NSGS);
+      collection[current].options->iparam[SICONOS_IPARAM_MAX_ITER] = 1000;
+      collection[current].options->dparam[SICONOS_DPARAM_TOL] = 1e-03;
+      solver_options_update_internal(collection[current].options, 0,
+                                     SICONOS_ROLLING_FRICTION_3D_ONECONTACT_NSN);
+      if (ls)
+        collection[current]
+            .options->internalSolvers[0]
+            ->iparam[SICONOS_FRICTION_3D_NSN_LINESEARCH] =
+            SICONOS_FRICTION_3D_NSN_LINESEARCH_GOLDSTEINPRICE;
+      current++;
+    }
+
+  /* acceleration of the sweeps (Nesterov, Anderson; since 2026-12-28), tight tolerance */
+  for (int acc = 0; acc < 2; acc++)
+    for (int d = 0; d < n_data; d++) {
+      collection[current].filename = data_collection[d];
+      collection[current].options = solver_options_create(SICONOS_ROLLING_FRICTION_3D_NSGS);
+      collection[current].options->iparam[SICONOS_IPARAM_MAX_ITER] = 6000;
+      collection[current].options->dparam[SICONOS_DPARAM_TOL] = 1e-05;
+      collection[current].options->iparam[SICONOS_FRICTION_3D_NSGS_IPARAM_ACCELERATION] =
+          acc ? SICONOS_FRICTION_3D_NSGS_ACCELERATION_ANDERSON
+              : SICONOS_FRICTION_3D_NSGS_ACCELERATION_NESTEROV;
+      current++;
+    }
+
+  /* ADMM on [M; I] (FORCED_ASYMMETRY: the triplet made the latest storage of the matrix since
+     2026-12-28) and on the symmetrized M (SYMMETRIZE, error on the user's M) */
+  for (int sym = 0; sym < 2; sym++) { /* rockfall_14_25792 only */
+    collection[current].filename = data_collection[0];
+    collection[current].options = solver_options_create(SICONOS_ROLLING_FRICTION_3D_ADMM);
+    collection[current].options->dparam[SICONOS_DPARAM_TOL] = 1e-03;
+    collection[current].options->iparam[SICONOS_IPARAM_MAX_ITER] = 1000;
+    collection[current].options->iparam[SICONOS_FRICTION_3D_ADMM_IPARAM_SYMMETRY] =
+        sym ? SICONOS_FRICTION_3D_ADMM_SYMMETRIZE : SICONOS_FRICTION_3D_ADMM_FORCED_ASYMMETRY;
+    /* on [M; I]: ~4e-2 after 1000 iterations on rockfall_14_25792, with the code before
+       2026-12-28 as well (constant rho: ~7e-2 after 2000); SYMMETRIZE: ~600 iterations */
+    if (!sym) collection[current].will_fail = 1;
     current++;
   }
 

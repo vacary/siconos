@@ -16,6 +16,7 @@
 #include "NumericsVerbose.h"                // for numerics_set_verbose
 #include "RollingFrictionContactProblem.h"  // for rollingFrictionContactPro...
 #include "SiconosBlas.h"
+#include "SolverOptions.h"  // for SICONOS_DPARAM_RESIDU, solver_options_id_to_name
 #include "frictionContact_test_utils.h"  // for rollingFrictionContact_te...
 #include "test_utils.h"                  // for TestCase
 int rollingFrictionContact_test_function(TestCase* current) {
@@ -59,6 +60,11 @@ int rollingFrictionContact_test_function(TestCase* current) {
     }
   }
   printf(" ..... \n");
+  /* one line per case (as the global rolling test function): info, error, iterations */
+  printf("\nsumry: %d  %9.2e  %5i  %s  %s\n", info,
+         current->options->dparam[SICONOS_DPARAM_RESIDU],
+         current->options->iparam[SICONOS_IPARAM_ITER_DONE],
+         solver_options_id_to_name(current->options->solverId), current->filename);
   if (!info) {
     printf("test succeeded\n");
   } else {

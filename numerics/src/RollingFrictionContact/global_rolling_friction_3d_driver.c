@@ -14,6 +14,7 @@
 #include "RollingFrictionContact_options.h"      // for SICONOS_GLOBAL_FRICTION_3D...
 #include "SolverOptions.h"                       // for SolverOptions, solver_opti...
 #include "global_rolling_friction_3d_Solvers.h"  // for grfc3d...
+#include "natural_map_error.h"                   // for natural_map_error_cache_begin
 #include "numerics_errors.h"
 #include "numerics_verbose.h"
 #include "siconos_debug.h"  // for DEBUG_EXPR
@@ -38,9 +39,10 @@
 static int fccounter = -1;
 #endif
 
-int global_rolling_friction_3d_driver(GlobalRollingFrictionContactProblem* problem,
-                                      double* reaction, double* velocity,
-                                      double* globalVelocity, SolverOptions* options) {
+static int global_rolling_friction_3d_driver_body(GlobalRollingFrictionContactProblem* problem,
+                                                  double* reaction, double* velocity,
+                                                  double* globalVelocity,
+                                                  SolverOptions* options) {
 #ifdef FCLIB_OUTPUT
 #ifdef WITH_FCLIB
   // printf("\n global_rolling_friction_3d_driver.c global_rolling_friction_3d_driver 001
@@ -130,6 +132,19 @@ int global_rolling_friction_3d_driver(GlobalRollingFrictionContactProblem* probl
     }
   }
 
+  return info;
+}
+
+/* The driver call opens the cache of the error (rho and the reference H^T M^{-1} q computed
+ * once per solve, see natural_map_error_cache_begin), as gfc3d_driver: without it, each error
+ * evaluation of the solver factorized M again. */
+int global_rolling_friction_3d_driver(GlobalRollingFrictionContactProblem* problem,
+                                      double* reaction, double* velocity,
+                                      double* globalVelocity, SolverOptions* options) {
+  natural_map_error_cache_begin(options);
+  int info = global_rolling_friction_3d_driver_body(problem, reaction, velocity,
+                                                    globalVelocity, options);
+  natural_map_error_cache_end(options);
   return info;
 }
 

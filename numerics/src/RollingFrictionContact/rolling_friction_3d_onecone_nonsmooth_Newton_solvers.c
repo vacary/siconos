@@ -288,6 +288,58 @@ void rolling_friction_3d_onecone_nonsmooth_Newton_update(
   localproblem->mu_r[0] = problem->mu_r[cone];
 }
 
+/* Goldstein-Price line search on the merit function q(t) = |F(r + t dR)|^2 / 2 along the
+ * Newton direction dR, -(A W + B) dR = F (minus_AWplusB), as line_search_gp of
+ * fc3d_onecontact_nonsmooth_Newton_solvers.c (SICONOS_FRICTION_3D_NSN_LINESEARCH =
+ * GOLDSTEINPRICE). t_opt holds the first trial step and returns the accepted one.
+ * \return 0 on success, -1 if the step was not accepted in LSitermax trials (t_opt then holds
+ * the last trial) or if dR is not a descent direction (t_opt unchanged) */
+static int line_search_gp(RollingFrictionContactProblem* localproblem, double* t_opt,
+                          const double r_local[5], const double dR[5], double* rho,
+                          int LSitermax, const double F0[5], const double minus_AWplusB[25]) {
+  const double mu = localproblem->mu[0];
+  const double mu_r = localproblem->mu_r[0];
+  const double* qLocal = localproblem->q;
+  const double* MLocal = localproblem->M->dense;
+  const double inf = 1e20;
+  const double m1 = 0.1, m2 = 0.9;
+  double alpha = *t_opt, alphamin = 0.0, alphamax = inf;
+
+  /* q(0) and q'(0) = F . (A W + B) dR */
+  double q0 =
+      0.5 * (F0[0] * F0[0] + F0[1] * F0[1] + F0[2] * F0[2] + F0[3] * F0[3] + F0[4] * F0[4]);
+  double JdR[5] = {0., 0., 0., 0., 0.};
+  mvp5x5(minus_AWplusB, dR, JdR);
+  double dqdt0 = 0.0;
+  for (int i = 0; i < 5; i++) dqdt0 -= F0[i] * JdR[i];
+  if (!(dqdt0 < 0.0)) return -1;
+
+  double tmp[5], v_local[5], F[5];
+  for (int iter = 0; iter < LSitermax; iter++) {
+    for (int i = 0; i < 5; i++) tmp[i] = r_local[i] + alpha * dR[i];
+    cpy5((double*)qLocal, v_local);
+    mvp5x5(MLocal, tmp, v_local);
+    Function(tmp, v_local, mu, mu_r, rho, F, NULL, NULL);
+    double q = 0.5 * (F[0] * F[0] + F[1] * F[1] + F[2] * F[2] + F[3] * F[3] + F[4] * F[4]);
+    double slope = (q - q0) / alpha;
+    int C1 = (slope >= m2 * dqdt0);
+    int C2 = (slope <= m1 * dqdt0);
+    if (C1 && C2) {
+      *t_opt = alpha;
+      numerics_printf_verbose(
+          2, "-- rolling line_search_gp success number of iteration = %i  alpha = %.10e", iter,
+          alpha);
+      return 0;
+    } else if (!C1)
+      alphamin = alpha; /* too small */
+    else
+      alphamax = alpha; /* too big */
+    alpha = (alphamax < inf) ? 0.5 * (alphamin + alphamax) : 10 * alpha;
+  }
+  *t_opt = alpha;
+  return -1;
+}
+
 int rolling_friction_3d_onecone_nonsmooth_Newton_solvers_solve_direct(
     RollingFrictionContactProblem* localproblem, double* r_local, SolverOptions* options) {
   int* iparam = options->iparam;
@@ -325,6 +377,10 @@ int rolling_friction_3d_onecone_nonsmooth_Newton_solvers_solve_direct(
   mvp5x5(MLocal, r_local, v_local);
 
   int itermax = SOLVER_MAX_ITER(options);
+  /* damped Newton (Goldstein-Price line search) on option, as FC3D ONECONTACT_NSN_GP */
+  const int with_line_search = iparam[SICONOS_FRICTION_3D_NSN_LINESEARCH] ==
+                               SICONOS_FRICTION_3D_NSN_LINESEARCH_GOLDSTEINPRICE;
+  const int LSitermax = iparam[SICONOS_FRICTION_3D_NSN_LINESEARCH_MAX_ITER];
 
   /* Newton iteration */
   int inew = 0;
@@ -372,9 +428,21 @@ int rolling_friction_3d_onecone_nonsmooth_Newton_solvers_solve_direct(
 
     DEBUG_EXPR_WE(double F_save[5]; cpy5(F, F_save););
 
-    /* Solve the linear system */
+    /* Solve the linear system: a singular -(A W + B) stops the local solve with the current
+       reaction (its failure left dR = F, added to r_local, before 2026-12-28) */
     cpy5(F, dR);
-    solve_5x5_gepp_for_loop(AWplusB, dR);
+    if (solve_5x5_gepp_for_loop(AWplusB, dR)) {
+      numerics_printf_verbose(2, "%-12s singular Newton matrix cone %-6d %-4d",
+                              "rolling_friction_3d_nsn", SOLVER_CURRENT_BLOCK(options), inew);
+      SET_SOLVER_ITER_DONE(options, inew);
+      return 1;
+    }
+    double t = 1.0;
+    if (with_line_search)
+      line_search_gp(localproblem, &t, r_local, dR, rho, LSitermax, F, AWplusB);
+    if (t != 1.0) scal5(t, dR);
+    double r_backup[5];
+    cpy5(r_local, r_backup);
 
     DEBUG_EXPR_WE(scal5(-1., F_save); mvp5x5(AWplusB, dR, F_save);
                   printf("linear residual %e \n", norm5_for_loop(F_save)););
@@ -390,12 +458,20 @@ int rolling_friction_3d_onecone_nonsmooth_Newton_solvers_solve_direct(
     Function(r_local, v_local, mu, mu_r, rho, F, NULL, NULL);
 
     residual_old = SOLVER_RESIDUAL(options);
-    SET_SOLVER_RESIDUAL(options,
-                        natural_map_error_newton_residual(
-                            5, F, r_local, v_local, qLocal, rho, 0,
-                            mu * sqrt(v_local[1] * v_local[1] + v_local[2] * v_local[2]) +
-                                mu_r * sqrt(v_local[3] * v_local[3] + v_local[4] * v_local[4]),
-                            smin));
+    double residual = natural_map_error_newton_residual(
+        5, F, r_local, v_local, qLocal, rho, 0,
+        mu * sqrt(v_local[1] * v_local[1] + v_local[2] * v_local[2]) +
+            mu_r * sqrt(v_local[3] * v_local[3] + v_local[4] * v_local[4]),
+        smin);
+    if (!isfinite(residual)) {
+      /* non-finite step: back to the previous reaction, the local solve stops */
+      cpy5(r_backup, r_local);
+      numerics_printf_verbose(2, "%-12s non-finite residual cone %-6d %-4d",
+                              "rolling_friction_3d_nsn", SOLVER_CURRENT_BLOCK(options), inew);
+      SET_SOLVER_ITER_DONE(options, inew);
+      return 1;
+    }
+    SET_SOLVER_RESIDUAL(options, residual);
 
     numerics_printf_verbose(2, "%-12s %-6d %-4d %-12.4e %-12.4e %-12.4e %-12.4e",
                             "rolling_friction_3d_nsn", SOLVER_CURRENT_BLOCK(options), inew,
@@ -439,6 +515,11 @@ int rolling_friction_3d_onecone_nonsmooth_Newton_solvers_solve_direct(
 void rolling_friction_3d_onecone_nsn_set_default(SolverOptions* options) {
   /* Value of rho parameter */
   options->dparam[SICONOS_FRICTION_3D_NSN_RHO] = 1.0;
+
+  /* full Newton steps; GOLDSTEINPRICE: damped steps (line search of at most
+     LINESEARCH_MAX_ITER trials), as FC3D ONECONTACT_NSN_GP */
+  options->iparam[SICONOS_FRICTION_3D_NSN_LINESEARCH] = SICONOS_FRICTION_3D_NSN_LINESEARCH_NO;
+  options->iparam[SICONOS_FRICTION_3D_NSN_LINESEARCH_MAX_ITER] = 10;
 
   options->iparam[SICONOS_FRICTION_3D_NSN_RHO_STRATEGY] =
       SICONOS_FRICTION_3D_NSN_FORMULATION_RHO_STRATEGY_SPECTRAL_NORM;

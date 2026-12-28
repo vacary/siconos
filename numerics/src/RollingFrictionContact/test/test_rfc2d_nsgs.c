@@ -30,8 +30,9 @@ int main(void) {
   const int np = 25;
   int failed = 0;
   /* mode 0: default local solver, 1: enumeration, 2: default with the local tolerance driven
-     by NSGS (ADAPTIVE: loose local solves, scheduled full-error checks) */
-  for (int mode = 0; mode <= 2; ++mode)
+     by NSGS (ADAPTIVE: loose local solves, scheduled full-error checks), 3: default with the
+     freezing of contacts and a new random order at each sweep (since 2026-12-28) */
+  for (int mode = 0; mode <= 3; ++mode)
     for (int s = 0; s < 3; ++s) {
       const int use_enum = (mode == 1);
       long sweeps = 0;
@@ -60,6 +61,12 @@ int main(void) {
         if (mode == 2)
           so->iparam[SICONOS_FRICTION_3D_IPARAM_INTERNAL_ERROR_STRATEGY] =
               SICONOS_FRICTION_3D_INTERNAL_ERROR_STRATEGY_ADAPTIVE;
+        if (mode == 3) {
+          so->iparam[SICONOS_FRICTION_3D_NSGS_FREEZING_CONTACT] = 10;
+          so->iparam[SICONOS_FRICTION_3D_NSGS_SHUFFLE] =
+              SICONOS_FRICTION_3D_NSGS_SHUFFLE_TRUE_EACH_LOOP;
+          so->iparam[SICONOS_FRICTION_3D_NSGS_SHUFFLE_SEED] = 1;
+        }
         if (use_enum) {
           solver_options_delete(so->internalSolvers[0]);
           so->internalSolvers[0] =
@@ -115,8 +122,9 @@ int main(void) {
       printf(
           "%-8s nc=%2d: %d problems, %ld sweeps, not converged %d, law failures %d (worst "
           "%.2e), mu_r=0 against fc2d > 1e-6: %d (worst %.2e) %s\n",
-          mode == 1 ? "enum" : (mode == 2 ? "adaptive" : "default"), nc, np, sweeps,
-          not_converged, law_failures, worst, fc2d_differs, worst_diff, ok ? "ok" : "FAILED");
+          mode == 1 ? "enum" : (mode == 2 ? "adaptive" : (mode == 3 ? "freeze" : "default")),
+          nc, np, sweeps, not_converged, law_failures, worst, fc2d_differs, worst_diff,
+          ok ? "ok" : "FAILED");
       free(W);
       free(Wc);
       free(W2);

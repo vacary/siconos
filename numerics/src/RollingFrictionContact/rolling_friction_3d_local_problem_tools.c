@@ -58,12 +58,14 @@ RollingFrictionContactProblem* rolling_friction_3d_local_problem_allocate(
   localproblem->mu = (double*)malloc(sizeof(double));
   localproblem->mu_r = (double*)malloc(sizeof(double));
 
-  if (problem->M->storageType != NM_SPARSE_BLOCK) {
+  if (problem->M->storageType != NM_SPARSE_BLOCK && problem->M->storageType != NM_SPARSE) {
+    /* NM_DENSE: the diagonal block is copied into this buffer by fill_M */
     localproblem->M = NM_create_with_data(NM_DENSE, 5, 5, NV_alloc(25));
-  } else /* NM_SPARSE_BLOCK */
-  {
-    localproblem->M = NM_create_with_data(
-        NM_DENSE, 5, 5, NULL); /* V.A. 14/11/2016 What is the interest of this line */
+  } else {
+    /* NM_SPARSE_BLOCK, and NM_SPARSE through the block matrix of the diagonal blocks built
+     * once by the solver: fill_M points to the diagonal block, no buffer (a buffer allocated
+     * here was lost at the first fill_M: memory leak, as in fc3d_local_problem_allocate) */
+    localproblem->M = NM_create_with_data(NM_DENSE, 5, 5, NULL);
   }
 
   return localproblem;

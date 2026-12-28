@@ -130,7 +130,8 @@ static void rolling_friction_3d_admm_symmetric(RollingFrictionContactProblem* re
                                                double* restrict velocity, int* restrict info,
                                                SolverOptions* restrict options, double rho,
                                                int is_rho_variable, double norm_q,
-                                               LinearSolverPtr linear_solver) {
+                                               LinearSolverPtr linear_solver,
+                                               NumericsMatrix* M_user) {
   /* verbose=2;  */
   /* frictionContactProblem_display(problem); */
   /* int and double parameters */
@@ -141,6 +142,11 @@ static void rolling_friction_3d_admm_symmetric(RollingFrictionContactProblem* re
   /* int n = problem->M->size0; */
   int m = 5 * nc;
   NumericsMatrix* M = NULL;
+  NumericsMatrix* M_sparse_copy = NULL;
+  /* matrix of the problem for the error: the user's (M_user, when problem->M is a symmetrized
+     M), as fc3d_admm */
+  NumericsMatrix* M_loop = problem->M;
+  NumericsMatrix* M_error = M_user ? M_user : problem->M;
 
   /* if SICONOS_FRICTION_3D_FORCED_SPARSE_STORAGE =
      SICONOS_FRICTION_3D_FORCED_SPARSE_STORAGE, we force the copy into a NM_SPARSE
@@ -152,6 +158,7 @@ static void rolling_friction_3d_admm_symmetric(RollingFrictionContactProblem* re
     DEBUG_PRINT("Force a copy to sparse storage type\n");
     M = NM_copy_to_sparse(problem->M, DBL_EPSILON);
     NSM_diag_indices(M);
+    M_sparse_copy = M; /* released at the end (it leaked before 2026-12-28) */
   } else {
     M = problem->M;
   }
@@ -388,9 +395,11 @@ static void rolling_friction_3d_admm_symmetric(RollingFrictionContactProblem* re
                SICONOS_FRICTION_3D_ADMM_NO_ACCELERATION) {
       tau_k = 1.0;
       e_k = e_k / eta;
-      numerics_printf_verbose(2, "No acceleration and restart tau_k  = %e  \n", tau_k);
-      NV_copy(m, xi_k, xi_hat);
-      NV_copy(m, z_k, z_hat);
+      numerics_printf_verbose(2, "No acceleration tau_k  = %e  \n", tau_k);
+      /* plain ADMM: the next point is the new iterate (the previous one before 2026-12-28, as
+         fc3d_admm before 2026-12-14) */
+      NV_copy(m, xi, xi_hat);
+      NV_copy(m, z, z_hat);
     } else {
       *info = numerics_error(
           "rolling_friction_3d_admm",
@@ -487,8 +496,10 @@ static void rolling_friction_3d_admm_symmetric(RollingFrictionContactProblem* re
           SICONOS_FRICTION_3D_RESCALING_SCALAR) {
         norm_q = NV_nrm2(m, problem->q);
       }
+      problem->M = M_error;
       rolling_friction_3d_compute_error(problem, reaction, velocity, tolerance, options,
                                         norm_q, &error);
+      problem->M = M_loop;
       DEBUG_EXPR(NV_display(velocity, m));
       if (error < dparam[SICONOS_DPARAM_TOL]) {
         hasNotConverged = 0;
@@ -499,10 +510,11 @@ static void rolling_friction_3d_admm_symmetric(RollingFrictionContactProblem* re
                                 "---- RFC3D - ADMM  - The tolerance on the  residual is not "
                                 "sufficient to reach accuracy (error =  %14.7e)",
                                 error);
-        tolerance =
-            tolerance *
-            fmax(epsilon_dual / scaling_error_dual, epsilon_primal / scaling_error_primal) /
-            error;
+        /* the relative residuals reached gave this error: aim at residuals smaller by
+           tol / error (the former tolerance * tolerance / error collapsed in two steps, and
+           the residual test was then never met; fc3d_admm since 2026-12-16) */
+        tolerance = fmax(r / scaling_error_primal, s / scaling_error_dual) *
+                    dparam[SICONOS_DPARAM_TOL] / error;
         numerics_printf_verbose(1,
                                 "---- RFC3D - ADMM - | %3d | %14.7e | %7.3e | (reducing tol)",
                                 iter, error, tolerance);
@@ -515,10 +527,12 @@ static void rolling_friction_3d_admm_symmetric(RollingFrictionContactProblem* re
     *info = hasNotConverged;
   }
 
-  if (iter == itermax) {
+  if (iter == itermax && hasNotConverged) {
     norm_q = NV_nrm2(m, problem->q);
+    problem->M = M_error;
     rolling_friction_3d_compute_error(problem, reaction, velocity, tolerance, options, norm_q,
                                       &error);
+    problem->M = M_loop;
     if (error < dparam[SICONOS_DPARAM_TOL]) {
       *info = 0;
     }
@@ -526,6 +540,7 @@ static void rolling_friction_3d_admm_symmetric(RollingFrictionContactProblem* re
                             error, tolerance);
   }
   W = NM_free(W);
+  if (M_sparse_copy) NM_free(M_sparse_copy);
   dparam[SICONOS_DPARAM_RESIDU] = error;
   iparam[SICONOS_IPARAM_ITER_DONE] = iter;
 }
@@ -595,6 +610,15 @@ static void rolling_friction_3d_admm_asymmetric(
     CHECK_RETURN(CSparseMatrix_entry(A_triplet, i + m, i, 1.0));
   }
   A->size0 = 2 * A->size0;
+  /* the triplet [M; I] is now the reference: the other storages copied from M are dropped
+     (a CSC M left its m x m CSC as the latest storage of A, and the products with A and its
+     transpose used M instead of [M; I]; fc3d_admm_asymmetric since 2026-12-24) */
+  NM_clearCSC(A);
+  NM_clearCSCTranspose(A);
+  NM_clearCSR(A);
+  NM_clearHalfTriplet(A);
+  A->sparse->origin = NSM_TRIPLET;
+  NSM_inc_version(A->sparse, NSM_TRIPLET);
 
   DEBUG_EXPR(NM_display(A););
   /* NumericsMatrix *_A = NM_new(); */
@@ -820,9 +844,10 @@ static void rolling_friction_3d_admm_asymmetric(
                SICONOS_FRICTION_3D_ADMM_NO_ACCELERATION) {
       tau_k = 1.0;
       e_k = e_k / eta;
-      numerics_printf_verbose(2, "Restart tau_k  = %e  \n", tau_k);
-      NV_copy(2 * m, xi_k, xi_hat);
-      NV_copy(2 * m, z_k, z_hat);
+      numerics_printf_verbose(2, "No acceleration tau_k  = %e  \n", tau_k);
+      /* plain ADMM: the next point is the new iterate (the previous one before 2026-12-28) */
+      NV_copy(2 * m, xi, xi_hat);
+      NV_copy(2 * m, z, z_hat);
     } else {
       *info = numerics_error(
           "rolling_friction_3d_admm",
@@ -927,7 +952,7 @@ static void rolling_friction_3d_admm_asymmetric(
     *info = hasNotConverged;
   }
 
-  if (iter == itermax) {
+  if (iter == itermax && hasNotConverged) {
     rolling_friction_3d_compute_error(problem, reaction, velocity, tolerance, options, norm_q,
                                       &error);
     numerics_printf_verbose(
@@ -978,7 +1003,7 @@ void rolling_friction_3d_admm(RollingFrictionContactProblem* restrict problem,
   /* Number of contacts */
   int nc = problem->numberOfContacts;
   /* int n = problem->M->size0; */
-  int m = 3 * nc;
+  int m = 5 * nc; /* 3 * nc before 2026-12-28: norms of q, velocity, reaction on 3/5 of them */
 
   NumericsMatrix* M = problem->M;
   assert((int)M->size0 == M->size1);
@@ -1011,7 +1036,7 @@ void rolling_friction_3d_admm(RollingFrictionContactProblem* restrict problem,
   if (options->iparam[SICONOS_FRICTION_3D_ADMM_IPARAM_SYMMETRY] ==
       SICONOS_FRICTION_3D_ADMM_FORCED_SYMMETRY) {
     rolling_friction_3d_admm_symmetric(problem, reaction, velocity, info, options, rho,
-                                       is_rho_variable, norm_q, &NM_LU_solve);
+                                       is_rho_variable, norm_q, &NM_LU_solve, NULL);
   } else if (options->iparam[SICONOS_FRICTION_3D_ADMM_IPARAM_SYMMETRY] ==
              SICONOS_FRICTION_3D_ADMM_FORCED_ASYMMETRY) {
     rolling_friction_3d_admm_asymmetric(problem, reaction, velocity, info, options, rho,
@@ -1023,7 +1048,7 @@ void rolling_friction_3d_admm(RollingFrictionContactProblem* restrict problem,
                                           is_rho_variable, norm_q);
     } else {
       rolling_friction_3d_admm_symmetric(problem, reaction, velocity, info, options, rho,
-                                         is_rho_variable, norm_q, &NM_Cholesky_solve);
+                                         is_rho_variable, norm_q, &NM_Cholesky_solve, NULL);
     }
 
   } else if (options->iparam[SICONOS_FRICTION_3D_ADMM_IPARAM_SYMMETRY] ==
@@ -1033,15 +1058,16 @@ void rolling_friction_3d_admm(RollingFrictionContactProblem* restrict problem,
     // NM_display(Msym);
     // getchar();
     problem->M = Msym;
-    NM_clear(MT);
+    NM_free(MT); /* NM_clear left the structure allocated */
     rolling_friction_3d_admm_symmetric(problem, reaction, velocity, info, options, rho,
-                                       is_rho_variable, norm_q, &NM_Cholesky_solve);
+                                       is_rho_variable, norm_q, &NM_Cholesky_solve,
+                                       M); /* error on the user's M */
     problem->M = M;
-    NM_clear(Msym);
+    NM_free(Msym);
   } else if (options->iparam[SICONOS_FRICTION_3D_ADMM_IPARAM_SYMMETRY] ==
              SICONOS_FRICTION_3D_ADMM_ASSUME_SYMMETRY) {
     rolling_friction_3d_admm_symmetric(problem, reaction, velocity, info, options, rho,
-                                       is_rho_variable, norm_q, &NM_Cholesky_solve);
+                                       is_rho_variable, norm_q, &NM_Cholesky_solve, NULL);
   }
 
   else
@@ -1054,8 +1080,8 @@ void rolling_friction_3d_admm(RollingFrictionContactProblem* restrict problem,
   numerics_printf_verbose(1, "---- RFC3D - ADMM - Solution information");
   numerics_printf_verbose(1, "---- RFC3D - ADMM - norm of velocity = %e, norm of q = %e ",
                           NV_nrm2(m, velocity), norm_q);
-  numerics_printf_verbose(1, "---- RFC3D - ADMM - norm of reaction = %e", NV_nrm2(m, reaction),
-                          norm_q);
+  numerics_printf_verbose(1, "---- RFC3D - ADMM - norm of reaction = %e",
+                          NV_nrm2(m, reaction));
 }
 
 void rolling_friction_3d_admm_set_default(SolverOptions* options) {
@@ -1070,8 +1096,10 @@ void rolling_friction_3d_admm_set_default(SolverOptions* options) {
   options->iparam[SICONOS_FRICTION_3D_ADMM_IPARAM_INITIAL_RHO] =
       SICONOS_FRICTION_3D_ADMM_INITIAL_RHO_GIVEN;
 
+  /* residual balancing of rho (Boyd et al. 2011, sec. 3.4.1), as FC3D_ADMM and GFC3D_ADMM
+     (constant rho before 2026-12-28) */
   options->iparam[SICONOS_FRICTION_3D_ADMM_IPARAM_RHO_STRATEGY] =
-      SICONOS_FRICTION_3D_ADMM_RHO_STRATEGY_CONSTANT;
+      SICONOS_FRICTION_3D_ADMM_RHO_STRATEGY_RESIDUAL_BALANCING;
 
   options->iparam[SICONOS_FRICTION_3D_ADMM_IPARAM_GET_PROBLEM_INFO] =
       SICONOS_FRICTION_3D_ADMM_GET_PROBLEM_INFO_NO;

@@ -83,6 +83,15 @@ void rolling_friction_3d_onecone_nonsmooth_Newton_update(
     int number, RollingFrictionContactProblem* problem,
     RollingFrictionContactProblem* localproblem, double* reaction, SolverOptions* options);
 
+/** Nonsmooth Newton on the natural map of one contact. A singular Newton matrix or a
+ *  non-finite residual stops the solve with the previous reaction (return 1). Full steps by
+ *  default; iparam[SICONOS_FRICTION_3D_NSN_LINESEARCH] = GOLDSTEINPRICE: Goldstein-Price line
+ *  search on |F|^2/2 (at most iparam[SICONOS_FRICTION_3D_NSN_LINESEARCH_MAX_ITER] trials), as
+ *  FC3D ONECONTACT_NSN_GP (since 2026-12-28).
+ *  \param localproblem the local problem
+ *  \param R the reaction (in: start point, out: result)
+ *  \param options the local solver options
+ *  \return 0 if converged */
 int rolling_friction_3d_onecone_nonsmooth_Newton_solvers_solve_direct(
     RollingFrictionContactProblem* localproblem, double* R, SolverOptions* options);
 

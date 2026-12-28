@@ -130,34 +130,9 @@ static double global_rolling_friction_3d_ipm_get_step_length(const double* const
   return min_alpha;
 }
 
-/* Rel gap = gapVal / (1 + abs(primal value) + abs(dual value)) */
-static double global_rolling_friction_3d_ipm_rel_gap(NumericsMatrix* M, const double* f,
-                                                     const double* w,
-                                                     const double* globalVelocity,
-                                                     const double* reaction, const int nd,
-                                                     const int m, const double gapVal) {
-  double* Mv = NV_calloc(m);
-  double vMv, pval, dval;
-
-  NM_gemv(0.5, M, globalVelocity, 0.0, Mv);
-  vMv = NV_dot(m, globalVelocity, Mv);
-  free(Mv);
-  pval = vMv - NV_dot(m, f, globalVelocity);
-  dval = -vMv - NV_dot(nd, w, reaction);
-  return gapVal / (1 + fabs(pval) + fabs(dval));
-}
-
-/* Returns the 2-norm of the complementarity residual vector = 2-norm of the Jordan product
- * velocity o reaction  */
-static double global_rolling_friction_3d_ipm_complem_residual_norm(
-    const double* const velocity, const double* const reaction, const int vecSize,
-    const int varsCount) {
-  double* resid = NV_calloc(vecSize);
-  JA_prod(velocity, reaction, vecSize, varsCount, resid);
-  double norm2 = NV_nrm2(vecSize, resid);
-  free(resid);
-  return norm2;
-}
+/* the relative gap and the norm of the complementarity residual are relGap() and
+   complemResidualNorm() of gfc3d_ipm_tools.h (identical copies removed 2026-12-28); the step
+   length keeps its own version (safeguard of x on the boundary of the cone) */
 
 /* ------------------------- Helper functions ------------------------------ */
 /** Return a speacial sub-vector such that
@@ -2239,15 +2214,40 @@ static NumericsMatrix* compute_j_qinv(const double* u1, const double* r1, const 
    H = n*d x m matrix
    w = n*d-vector */
 
+/* Error of an IPM iterate on the original problem (as gfc3d_ipm_original_error): reaction
+   P_mu r back from the scaling by the friction coefficients, u = H^T v + b recomputed,
+   global_rolling_friction_3d_compute_error on the user's problem (M, H, q, b, mu, mu_r) for
+   the formulation solved by the IPM (problemIsNotConvex = UPDATE_S: convex relaxation by
+   default, De Saxce's velocity with UPDATE_S = 1). r_work and u_work have size nd.
+   \return the error, INFINITY if it cannot be computed */
+static double grfc3d_ipm_original_error(GlobalRollingFrictionContactProblem* problem,
+                                        NumericsMatrix* P_mu, const double* reaction,
+                                        double* globalVelocity, double tol,
+                                        SolverOptions* error_options, int problemIsNotConvex,
+                                        double* r_work, double* u_work) {
+  if (!error_options) return INFINITY;
+  NM_gemv(1.0, P_mu, (double*)reaction, 0.0, r_work);
+  double error = INFINITY;
+  global_rolling_friction_3d_compute_error(problem, r_work, u_work, globalVelocity, tol,
+                                           error_options, &error, problemIsNotConvex);
+  return isfinite(error) ? error : INFINITY;
+}
+
 void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restrict problem,
                                     double* restrict reaction, double* restrict velocity,
                                     double* restrict globalVelocity, int* restrict info,
                                     SolverOptions* restrict options) {
   //  clock_t t1 = clock();
 
-  printf(
-      "\n\n#################### global_rolling_friction_3d_IPM is starting "
-      "####################\n\n");
+  numerics_printf_verbose(1, "---- GRFC3D - IPM - global_rolling_friction_3d_IPM is starting");
+
+  /* frictionless contacts or contacts without rolling resistance: the change of variable
+     P_mu divides by mu and mu_r (GFC3D IPM solvers since 2026-12-21) */
+  if (gfc3d_ipm_refuse_frictionless(problem->mu, problem->numberOfContacts,
+                                    "global_rolling_friction_3d_IPM (mu)", info, options) ||
+      gfc3d_ipm_refuse_frictionless(problem->mu_r, problem->numberOfContacts,
+                                    "global_rolling_friction_3d_IPM (mu_r)", info, options))
+    return;
 
   /* -------------------------- Variable declaration -------------------------- */
   // the size of the problem detection
@@ -2271,31 +2271,32 @@ void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restric
   NumericsMatrix* H_origin = NULL;
   NumericsMatrix *minus_H = NULL, *minus_Ht = NULL, *Ht = NULL;
 
-  /* symmetrization of the matrix M */
+  /* symmetrization of the matrix M: in a copy, the user's problem->M is kept (it was freed
+     and replaced before 2026-12-28; GFC3D IPM since 65b0ec2fc) */
+  NumericsMatrix* M_input = problem->M;
+  NumericsMatrix* M_sym = NULL;
   if (!(NM_is_symmetric(problem->M))) {
-    printf("#################### SYMMETRIZATION ####################\n");
+    numerics_printf_verbose(1, "---- GRFC3D - IPM - symmetrization of M");
     NumericsMatrix* MT = NM_transpose(problem->M);
-    NumericsMatrix* temp = NM_add(1 / 2., problem->M, 1 / 2., MT);
-    NM_free(problem->M);  // else leak
-    problem->M = temp;
-    // temp = NM_free(temp);
+    M_sym = NM_add(1 / 2., problem->M, 1 / 2., MT);
     MT = NM_free(MT);
+    M_input = M_sym;
   }
 
   /* if SICONOS_FRICTION_3D_FORCED_SPARSE_STORAGE =
      SICONOS_FRICTION_3D_FORCED_SPARSE_STORAGE, we force the copy into a NM_SPARSE
      storageType */
   DEBUG_PRINTF("problem->M->storageType : %i\n", problem->M->storageType);
+  NumericsMatrix* M_sparse_copy = NULL;
   if (options->iparam[SICONOS_FRICTION_3D_IPARAM_SPARSE_STORAGE] ==
           SICONOS_FRICTION_3D_FORCED_SPARSE_STORAGE &&
-      problem->M->storageType == NM_SPARSE_BLOCK) {
+      M_input->storageType == NM_SPARSE_BLOCK) {
     DEBUG_PRINT("Force a copy to sparse storage type\n");
-    printf(
-        "\n\n\n######################### FORCE SPARSE STORAGE "
-        "#########################\n\n\n");
-    M = NM_copy_to_sparse(problem->M, DBL_EPSILON);
+    numerics_printf_verbose(1, "---- GRFC3D - IPM - copy of M in sparse storage");
+    M_sparse_copy = NM_copy_to_sparse(M_input, DBL_EPSILON);
+    M = M_sparse_copy;
   } else {
-    M = problem->M;
+    M = M_input;
   }
   size_t M_nzmax = NM_nnz(M);
   int block_number_of_M = M->size0 / 3;
@@ -2306,14 +2307,17 @@ void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restric
           SICONOS_FRICTION_3D_FORCED_SPARSE_STORAGE &&
       problem->H->storageType == NM_SPARSE_BLOCK) {
     DEBUG_PRINT("Force a copy to sparse storage type\n");
-    H_origin = NM_copy_to_sparse(NM_transpose(problem->H), DBL_EPSILON);
+    NumericsMatrix* Ht_sbm = NM_transpose(problem->H); /* it leaked before 2026-12-28 */
+    H_origin = NM_copy_to_sparse(Ht_sbm, DBL_EPSILON);
+    NM_free(Ht_sbm);
   } else {
     H_origin = NM_transpose(
         problem->H);  // H <== H' because some different storages in fclib and paper
   }
 
-  printf("nnz H = %8zu density = %9.4f, \t mu = %.2e\n", NM_nnz(problem->H),
-         (double)NM_nnz(problem->H) / 1.0 / nd / m, problem->mu[0]);
+  numerics_printf_verbose(1, "---- GRFC3D - IPM - nnz H = %8zu density = %9.4f, mu = %.2e",
+                          NM_nnz(problem->H), (double)NM_nnz(problem->H) / 1.0 / nd / m,
+                          problem->mu[0]);
 
   /* the state of the solver: options->solverState, rebuilt at each call (initial point,
      P_mu of the current mu, work arrays) */
@@ -2408,6 +2412,20 @@ void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restric
   NumericsMatrix* Jt = NULL;
 
   double full_error = 1e300;
+
+  /* stopping test on the original problem (since 2026-12-28, as the GFC3D IPM solvers,
+     docs/devel/GLOBAL_FRICTION_CONTACT.md#ipm-stopping): the IPM test (absolute residuals of
+     the scaled problem <= ipm_tol) is a necessary condition; when it is met and the error of
+     the original problem is above tol, ipm_tol is divided by 10 (down to
+     GFC3D_IPM_MIN_INTERNAL_TOL) and the iterations go on */
+  SolverOptions* error_options = gfc3d_ipm_error_options_new(options);
+  const int problem_is_not_convex =
+      (options->iparam[SICONOS_FRICTION_3D_IPM_IPARAM_UPDATE_S] == 1);
+  double* error_r = NV_alloc(2 * nd);
+  double* error_u = error_r + nd;
+  double original_error = INFINITY;
+  double ipm_tol = tol;
+
   int nRefine = 0;            // = info of refinement solver, otherwise refine is empty
   double residu_refine = 0.;  // = residu of refinement solver
 
@@ -2789,12 +2807,8 @@ void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restric
                               problem->H->size1);
     }
 
-    if (options->iparam[SICONOS_FRICTION_3D_IPARAM_SPARSE_STORAGE] ==
-            SICONOS_FRICTION_3D_FORCED_SPARSE_STORAGE &&
-        problem->M->storageType == NM_SPARSE_BLOCK) {
-      DEBUG_PRINT("Force a copy to sparse storage type\n");
-      M = NM_free(M);
-    }
+    /* the sparse copy of M (FORCED_SPARSE_STORAGE) is used by the iterations: released at
+       the end (it was freed here, before the iterations, until 2026-12-28) */
 
     /* -------------------------- Display IPM iterations -------------------------- */
     // numerics_printf_verbose(-1, "problem dimensions d, n, m: %1i, %6i, %6i\n",d, n, m);
@@ -2957,19 +2971,16 @@ void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restric
       // velocity_1);
 
       // Note: primal objectif func = 1/2 * v' * M *v + f' * v
-      relgap = global_rolling_friction_3d_ipm_rel_gap(M, f, w, globalVelocity, reaction, nd, m,
-                                                      gapVal);
+      relgap = relGap(M, f, w, globalVelocity, reaction, nd, m, gapVal);
 
       barr_param = gapVal / n;
-      // barr_param = global_rolling_friction_3d_ipm_complem_residual_norm(velocity, reaction,
+      // barr_param = complemResidualNorm(velocity, reaction,
       // nd, n); barr_param = fabs(barr_param);
 
-      complem_1 = global_rolling_friction_3d_ipm_complem_residual_norm(
-          velocity_1, reaction_1, n_dminus2,
-          n);  // (t, u_bar) o (r0, r_bar)
-      complem_2 = global_rolling_friction_3d_ipm_complem_residual_norm(
-          velocity_2, reaction_2, n_dminus2,
-          n);  // (t', u_tilde) o (r0, r_tilde)
+      complem_1 = complemResidualNorm(velocity_1, reaction_1, n_dminus2,
+                                      n);  // (t, u_bar) o (r0, r_bar)
+      complem_2 = complemResidualNorm(velocity_2, reaction_2, n_dminus2,
+                                      n);  // (t', u_tilde) o (r0, r_tilde)
 
       udotr = gapVal;
 
@@ -2990,7 +3001,26 @@ void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restric
       }
 
       // if (fmax(pinfeas, fmax(dinfeas, fmin(udotr, proj_error))) <= tol)
-      if (fmax(pinfeas, fmax(dinfeas, udotr)) <= tol) {
+      int original_test_met = 0;
+      if (fmax(pinfeas, fmax(dinfeas, udotr)) <= ipm_tol) {
+        original_error =
+            grfc3d_ipm_original_error(problem, P_mu, reaction, globalVelocity, tol,
+                                      error_options, problem_is_not_convex, error_r, error_u);
+        if (original_error <= tol)
+          original_test_met = 1;
+        else if (ipm_tol <= GFC3D_IPM_MIN_INTERNAL_TOL) {
+          numerics_printf_verbose(1, "---- GRFC3D - IPM - error %.2e > tol %.2e, stalled",
+                                  original_error, tol);
+          hasNotConverged = 1;
+          break;
+        } else {
+          ipm_tol = fmax(ipm_tol * 0.1, GFC3D_IPM_MIN_INTERNAL_TOL);
+          numerics_printf_verbose(
+              1, "---- GRFC3D - IPM - error %.2e > tol %.2e, IPM tolerance %.1e",
+              original_error, tol, ipm_tol);
+        }
+      }
+      if (original_test_met) {
         if (options->iparam[SICONOS_FRICTION_3D_IPM_IPARAM_REFINEMENT] ==
             SICONOS_FRICTION_3D_IPM_IPARAM_REFINEMENT_YES) {
           numerics_printf_verbose(
@@ -3131,7 +3161,11 @@ void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restric
             break;
           }
 
-          NM_LU_solve(Jac, rhs, 1);
+          if (NM_LU_solve(Jac, rhs, 1)) { /* unchecked before 2026-12-28 */
+            numerics_printf_verbose(0, "---- GRFC3D - IPM - the linear solver failed");
+            jacobian_is_nan = 1; /* stops the iterations (hasNotConverged = 2) */
+            break;
+          }
 
           NM_gemv(1.0, Jac, rhs, -1.0, rhs_save);
           residu_LS1_m = (double)dnrm2l(m, rhs_save);
@@ -3241,7 +3275,11 @@ void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restric
               SICONOS_FRICTION_3D_IPM_IPARAM_REFINEMENT_YES) {
             nRefine = NM_LU_refine(Jac, rhs, 1e-10, max_iter, &residu_refine);
           } else {
-            NM_LU_solve(Jac, rhs, 1);
+            if (NM_LU_solve(Jac, rhs, 1)) { /* unchecked before 2026-12-28 */
+              numerics_printf_verbose(0, "---- GRFC3D - IPM - the linear solver failed");
+              jacobian_is_nan = 1; /* stops the iterations (hasNotConverged = 2) */
+              break;
+            }
           }
 
           NM_gemv(1.0, Jac, rhs, -1.0, rhs_save);
@@ -3369,7 +3407,11 @@ void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restric
             break;
           }
 
-          NM_LDLT_solve(Jac, rhs, 1);
+          if (NM_LDLT_solve(Jac, rhs, 1)) { /* unchecked before 2026-12-28 */
+            numerics_printf_verbose(0, "---- GRFC3D - IPM - the linear solver failed");
+            jacobian_is_nan = 1; /* stops the iterations (hasNotConverged = 2) */
+            break;
+          }
 
           NM_gemv(1.0, Jac, rhs, -1.0, rhs_save);
           residu_LS1_m = (double)dnrm2l(m, rhs_save);
@@ -3558,8 +3600,11 @@ void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restric
               SICONOS_FRICTION_3D_IPM_IPARAM_REFINEMENT_YES) {
             NV_copy(m + nd + n_dplus1, rhs, rhs_save);
             NM_LDLT_refine(Jac, rhs, rhs_save, 1, tol, 10, 0);
-          } else
-            NM_LDLT_solve(Jac, rhs, 1);
+          } else if (NM_LDLT_solve(Jac, rhs, 1)) { /* unchecked before 2026-12-28 */
+            numerics_printf_verbose(0, "---- GRFC3D - IPM - the linear solver failed");
+            jacobian_is_nan = 1; /* stops the iterations (hasNotConverged = 2) */
+            break;
+          }
 
           NM_gemv(1.0, Jac, rhs, -1.0, rhs_save);
           residu_LS2_m = (double)dnrm2l(m, rhs_save);
@@ -3690,7 +3735,11 @@ void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restric
             break;
           }
 
-          NM_LDLT_solve(Jac, rhs, 1);
+          if (NM_LDLT_solve(Jac, rhs, 1)) { /* unchecked before 2026-12-28 */
+            numerics_printf_verbose(0, "---- GRFC3D - IPM - the linear solver failed");
+            jacobian_is_nan = 1; /* stops the iterations (hasNotConverged = 2) */
+            break;
+          }
 
           NM_gemv(1.0, Jac, rhs, -1.0, rhs_save);
           residu_LS1_m = (double)dnrm2l(m, rhs_save);
@@ -3911,8 +3960,11 @@ void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restric
             NV_copy(m + nd + n_dplus1, rhs, rhs_TMP);
             NM_LDLT_refine(Jac, rhs, rhs_TMP, 1, 1e-12, 10, 0);
             free(rhs_TMP);
-          } else
-            NM_LDLT_solve(Jac, rhs, 1);
+          } else if (NM_LDLT_solve(Jac, rhs, 1)) { /* unchecked before 2026-12-28 */
+            numerics_printf_verbose(0, "---- GRFC3D - IPM - the linear solver failed");
+            jacobian_is_nan = 1; /* stops the iterations (hasNotConverged = 2) */
+            break;
+          }
 
           NM_gemv(1.0, Jac, rhs, -1.0, rhs_save);
           residu_LS2_m = (double)dnrm2l(m, rhs_save);
@@ -4048,7 +4100,11 @@ void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restric
             break;
           }
 
-          NM_LDLT_solve(Jac, rhs, 1);
+          if (NM_LDLT_solve(Jac, rhs, 1)) { /* unchecked before 2026-12-28 */
+            numerics_printf_verbose(0, "---- GRFC3D - IPM - the linear solver failed");
+            jacobian_is_nan = 1; /* stops the iterations (hasNotConverged = 2) */
+            break;
+          }
 
           NM_gemv(1.0, Jac, rhs, -1.0, rhs_save);
           residu_LS1_m = (double)dnrm2l(m, rhs_save);
@@ -4283,8 +4339,11 @@ void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restric
             NM_LDLT_refine(Jac, rhs, rhs_save, 1, tol, 10, 0);
           }
 
-          else
-            NM_LDLT_solve(Jac, rhs, 1);
+          else if (NM_LDLT_solve(Jac, rhs, 1)) { /* unchecked before 2026-12-28 */
+            numerics_printf_verbose(0, "---- GRFC3D - IPM - the linear solver failed");
+            jacobian_is_nan = 1; /* stops the iterations (hasNotConverged = 2) */
+            break;
+          }
 
           // if (NV_isnan(rhs, m + nd)) printf("(2nd sys) NaN in RHS after solving, i = %zu\n",
           // iteration);
@@ -4479,7 +4538,11 @@ void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restric
             break;
           }
 
-          NM_LDLT_solve(Jac, rhs, 1);
+          if (NM_LDLT_solve(Jac, rhs, 1)) { /* unchecked before 2026-12-28 */
+            numerics_printf_verbose(0, "---- GRFC3D - IPM - the linear solver failed");
+            jacobian_is_nan = 1; /* stops the iterations (hasNotConverged = 2) */
+            break;
+          }
 
           NM_gemv(1.0, Jac, rhs, -1.0, rhs_save);
           residu_LS1_m = (double)dnrm2l(m, rhs_save);
@@ -4766,8 +4829,11 @@ void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restric
             NM_LDLT_refine(Jac, rhs, rhs_save, 1, tol, 10, 0);
           }
 
-          else
-            NM_LDLT_solve(Jac, rhs, 1);
+          else if (NM_LDLT_solve(Jac, rhs, 1)) { /* unchecked before 2026-12-28 */
+            numerics_printf_verbose(0, "---- GRFC3D - IPM - the linear solver failed");
+            jacobian_is_nan = 1; /* stops the iterations (hasNotConverged = 2) */
+            break;
+          }
 
           NM_gemv(1.0, Jac, rhs, -1.0, rhs_save);
           residu_LS2_m = (double)dnrm2l(m, rhs_save);
@@ -4914,7 +4980,11 @@ void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restric
           }
 
           // NM_Cholesky_solve(Jac, rhs, 1);
-          NM_LDLT_solve(Jac, rhs, 1);
+          if (NM_LDLT_solve(Jac, rhs, 1)) { /* unchecked before 2026-12-28 */
+            numerics_printf_verbose(0, "---- GRFC3D - IPM - the linear solver failed");
+            jacobian_is_nan = 1; /* stops the iterations (hasNotConverged = 2) */
+            break;
+          }
 
           NM_gemv(1.0, Jac, rhs, -1.0, rhs_save);
           residu_LS1_nd = (double)dnrm2l(nd, rhs_save);
@@ -5092,7 +5162,11 @@ void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restric
           }
 
           // NM_Cholesky_solve(Jac, rhs, 1);
-          NM_LDLT_solve(Jac, rhs, 1);
+          if (NM_LDLT_solve(Jac, rhs, 1)) { /* unchecked before 2026-12-28 */
+            numerics_printf_verbose(0, "---- GRFC3D - IPM - the linear solver failed");
+            jacobian_is_nan = 1; /* stops the iterations (hasNotConverged = 2) */
+            break;
+          }
 
           NM_gemv(1.0, Jac, rhs, -1.0, rhs_save);
           residu_LS2_nd = (double)dnrm2l(nd, rhs_save);
@@ -5224,7 +5298,11 @@ void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restric
           }
 
           // NM_Cholesky_solve(Jac, rhs, 1);
-          NM_LDLT_solve(Jac, rhs, 1);
+          if (NM_LDLT_solve(Jac, rhs, 1)) { /* unchecked before 2026-12-28 */
+            numerics_printf_verbose(0, "---- GRFC3D - IPM - the linear solver failed");
+            jacobian_is_nan = 1; /* stops the iterations (hasNotConverged = 2) */
+            break;
+          }
 
           NM_gemv(1.0, Jac, rhs, -1.0, rhs_save);
           residu_LS1_nd = (double)dnrm2l(nd, rhs_save);
@@ -5416,7 +5494,11 @@ void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restric
           }
 
           // NM_Cholesky_solve(Jac, rhs, 1);
-          NM_LDLT_solve(Jac, rhs, 1);
+          if (NM_LDLT_solve(Jac, rhs, 1)) { /* unchecked before 2026-12-28 */
+            numerics_printf_verbose(0, "---- GRFC3D - IPM - the linear solver failed");
+            jacobian_is_nan = 1; /* stops the iterations (hasNotConverged = 2) */
+            break;
+          }
 
           NM_gemv(1.0, Jac, rhs, -1.0, rhs_save);
           residu_LS2_nd = (double)dnrm2l(nd, rhs_save);
@@ -5654,15 +5736,23 @@ void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restric
   }  // end while (refinement_after)
 
   /* -------------------------- Return to original variables -------------------------- */
-  // TO DO: If we need this point, plz uncomment
-  // NM_gemv(1.0, P_mu_inv, velocity, 0.0, data->original_point->velocity);
-  // NM_gemv(1.0, P_mu, reaction, 0.0, data->original_point->reaction);
-  // NV_copy(m, globalVelocity, data->original_point->globalVelocity);
+  /* reaction P_mu r and velocity u = H^T v + b of the user's problem (the scaled variables of
+     the IPM were returned before 2026-12-28); dparam[SICONOS_DPARAM_RESIDU] is the error of
+     the original problem (the scaled IPM residual before) */
+  if (hasNotConverged || !isfinite(original_error))
+    original_error =
+        grfc3d_ipm_original_error(problem, P_mu, reaction, globalVelocity, tol, error_options,
+                                  problem_is_not_convex, error_r, error_u);
+  NM_gemv(1.0, P_mu, reaction, 0.0, error_r);
+  NV_copy(nd, error_r, reaction);
+  NV_copy(nd, problem->b, velocity);
+  NM_gemv(1.0, H_origin, globalVelocity, 1.0, velocity);
+  free(error_r);
+  gfc3d_ipm_error_options_free(error_options, options);
 
-  // options->dparam[SICONOS_DPARAM_RESIDU] = full_error; //NV_max(error, 4);
-  options->dparam[SICONOS_DPARAM_RESIDU] =
-      fmax(pinfeas, fmax(dinfeas, fmin(udotr, proj_error)));
+  options->dparam[SICONOS_DPARAM_RESIDU] = original_error;
   options->iparam[SICONOS_IPARAM_ITER_DONE] = iteration;
+  if (hasNotConverged == 0 && !(original_error <= tol)) hasNotConverged = 1;
 
   /* writing data in a Matlab file */
   // if (options->iparam[SICONOS_FRICTION_3D_IPM_IPARAM_ITERATES_MATLAB_FILE])
@@ -5723,6 +5813,8 @@ void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restric
   if (identity) {
     identity = NM_free(identity);
   }
+  if (M_sparse_copy) M_sparse_copy = NM_free(M_sparse_copy);
+  if (M_sym) M_sym = NM_free(M_sym);
 
   options->dparam[SICONOS_FRICTION_3D_IPM_DPARAM_PROJECTION_ERROR] = proj_error;
 

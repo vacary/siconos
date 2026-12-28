@@ -677,7 +677,21 @@ GlobalRollingFrictionContactProblem* globalRollingFrictionContact_fclib_read(
     return NULL;
   }
 
-  return from_fclib_global_rolling(fclib_problem);
+  GlobalRollingFrictionContactProblem* grfc3d = from_fclib_global_rolling(fclib_problem);
+
+  /* as globalFrictionContact_fclib_read: the problem keeps these arrays, the rest of
+     fclib_problem is deleted (it leaked before 2026-12-28) */
+  fclib_problem->f = NULL;
+  fclib_problem->w = NULL;
+  fclib_problem->mu = NULL;
+  fclib_problem->mu_r = NULL;
+  fclib_problem->M->x = NULL;
+  fclib_problem->H->x = NULL;
+  if (fclib_problem->G) fclib_problem->G->x = NULL;
+  fclib_delete_global_rolling(fclib_problem);
+  free(fclib_problem);
+
+  return grfc3d;
 }
 
 int globalRollingFrictionContact_fclib_write(GlobalRollingFrictionContactProblem* problem,

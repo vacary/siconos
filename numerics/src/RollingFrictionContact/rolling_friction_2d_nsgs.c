@@ -30,6 +30,7 @@
 #include "rolling_friction_2d_projection.h"           // for rolling_friction_3d_projectio...
 #include "siconos_debug.h"                            // for DEBUG_PRINTF, DEBUG_BEGIN
 #include "solver_registry.h"
+#include "tolerance_manager.h"  // for ToleranceManager
 
 // #define FCLIB_OUTPUT
 
@@ -113,7 +114,7 @@ int rolling_friction_2d_nsgs_initialize_local_solver(
 
 static int* alloc_shuffled_contacts(RollingFrictionContactProblem* problem,
                                     SolverOptions* options) {
-  int* scontacts = 0;
+  int* scontacts = NULL;
   int nc = problem->numberOfContacts;
   if (options->iparam[SICONOS_FRICTION_3D_NSGS_SHUFFLE] ==
           SICONOS_FRICTION_3D_NSGS_SHUFFLE_TRUE ||
@@ -132,66 +133,59 @@ static int* alloc_shuffled_contacts(RollingFrictionContactProblem* problem,
   return scontacts;
 }
 
+static int* alloc_freezing_contacts(RollingFrictionContactProblem* problem,
+                                    SolverOptions* options) {
+  int* fcontacts = NULL;
+  int nc = problem->numberOfContacts;
+  if (options->iparam[SICONOS_FRICTION_3D_NSGS_FREEZING_CONTACT] > 0)
+    fcontacts = (int*)calloc((size_t)nc, sizeof(int));
+  return fcontacts;
+}
+
 static int solve_local_reaction(RollingUpdatePtr update_localproblem,
                                 RollingSolverPtr local_solver, int contact,
                                 RollingFrictionContactProblem* problem,
                                 RollingFrictionContactProblem* localproblem, double* reaction,
-                                SolverOptions* localsolver_options, double localreaction[3]) {
-  (*update_localproblem)(contact, problem, localproblem, reaction, localsolver_options);
+                                SolverOptions* local_opts, double r_local[3]) {
+  (*update_localproblem)(contact, problem, localproblem, reaction, local_opts);
 
-  localsolver_options->iparam[SICONOS_FRICTION_3D_CURRENT_CONTACT_NUMBER] = contact;
+  local_opts->iparam[SICONOS_FRICTION_3D_CURRENT_CONTACT_NUMBER] = contact;
 
-  localreaction[0] = reaction[contact * 3 + 0];
-  localreaction[1] = reaction[contact * 3 + 1];
-  localreaction[2] = reaction[contact * 3 + 2];
+  NV_copy(3, &reaction[contact * 3], r_local);
 
-  return (*local_solver)(localproblem, localreaction, localsolver_options);
-}
-
-static void perform_relaxation(double localreaction[3], double* oldreaction, double omega) {
-  localreaction[0] = omega * localreaction[0] + (1.0 - omega) * oldreaction[0];
-  localreaction[1] = omega * localreaction[1] + (1.0 - omega) * oldreaction[1];
-  localreaction[2] = omega * localreaction[2] + (1.0 - omega) * oldreaction[2];
-}
-
-static void accumulate_light_error_sum(double* light_error_sum, double localreaction[3],
-                                       double* oldreaction) {
-  *light_error_sum +=
-      (pow(oldreaction[0] - localreaction[0], 2) + pow(oldreaction[1] - localreaction[1], 2) +
-       pow(oldreaction[2] - localreaction[2], 2));
+  return (*local_solver)(localproblem, r_local, local_opts);
 }
 
 static void accept_local_reaction_filtered(RollingFrictionContactProblem* localproblem,
-                                           SolverOptions* localsolver_options, int contact,
-                                           int iter, double* reaction,
-                                           double localreaction[3]) {
-  if (isnan(SOLVER_RESIDUAL(localsolver_options)) ||
-      isinf(SOLVER_RESIDUAL(localsolver_options)) ||
-      SOLVER_RESIDUAL(localsolver_options) > 1.0) {
+                                           SolverOptions* local_opts, int contact, int iter,
+                                           double* reaction, double r_local[3]) {
+  if (isnan(SOLVER_RESIDUAL(local_opts)) || isinf(SOLVER_RESIDUAL(local_opts)) ||
+      SOLVER_RESIDUAL(local_opts) > 1.0) {
     DEBUG_EXPR(rollingFrictionContact_display(localproblem));
     DEBUG_PRINTF(
         "Discard local reaction for contact %i at iteration %i "
         "with local_error = %e\n",
-        contact, iter, SOLVER_RESIDUAL(localsolver_options));
+        contact, iter, SOLVER_RESIDUAL(local_opts));
 
     numerics_printf(
         "Discard local reaction for contact %i at iteration %i "
         "with local_error = %e",
-        contact, iter, SOLVER_RESIDUAL(localsolver_options));
+        contact, iter, SOLVER_RESIDUAL(local_opts));
   } else
-    NV_memcpy(&reaction[contact * 3], localreaction, 3);
+    NV_memcpy(&reaction[contact * 3], r_local, 3);
 }
 
 static void accept_local_reaction_unconditionally(int contact, double* reaction,
-                                                  double localreaction[3]) {
-  NV_memcpy(&reaction[contact * 3], localreaction, 3);
+                                                  double r_local[3]) {
+  NV_memcpy(&reaction[contact * 3], r_local, 3);
 }
 
-static double calculate_light_error(double light_error_sum, int nc, double* reaction) {
+static double calculate_light_error(double light_error_sum, int nc, double* reaction,
+                                    double* norm_r) {
   DEBUG_BEGIN("calculate_light_error(...)\n");
   double error = sqrt(light_error_sum);
-  double norm_r = NV_nrm2((nc * 3), reaction);
-  if (fabs(norm_r) > DBL_EPSILON) error /= norm_r;
+  *norm_r = NV_nrm2(nc * 3, reaction);
+  if (fabs(*norm_r) > DBL_EPSILON) error /= (*norm_r);
   DEBUG_PRINTF("error = %f\n", error);
   DEBUG_END("calculate_light_error(...)\n");
   return error;
@@ -245,71 +239,30 @@ static double calculate_full_error_final(RollingFrictionContactProblem* problem,
   return absolute_error;
 }
 
-static int determine_convergence(double error, double tolerance, int iter,
-                                 SolverOptions* options) {
-  int hasNotConverged = 1;
-  if (error < tolerance) {
-    hasNotConverged = 0;
+/* Convergence test on the incremental error (below the working tolerance), then on the full
+ * error, with the adaptation of the working tolerance or of the local tolerance by the
+ * ToleranceManager (utils/tolerance_manager.h), as fc3d_nsgs.
+ * \return 0 if converged, 1 otherwise */
+static int check_convergence_with_adaptation(RollingFrictionContactProblem* problem,
+                                             SolverOptions* options,
+                                             RollingComputeErrorPtr computeError,
+                                             double* reaction, double* velocity,
+                                             ToleranceManager* tm, double norm_q,
+                                             double incr_error, double* full_error) {
+  if (incr_error >= tm->working_tolerance) return 1;
+
+  *full_error = calculate_full_error_final(problem, options, computeError, reaction, velocity,
+                                           SOLVER_TOL(options), norm_q);
+  SolverOptions* local_opts =
+      (options->numberOfInternalSolvers > 0) ? options->internalSolvers[0] : NULL;
+  int not_converged =
+      tolerance_manager_check_convergence(tm, local_opts, *full_error, incr_error, verbose);
+  if (not_converged == 0)
     numerics_printf(
-        "--------------- RFC2D - NSGS - Iteration %i "
-        "Residual = %14.7e < %7.3e\n",
-        iter, error, tolerance);
-  } else {
-    numerics_printf(
-        "--------------- RFC2D - NSGS - Iteration %i "
-        "Residual = %14.7e > %7.3e\n",
-        iter, error, tolerance);
-  }
-  return hasNotConverged;
-}
-
-static int determine_convergence_with_full_final(RollingFrictionContactProblem* problem,
-                                                 SolverOptions* options,
-                                                 RollingComputeErrorPtr computeError,
-                                                 double* reaction, double* velocity,
-                                                 double* tolerance, double norm_q,
-                                                 double error, int iter) {
-  int hasNotConverged = 1;
-  if (error < *tolerance) {
-    hasNotConverged = 0;
-    numerics_printf("---- RFC2D - NSGS - | %3d | %14.7e | %7.3e |", iter, error, *tolerance);
-
-    double absolute_error = calculate_full_error_final(
-        problem, options, computeError, reaction, velocity, SOLVER_TOL(options), norm_q);
-    if (absolute_error > SOLVER_TOL(options)) {
-      if (error < DBL_EPSILON) {
-        /* in this case, the relative error is very small
-           (meaning that the nsgs loop does not
-           improve accuracy).
-           We try to tighten the local solver tolerance */
-        SET_LOCAL_SOLVER_TOL(
-            options->internalSolvers[0],
-            fmax(LOCAL_SOLVER_TOL(options->internalSolvers[0]) / 100., DBL_EPSILON * 1e-6));
-        numerics_printf(
-            "------- RFC2D - NSGS - We modify the local solver tolerance precision to reach "
-            "accuracy to %e",
-            LOCAL_SOLVER_TOL(options->internalSolvers[0]));
-
-      } else {
-        *tolerance = error / absolute_error * SOLVER_TOL(options);
-        assert(*tolerance > 0.0 && "tolerance has to be positive");
-        numerics_printf(
-            "------- RFC2D - NSGS - We modify the required incremental precision to reach "
-            "accuracy to %e",
-            *tolerance);
-      }
-      hasNotConverged = 1;
-    } else {
-      numerics_printf(
-          "------- RFC2D - NSGS - The incremental precision is sufficient to reach accuracy "
-          "to %e",
-          *tolerance);
-    }
-
-  } else {
-    numerics_printf("---- RFC2D - NSGS - | %3d | %14.7e | %7.3e |", iter, error, *tolerance);
-  }
-  return hasNotConverged;
+        "------- RFC2D - NSGS - The incremental precision is sufficient to reach accuracy "
+        "to %e",
+        tm->working_tolerance);
+  return not_converged;
 }
 
 static void stats_iteration_callback(RollingFrictionContactProblem* problem,
@@ -317,18 +270,13 @@ static void stats_iteration_callback(RollingFrictionContactProblem* problem,
                                      double* velocity, double error) {
   if (options->callback) {
     options->callback->collectStatsIteration(options->callback->env,
-                                             (size_t)(problem->numberOfContacts * 3), reaction,
+                                             (size_t)problem->numberOfContacts * 3, reaction,
                                              velocity, error, NULL);
   }
 }
 
 void rolling_friction_2d_nsgs(RollingFrictionContactProblem* problem, double* reaction,
                               double* velocity, int* info, SolverOptions* options) {
-  /* problem->mu_r[0]=0.1; */
-  /* problem->mu[0]=1.0; */
-
-  /* verbose=1; */
-  /* int and double parameters */
   int* iparam = options->iparam;
   double* dparam = options->dparam;
 
@@ -338,28 +286,10 @@ void rolling_friction_2d_nsgs(RollingFrictionContactProblem* problem, double* re
   /* Maximum number of iterations */
   int itermax = SOLVER_MAX_ITER(options);
 
-  /* Tolerance */
-  double tolerance = SOLVER_TOL(options);
-  double local_tolerance_save = LOCAL_SOLVER_TOL(options->internalSolvers[0]);
-  double norm_q = NV_nrm2((nc * 3), problem->q);
+  double norm_q = NV_nrm2(nc * 3, problem->q);
   double omega = dparam[SICONOS_FRICTION_3D_NSGS_RELAXATION_VALUE];
 
-  RollingSolverPtr local_solver = NULL;
-  RollingUpdatePtr update_localproblem = NULL;
-  RollingFreeSolverNSGSPtr freeSolver = NULL;
-  RollingComputeErrorPtr computeError = NULL;
-
-  RollingFrictionContactProblem* localproblem;
-  double localreaction[3];
-
-  /*****  NSGS Iterations *****/
-  int iter = 0;      /* Current iteration number */
-  double error = 1.; /* Current error */
-  int hasNotConverged = 1;
-  int contact; /* Number of the current row of blocks in M */
-  int* scontacts = NULL;
-
-  /* Solver initialization continues below */
+  double norm_r[] = {1e24};
 
   if (options->numberOfInternalSolvers < 1) {
     *info = numerics_error("rolling_friction_2d_nsgs",
@@ -367,20 +297,7 @@ void rolling_friction_2d_nsgs(RollingFrictionContactProblem* problem, double* re
                            "options[0].numberOfInternalSolvers should be >= 1");
     return;
   }
-  SolverOptions* localsolver_options = options->internalSolvers[0];
-  /* the local solvers compute their residual only if the filter reads it */
-  natural_map_error_request_local_residual(
-      localsolver_options, iparam[SICONOS_FRICTION_3D_NSGS_FILTER_LOCAL_SOLUTION] ==
-                               SICONOS_FRICTION_3D_NSGS_FILTER_LOCAL_SOLUTION_TRUE);
-
-  /*****  Initialize various solver options *****/
-  localproblem = rolling_friction_2d_local_problem_allocate(problem);
-
-  rolling_friction_2d_nsgs_initialize_local_solver(
-      &local_solver, &update_localproblem, (RollingFreeSolverNSGSPtr*)&freeSolver,
-      &computeError, problem, localproblem, options);
-
-  scontacts = alloc_shuffled_contacts(problem, options);
+  SolverOptions* local_opts = options->internalSolvers[0];
 
   /*****  Check solver options *****/
   if (!(iparam[SICONOS_FRICTION_3D_NSGS_SHUFFLE] == SICONOS_FRICTION_3D_NSGS_SHUFFLE_FALSE ||
@@ -413,7 +330,65 @@ void rolling_friction_2d_nsgs(RollingFrictionContactProblem* problem, double* re
     return;
   }
 
+  /* working tolerance (adapted when the incremental error is met but not the full one) and
+     local tolerance restored at the end (utils/tolerance_manager.h) */
+  ToleranceManager tol_manager;
+  tolerance_manager_init(&tol_manager, SOLVER_TOL(options), local_opts);
+
+  RollingSolverPtr local_solver = NULL;
+  RollingUpdatePtr update_localproblem = NULL;
+  RollingFreeSolverNSGSPtr freeSolver = NULL;
+  RollingComputeErrorPtr computeError = NULL;
+
+  double r_local[3];
+
   /*****  NSGS Iterations *****/
+  int iter = 0; /* Current iteration number */
+  /* incremental error: 1 at the first sweep, as before 2026-12-28 (it drives the ADAPTIVE
+     local tolerance), full error: INFINITY until computed */
+  double incr_error = 1.;
+  double full_error = INFINITY;
+  int hasNotConverged = 1;
+  int contact; /* Number of the current row of blocks in M */
+  int frozen_contact = 0;
+
+  /*****  Initialize various solver options *****/
+  RollingFrictionContactProblem* localproblem =
+      rolling_friction_2d_local_problem_allocate(problem);
+
+  rolling_friction_2d_nsgs_initialize_local_solver(
+      &local_solver, &update_localproblem, (RollingFreeSolverNSGSPtr*)&freeSolver,
+      &computeError, problem, localproblem, options);
+
+  /* the shuffled order was never allocated before 2026-12-28 (SHUFFLE_TRUE dereferenced NULL)
+   */
+  int* scontacts = alloc_shuffled_contacts(problem, options);
+  int* freeze_contacts = alloc_freezing_contacts(problem, options);
+
+  /* short cuts on the options */
+  int with_freezing_contact = iparam[SICONOS_FRICTION_3D_NSGS_FREEZING_CONTACT] > 0;
+  const int with_shuffle =
+      iparam[SICONOS_FRICTION_3D_NSGS_SHUFFLE] == SICONOS_FRICTION_3D_NSGS_SHUFFLE_TRUE ||
+      iparam[SICONOS_FRICTION_3D_NSGS_SHUFFLE] ==
+          SICONOS_FRICTION_3D_NSGS_SHUFFLE_TRUE_EACH_LOOP;
+  const int with_shuffle_each_loop = iparam[SICONOS_FRICTION_3D_NSGS_SHUFFLE] ==
+                                     SICONOS_FRICTION_3D_NSGS_SHUFFLE_TRUE_EACH_LOOP;
+  const int with_relaxation =
+      iparam[SICONOS_FRICTION_3D_NSGS_RELAXATION] == SICONOS_FRICTION_3D_NSGS_RELAXATION_TRUE;
+  const int with_filter_local_solution =
+      iparam[SICONOS_FRICTION_3D_NSGS_FILTER_LOCAL_SOLUTION] ==
+      SICONOS_FRICTION_3D_NSGS_FILTER_LOCAL_SOLUTION_TRUE;
+  const int with_error_evaluation_light =
+      iparam[SICONOS_FRICTION_3D_IPARAM_ERROR_EVALUATION] ==
+      SICONOS_FRICTION_3D_NSGS_ERROR_EVALUATION_LIGHT;
+  const int with_error_evaluation_light_with_full_final =
+      iparam[SICONOS_FRICTION_3D_IPARAM_ERROR_EVALUATION] ==
+      SICONOS_FRICTION_3D_NSGS_ERROR_EVALUATION_LIGHT_WITH_FULL_FINAL;
+  const int with_error_evaluation_full = iparam[SICONOS_FRICTION_3D_IPARAM_ERROR_EVALUATION] ==
+                                         SICONOS_FRICTION_3D_NSGS_ERROR_EVALUATION_FULL;
+
+  /* the local solvers compute their residual only if the filter reads it */
+  natural_map_error_request_local_residual(local_opts, with_filter_local_solution);
 
   /* loose local solves (local tolerance driven by NSGS): scheduled full-error checks, and the
      s_min of the local errors from the global evaluations (nsgs_utils.h, natural_map_error.h,
@@ -422,159 +397,140 @@ void rolling_friction_2d_nsgs(RollingFrictionContactProblem* problem, double* re
       iparam[SICONOS_FRICTION_3D_IPARAM_INTERNAL_ERROR_STRATEGY] !=
       SICONOS_FRICTION_3D_INTERNAL_ERROR_STRATEGY_GIVEN_VALUE;
   NSGSFullCheckSchedule full_check = nsgs_full_check_schedule_init();
-  const double local_smin_original = natural_map_error_local_smin(localsolver_options);
-  double local_tolerance_cap = DBL_MAX;
+  const double local_smin_original = natural_map_error_local_smin(local_opts);
   natural_map_error_cache_begin(options);
+  double local_tolerance_cap = DBL_MAX;
 
-  /* A special case for the most common options (should correspond
-   * with mechanics_run.py **/
-  if (iparam[SICONOS_FRICTION_3D_NSGS_SHUFFLE] == SICONOS_FRICTION_3D_NSGS_SHUFFLE_FALSE &&
-      iparam[SICONOS_FRICTION_3D_NSGS_SHUFFLE] == SICONOS_FRICTION_3D_NSGS_RELAXATION_FALSE &&
-      iparam[SICONOS_FRICTION_3D_NSGS_FILTER_LOCAL_SOLUTION] ==
-          SICONOS_FRICTION_3D_NSGS_FILTER_LOCAL_SOLUTION_TRUE &&
-      iparam[SICONOS_FRICTION_3D_IPARAM_ERROR_EVALUATION] ==
-          SICONOS_FRICTION_3D_NSGS_ERROR_EVALUATION_LIGHT) {
-    while ((iter < itermax) && (hasNotConverged > 0)) {
-      ++iter;
-      double light_error_sum = 0.0;
+  double* light_error_2 = NV_calloc(nc);
 
-      rolling_friction_2d_set_internalsolver_tolerance(problem, options, localsolver_options,
-                                                       error);
-      if (with_full_check_schedule)
-        nsgs_local_tolerance_cap(&local_tolerance_cap, localsolver_options);
-      natural_map_error_pass_local_smin(options, localsolver_options);
+  /* One loop for all the options (the special loop of the most common options is gone, as in
+     fc3d_nsgs: it did the same operations). */
+  while ((iter < itermax) && (hasNotConverged > 0)) {
+    ++iter;
+    double light_error_sum = 0.0;
 
-      for (int i = 0; i < nc; ++i) {
+    rolling_friction_2d_set_internalsolver_tolerance(problem, options, local_opts, incr_error);
+    if (with_full_check_schedule) nsgs_local_tolerance_cap(&local_tolerance_cap, local_opts);
+    natural_map_error_pass_local_smin(options, local_opts);
+
+    /* freezing: a contact whose increment is below tol^2 / (1000 nc^2) times its squared
+       reaction, or whose squared reaction is below |r|^2 / (1000 nc^2), is skipped for
+       iparam[FREEZING_CONTACT] sweeps (5238f2619; in double: the int product nc * nc * 1000
+       overflows from 1466 contacts, 5fedb3f0d) */
+    const double criteria_scale = 1000.0 * (double)nc * (double)nc;
+    const double tmp_criteria1 =
+        tol_manager.working_tolerance * tol_manager.working_tolerance / criteria_scale;
+    const double tmp_criteria2 = *norm_r * *norm_r / criteria_scale;
+    int number_of_freezed_contact =
+        nsgs_check_freezing_reset(freeze_contacts, nc, with_freezing_contact);
+    numerics_printf_verbose(2, "Number of freezed contacts  = %i", number_of_freezed_contact);
+
+    for (int i = 0; i < nc; ++i) {
+      if (with_shuffle) {
+        if (with_shuffle_each_loop) int_shuffle(scontacts, nc);
+        contact = scontacts[i];
+      } else
         contact = i;
 
-        solve_local_reaction(update_localproblem, local_solver, contact, problem, localproblem,
-                             reaction, localsolver_options, localreaction);
-
-        accumulate_light_error_sum(&light_error_sum, localreaction, &reaction[contact * 3]);
-
-        /* #if 0 */
-        accept_local_reaction_filtered(localproblem, localsolver_options, contact, iter,
-                                       reaction, localreaction);
+      if (with_freezing_contact && freeze_contacts[contact] > 0) {
+        /* we skip frozen contacts */
+        freeze_contacts[contact] -= 1;
+        light_error_sum += light_error_2[contact];
+        continue;
       }
 
-      error = calculate_light_error(light_error_sum, nc, reaction);
+      solve_local_reaction(update_localproblem, local_solver, contact, problem, localproblem,
+                           reaction, local_opts, r_local);
 
-      hasNotConverged = determine_convergence(error, tolerance, iter, options);
+      if (with_relaxation) nsgs_relaxation(r_local, &reaction[contact * 3], 3, omega);
 
-      stats_iteration_callback(problem, options, reaction, velocity, error);
+      light_error_2[contact] = nsgs_light_error_squared(r_local, &reaction[contact * 3], 3);
+      light_error_sum += light_error_2[contact];
+
+      if (with_freezing_contact && iter >= 10) {
+        double squared_norm_localreaction = nsgs_squared_norm(r_local, 3);
+        int relative_convergence_criteria =
+            light_error_2[contact] <= tmp_criteria1 * squared_norm_localreaction;
+        int small_reaction_criteria = squared_norm_localreaction <= tmp_criteria2;
+        nsgs_update_freeze_counter(freeze_contacts, contact,
+                                   iparam[SICONOS_FRICTION_3D_NSGS_FREEZING_CONTACT],
+                                   relative_convergence_criteria || small_reaction_criteria);
+      }
+
+      if (with_filter_local_solution)
+        accept_local_reaction_filtered(localproblem, local_opts, contact, iter, reaction,
+                                       r_local);
+      else
+        accept_local_reaction_unconditionally(contact, reaction, r_local);
     }
-  }
 
-  /* All other cases, we put all the ifs inline.. otherwise, too many
-   * variations to have dedicated loops, but add more if there are
-   * common cases to avoid checking booleans on every iteration. **/
-  else {
-    while ((iter < itermax) && (hasNotConverged > 0)) {
-      ++iter;
-      double light_error_sum = 0.0;
-      rolling_friction_2d_set_internalsolver_tolerance(problem, options, localsolver_options,
-                                                       error);
-      if (with_full_check_schedule)
-        nsgs_local_tolerance_cap(&local_tolerance_cap, localsolver_options);
-      natural_map_error_pass_local_smin(options, localsolver_options);
-
-      for (int i = 0; i < nc; ++i) {
-        if (iparam[SICONOS_FRICTION_3D_NSGS_SHUFFLE] ==
-                SICONOS_FRICTION_3D_NSGS_SHUFFLE_TRUE ||
-            iparam[SICONOS_FRICTION_3D_NSGS_SHUFFLE] ==
-                SICONOS_FRICTION_3D_NSGS_SHUFFLE_TRUE_EACH_LOOP) {
-          if (iparam[SICONOS_FRICTION_3D_NSGS_SHUFFLE] ==
-              SICONOS_FRICTION_3D_NSGS_SHUFFLE_TRUE_EACH_LOOP)
-            int_shuffle(scontacts, nc);
-          contact = scontacts[i];
-        } else
-          contact = i;
-
-        solve_local_reaction(update_localproblem, local_solver, contact, problem, localproblem,
-                             reaction, localsolver_options, localreaction);
-
-        if (iparam[SICONOS_FRICTION_3D_NSGS_RELAXATION] ==
-            SICONOS_FRICTION_3D_NSGS_RELAXATION_TRUE)
-          perform_relaxation(localreaction, &reaction[contact * 3], omega);
-
-        accumulate_light_error_sum(&light_error_sum, localreaction, &reaction[contact * 3]);
-
-        /* int test =100; */
-        /* if (contact == test) */
-        /* { */
-        /*   printf("reaction[%i] = %16.8e\t",3*contact-1,reaction[3*contact]); */
-        /*   printf("localreaction[%i] = %16.8e\n",2,localreaction[0]); */
-        /* } */
-
-        if (iparam[SICONOS_FRICTION_3D_NSGS_FILTER_LOCAL_SOLUTION] ==
-            SICONOS_FRICTION_3D_NSGS_FILTER_LOCAL_SOLUTION_TRUE)
-          accept_local_reaction_filtered(localproblem, localsolver_options, contact, iter,
-                                         reaction, localreaction);
-        else
-          accept_local_reaction_unconditionally(contact, reaction, localreaction);
-      }
-
-      if (iparam[SICONOS_FRICTION_3D_IPARAM_ERROR_EVALUATION] ==
-          SICONOS_FRICTION_3D_NSGS_ERROR_EVALUATION_LIGHT) {
-        error = calculate_light_error(light_error_sum, nc, reaction);
-        hasNotConverged = determine_convergence(error, tolerance, iter, options);
-      } else if (iparam[SICONOS_FRICTION_3D_IPARAM_ERROR_EVALUATION] ==
-                 SICONOS_FRICTION_3D_NSGS_ERROR_EVALUATION_LIGHT_WITH_FULL_FINAL) {
-        error = calculate_light_error(light_error_sum, nc, reaction);
-        if (with_full_check_schedule && error >= tolerance &&
-            nsgs_full_check_due(&full_check, iter)) {
-          /* loose local solves: scheduled full check (error stays the incremental one, which
-             drives the local tolerance) */
-          double full_error = calculate_full_error_final(
-              problem, options, computeError, reaction, velocity, SOLVER_TOL(options), norm_q);
-          hasNotConverged = (full_error > SOLVER_TOL(options));
-          nsgs_full_check_schedule_update(&full_check, iter);
-          numerics_printf_verbose(1,
-                                  "---- RFC2D - NSGS - Iteration %i scheduled full error %e,"
-                                  " next check at %i",
-                                  iter, full_error, full_check.next);
-        } else
-          hasNotConverged =
-              determine_convergence_with_full_final(problem, options, computeError, reaction,
-                                                    velocity, &tolerance, norm_q, error, iter);
-
-      } else if (iparam[SICONOS_FRICTION_3D_IPARAM_ERROR_EVALUATION] ==
-                 SICONOS_FRICTION_3D_NSGS_ERROR_EVALUATION_FULL) {
-        error = calculate_full_error_adaptive_interval(problem, computeError, options, iter,
-                                                       reaction, velocity, tolerance, norm_q);
-        hasNotConverged = determine_convergence(error, tolerance, iter, options);
-      }
-
-      stats_iteration_callback(problem, options, reaction, velocity, error);
+    if (with_error_evaluation_light) {
+      incr_error = calculate_light_error(light_error_sum, nc, reaction, norm_r);
+      hasNotConverged = (incr_error >= tol_manager.working_tolerance);
+    } else if (with_error_evaluation_light_with_full_final) {
+      incr_error = calculate_light_error(light_error_sum, nc, reaction, norm_r);
+      if (with_full_check_schedule && incr_error >= tol_manager.working_tolerance &&
+          nsgs_full_check_due(&full_check, iter)) {
+        /* loose local solves: scheduled full check (incr_error, which drives the local
+           tolerance, is kept) */
+        full_error = calculate_full_error_final(problem, options, computeError, reaction,
+                                                velocity, SOLVER_TOL(options), norm_q);
+        hasNotConverged = (full_error > SOLVER_TOL(options));
+        nsgs_full_check_schedule_update(&full_check, iter);
+        numerics_printf_verbose(1,
+                                "---- RFC2D - NSGS - Iteration %i scheduled full error %e,"
+                                " next check at %i",
+                                iter, full_error, full_check.next);
+      } else
+        hasNotConverged = check_convergence_with_adaptation(problem, options, computeError,
+                                                            reaction, velocity, &tol_manager,
+                                                            norm_q, incr_error, &full_error);
+    } else if (with_error_evaluation_full) {
+      full_error = calculate_full_error_adaptive_interval(
+          problem, computeError, options, iter, reaction, velocity,
+          tol_manager.working_tolerance, norm_q);
+      incr_error = full_error;
+      hasNotConverged = (full_error >= tol_manager.working_tolerance);
     }
+
+    stats_iteration_callback(problem, options, reaction, velocity, incr_error);
+    if (verbose > 0)
+      frozen_contact =
+          with_freezing_contact
+              ? (int)(nsgs_count_frozen_percent(freeze_contacts, nc, 1) * nc / 100.)
+              : 0;
+    nsgs_print_iteration_stats(iter, incr_error, full_error, tol_manager.working_tolerance,
+                               SOLVER_TOL(options), nc > 0 ? 100.0 * frozen_contact / nc : 0.0,
+                               hasNotConverged, verbose);
   }
+  free(light_error_2);
 
   /* Full criterium */
-  if (iparam[SICONOS_FRICTION_3D_IPARAM_ERROR_EVALUATION] ==
-      SICONOS_FRICTION_3D_NSGS_ERROR_EVALUATION_LIGHT_WITH_FULL_FINAL) {
-    error = calculate_full_error_final(problem, options, computeError, reaction, velocity,
-                                       tolerance, norm_q);
-
-    hasNotConverged = determine_convergence(error, SOLVER_TOL(options), iter, options);
+  if (with_error_evaluation_light_with_full_final) {
+    full_error = calculate_full_error_final(problem, options, computeError, reaction, velocity,
+                                            tol_manager.working_tolerance, norm_q);
+    hasNotConverged = (full_error >= SOLVER_TOL(options));
   }
 
   *info = hasNotConverged;
+  if (iter == itermax && hasNotConverged > 0) *info = NUMERICS_ERR_MAX_ITER;
 
-  /** return parameter values */
-  /* dparam[SICONOS_DPARAM_TOL] = tolerance; */
-  SET_SOLVER_RESIDUAL(options, error);
+  /** return parameter values: the full error when computed, the incremental one otherwise
+      (ERROR_EVALUATION_LIGHT) */
+  SET_SOLVER_RESIDUAL(options, isfinite(full_error) ? full_error : incr_error);
   SET_SOLVER_ITER_DONE(options, iter);
-  SET_LOCAL_SOLVER_TOL(options->internalSolvers[0], local_tolerance_save);
-  if (localsolver_options->dSize > NATURAL_MAP_ERROR_DPARAM_LOCAL_SMIN)
-    localsolver_options->dparam[NATURAL_MAP_ERROR_DPARAM_LOCAL_SMIN] = local_smin_original;
+  tolerance_manager_restore_local(&tol_manager, local_opts);
+  if (local_opts->dSize > NATURAL_MAP_ERROR_DPARAM_LOCAL_SMIN)
+    local_opts->dparam[NATURAL_MAP_ERROR_DPARAM_LOCAL_SMIN] = local_smin_original;
   natural_map_error_cache_end(options);
   numerics_printf_verbose(1, "---- RFC2D - NSGS - %i scheduled full-error checks",
                           full_check.count);
 
   /** Free memory **/
-  (*freeSolver)(problem, localproblem, localsolver_options);
+  (*freeSolver)(problem, localproblem, local_opts);
   rolling_friction_2d_local_problem_free(localproblem, problem);
-  if (scontacts) free(scontacts);
+  free(freeze_contacts);
+  free(scontacts);
 }
 
 void rolling_friction_2d_nsgs_set_default(SolverOptions* options) {
@@ -588,6 +544,7 @@ void rolling_friction_2d_nsgs_set_default(SolverOptions* options) {
    * SICONOS_FRICTION_3D_INTERNAL_ERROR_STRATEGY_ADAPTIVE_N_CONTACT; */
   options->iparam[SICONOS_FRICTION_3D_NSGS_SHUFFLE] = SICONOS_FRICTION_3D_NSGS_SHUFFLE_FALSE;
   options->iparam[SICONOS_FRICTION_3D_NSGS_SHUFFLE_SEED] = 0;
+  options->iparam[SICONOS_FRICTION_3D_NSGS_FREEZING_CONTACT] = 0;
   options->iparam[SICONOS_FRICTION_3D_NSGS_FILTER_LOCAL_SOLUTION] =
       SICONOS_FRICTION_3D_NSGS_FILTER_LOCAL_SOLUTION_FALSE;
   options->iparam[SICONOS_FRICTION_3D_NSGS_RELAXATION] =

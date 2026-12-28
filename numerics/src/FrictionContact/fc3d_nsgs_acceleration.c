@@ -37,7 +37,14 @@ int fc3d_nsgs_acceleration_resolve_auto(SolverOptions* options, int rigid_bodies
 
 int fc3d_nsgs_acceleration_init(FC3D_NSGS_Acceleration* acc, int nc, SolverOptions* options,
                                 const double* reaction) {
+  return nsgs_acceleration_init(acc, nc, 3, "FC3D", options, reaction);
+}
+
+int nsgs_acceleration_init(NSGS_Acceleration* acc, int nc, int dim, const char* name,
+                           SolverOptions* options, const double* reaction) {
   memset(acc, 0, sizeof(*acc));
+  acc->dim = dim;
+  acc->name = name;
   acc->type = options->iparam[SICONOS_FRICTION_3D_NSGS_IPARAM_ACCELERATION];
   /* AUTO reaching the loop: Nesterov (the global solvers resolve it from M before) */
   if (acc->type == SICONOS_FRICTION_3D_NSGS_ACCELERATION_AUTO)
@@ -48,7 +55,7 @@ int fc3d_nsgs_acceleration_init(FC3D_NSGS_Acceleration* acc, int nc, SolverOptio
     return 0;
   }
   acc->nc = nc;
-  acc->n = 3 * nc;
+  acc->n = dim * nc;
   nesterov_momentum_init(&acc->momentum);
   acc->e_best = DBL_MAX;
   acc->e_ref = DBL_MAX;
@@ -77,7 +84,9 @@ int fc3d_nsgs_acceleration_init(FC3D_NSGS_Acceleration* acc, int nc, SolverOptio
   return 1;
 }
 
-void fc3d_nsgs_acceleration_free(FC3D_NSGS_Acceleration* acc) {
+void fc3d_nsgs_acceleration_free(FC3D_NSGS_Acceleration* acc) { nsgs_acceleration_free(acc); }
+
+void nsgs_acceleration_free(NSGS_Acceleration* acc) {
   free(acc->restarted);
   free(acc->best);
   free(acc->prev);
@@ -97,11 +106,13 @@ void fc3d_nsgs_acceleration_free(FC3D_NSGS_Acceleration* acc) {
 /* reaction <- x, the hooks notified for every contact (old value: the current reaction) */
 static void set_reaction(FC3D_NSGS_Acceleration* acc, double* reaction, const double* x,
                          const FC3D_NSGS_Hooks* hooks) {
+  const int dim = acc->dim;
   for (int c = 0; c < acc->nc; ++c) {
-    double r_old[3] = {reaction[3 * c], reaction[3 * c + 1], reaction[3 * c + 2]};
-    reaction[3 * c] = x[3 * c];
-    reaction[3 * c + 1] = x[3 * c + 1];
-    reaction[3 * c + 2] = x[3 * c + 2];
+    double r_old[5]; /* dim <= 5 */
+    for (int k = 0; k < dim; ++k) {
+      r_old[k] = reaction[dim * c + k];
+      reaction[dim * c + k] = x[dim * c + k];
+    }
     if (hooks && hooks->reaction_changed)
       hooks->reaction_changed(hooks->data, c, r_old, reaction);
   }
@@ -147,10 +158,10 @@ static int nesterov_switch(FC3D_NSGS_Acceleration* acc, double* reaction, double
   acc->plain = !acc->plain;
   if (acc->plain) acc->fallback++;
   numerics_printf_verbose(1,
-                          "------- FC3D - NSGS - Nesterov: %s at sweep %i (best error %e, "
+                          "------- %s - NSGS - Nesterov: %s at sweep %i (best error %e, "
                           "%i restarts in the last %i sweeps)",
-                          acc->plain ? "plain sweeps" : "extrapolation again", k, acc->e_best,
-                          acc->restarts_in_window, acc->window);
+                          acc->name, acc->plain ? "plain sweeps" : "extrapolation again", k,
+                          acc->e_best, acc->restarts_in_window, acc->window);
   /* from the current sweep result T(y) (restarting from the best iterate repeats the same
      trajectory: Capsules-i122-1617 cycles), momentum and restart window reset */
   NV_copy(acc->n, reaction, acc->prev);
@@ -209,10 +220,10 @@ static int small_cholesky_solve(int k, double* A, double* b) {
   return 1;
 }
 
-static int anderson_step(FC3D_NSGS_Acceleration* acc, FrictionContactProblem* problem,
-                         SolverOptions* options, ComputeErrorPtr computeError,
-                         double* reaction, double* velocity, double tolerance, double e_T,
-                         double* error, const FC3D_NSGS_Hooks* hooks) {
+static int anderson_step(NSGS_Acceleration* acc, const NSGS_AccelerationOps* ops,
+                         SolverOptions* options, double* reaction, double* velocity,
+                         double tolerance, double e_T, double* error,
+                         const FC3D_NSGS_Hooks* hooks) {
   int n = acc->n;
   int m = acc->memory;
   /* push (T(x), f = T(x) - x); prev holds x, the start of the sweep */
@@ -263,13 +274,13 @@ static int anderson_step(FC3D_NSGS_Acceleration* acc, FrictionContactProblem* pr
         for (int a = 0; a < k; ++a) s -= (acc->X[a + 1][i] - acc->X[a][i]) * g[a];
         acc->work[i] = s;
       }
-      for (int c = 0; c < acc->nc; ++c) soc_projection_3d(&acc->work[3 * c], problem->mu[c]);
+      for (int c = 0; c < acc->nc; ++c) ops->project(ops->data, c, &acc->work[acc->dim * c]);
       /* error of the candidate (reaction and velocity hold it during the evaluation) */
       double ec = DBL_MAX;
       double* saved = acc->prev; /* x no longer needed: keep T(x) there */
       NV_copy(n, reaction, saved);
       set_reaction(acc, reaction, acc->work, hooks);
-      (*computeError)(problem, reaction, velocity, tolerance, options, &ec);
+      ops->error(ops->data, reaction, velocity, tolerance, options, &ec);
       keep_best(acc, reaction, ec);
       if (ec < e_T) {
         accepted = 1;
@@ -294,13 +305,38 @@ static int anderson_step(FC3D_NSGS_Acceleration* acc, FrictionContactProblem* pr
   return 1;
 }
 
+/* FC3D: error computeError, projection onto the second-order cone of mu */
+typedef struct {
+  FrictionContactProblem* problem;
+  ComputeErrorPtr computeError;
+} fc3d_ops_data;
+
+static void fc3d_ops_error(void* data, double* reaction, double* velocity, double tolerance,
+                           SolverOptions* options, double* error) {
+  fc3d_ops_data* d = (fc3d_ops_data*)data;
+  (*d->computeError)(d->problem, reaction, velocity, tolerance, options, error);
+}
+
+static void fc3d_ops_project(void* data, int contact, double* r) {
+  soc_projection_3d(r, ((fc3d_ops_data*)data)->problem->mu[contact]);
+}
+
 int fc3d_nsgs_acceleration_step(FC3D_NSGS_Acceleration* acc, FrictionContactProblem* problem,
                                 SolverOptions* options, ComputeErrorPtr computeError,
                                 double* reaction, double* velocity, double tolerance,
                                 double* error, const FC3D_NSGS_Hooks* hooks) {
+  fc3d_ops_data d = {problem, computeError};
+  NSGS_AccelerationOps ops = {fc3d_ops_error, fc3d_ops_project, &d};
+  return nsgs_acceleration_step(acc, &ops, options, reaction, velocity, tolerance, error,
+                                hooks);
+}
+
+int nsgs_acceleration_step(NSGS_Acceleration* acc, const NSGS_AccelerationOps* ops,
+                           SolverOptions* options, double* reaction, double* velocity,
+                           double tolerance, double* error, const FC3D_NSGS_Hooks* hooks) {
   double e = DBL_MAX;
   acc->sweeps++;
-  (*computeError)(problem, reaction, velocity, tolerance, options, &e);
+  ops->error(ops->data, reaction, velocity, tolerance, options, &e);
   *error = e;
   keep_best(acc, reaction, e);
   if (e < tolerance) return 0;
@@ -308,8 +344,7 @@ int fc3d_nsgs_acceleration_step(FC3D_NSGS_Acceleration* acc, FrictionContactProb
     nesterov_step(acc, reaction, e, hooks);
     return 1;
   }
-  return anderson_step(acc, problem, options, computeError, reaction, velocity, tolerance, e,
-                       error, hooks);
+  return anderson_step(acc, ops, options, reaction, velocity, tolerance, e, error, hooks);
 }
 
 void fc3d_nsgs_acceleration_finish(FC3D_NSGS_Acceleration* acc,
@@ -317,16 +352,24 @@ void fc3d_nsgs_acceleration_finish(FC3D_NSGS_Acceleration* acc,
                                    ComputeErrorPtr computeError, double* reaction,
                                    double* velocity, double tolerance, double* error,
                                    const FC3D_NSGS_Hooks* hooks) {
+  fc3d_ops_data d = {problem, computeError};
+  NSGS_AccelerationOps ops = {fc3d_ops_error, fc3d_ops_project, &d};
+  nsgs_acceleration_finish(acc, &ops, options, reaction, velocity, tolerance, error, hooks);
+}
+
+void nsgs_acceleration_finish(NSGS_Acceleration* acc, const NSGS_AccelerationOps* ops,
+                              SolverOptions* options, double* reaction, double* velocity,
+                              double tolerance, double* error, const FC3D_NSGS_Hooks* hooks) {
   /* the best iterate (the current reaction may be an extrapolated point outside K) */
   set_reaction(acc, reaction, acc->best, hooks);
-  (*computeError)(problem, reaction, velocity, tolerance, options, error);
+  ops->error(ops->data, reaction, velocity, tolerance, options, error);
   const int count = acc->type == SICONOS_FRICTION_3D_NSGS_ACCELERATION_NESTEROV
                         ? acc->momentum.restarts
                         : acc->count;
   options->iparam[SICONOS_FRICTION_3D_NSGS_IPARAM_ACCELERATION_COUNT] = count;
   options->iparam[SICONOS_FRICTION_3D_NSGS_IPARAM_ACCELERATION_FALLBACK] = acc->fallback;
   numerics_printf_verbose(
-      1, "------- FC3D - NSGS - acceleration %i: %i %s, error %e", acc->type, count,
+      1, "------- %s - NSGS - acceleration %i: %i %s, error %e", acc->name, acc->type, count,
       acc->type == SICONOS_FRICTION_3D_NSGS_ACCELERATION_NESTEROV ? "restarts"
                                                                   : "rejected candidates",
       *error);

@@ -38,7 +38,9 @@ extern "C" {
    projection on Cone with local iteration, 2: projection on Disk  with diagonalization,
     dparam[0] : tolerance
     dparam[2] : localtolerance
-    dparam[1] : (out) error
+    dparam[1] : (out) error of the global problem (De Saxce form), since 2026-12-28; M is
+    factorized once for the reduction and the global velocity
+    (docs/devel/FRICTION_CONTACT.md#rfc3d-nsgs)
 */
 void global_rolling_friction_3d_nsgs_wr(GlobalRollingFrictionContactProblem* problem,
                                         double* reaction, double* velocity,
@@ -64,6 +66,14 @@ void global_rolling_friction_3d_IPM_set_default(SolverOptions* options);
  * solver based on Interior Point Method (IPM) for Rolling friction-contact 3D problem based on
  * an AVI reformulation Vincent Acary, Paul Armand, Hoang Minh NGUYEN. High-accuracy
  * computation of rolling friction contact problems. 2022. https://hal.inria.fr/hal-03741048
+ *
+ * Since 2026-12-28 (docs/devel/FRICTION_CONTACT.md#rfc3d-nsgs): mu <= 0 or mu_r <= 0 is
+ * refused (info 1); the IPM stops when the error of the original problem (reaction P_mu r,
+ * u = H^T v + b, global_rolling_friction_3d_compute_error in the convex form, or De Saxce's
+ * with iparam[SICONOS_FRICTION_3D_IPM_IPARAM_UPDATE_S] = 1) is <= dparam[SICONOS_DPARAM_TOL],
+ * the IPM test being a necessary condition (its tolerance divided by 10 while the error is
+ * not met); reaction and velocity are returned in the original variables and
+ * dparam[SICONOS_DPARAM_RESIDU] is that error; a failed linear solve gives info 2.
  */
 void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* problem,
                                     double* reaction, double* velocity, double* globalVelocity,

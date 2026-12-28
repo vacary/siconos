@@ -15,7 +15,7 @@
 
 TestCase* build_test_collection(int n_data, const char** data_collection,
                                 int* number_of_tests) {
-  int n_solvers = 1;
+  int n_solvers = 2;
   *number_of_tests = n_data * n_solvers;
   TestCase* collection = (TestCase*)calloc((size_t)(*number_of_tests), sizeof(TestCase));
   // //printf("\n test_ipm_grfc3d_1.c 001 OK \n");
@@ -29,6 +29,15 @@ TestCase* build_test_collection(int n_data, const char** data_collection,
     // printf("\n test_ipm_grfc3d_1.c 003 OK \n");
     //  collection[current].options->dparam[SICONOS_DPARAM_TOL] = 1e-8;
     //  collection[current].options->iparam[SICONOS_IPARAM_MAX_ITER] = 200;
+    current++;
+  }
+  /* NSGS on the reduced problem (one factorization of M since 2026-12-28; the residual is
+     the error of the global problem) */
+  for (int d = 0; d < n_data; d++) {
+    collection[current].filename = data_collection[d];
+    collection[current].options =
+        solver_options_create(SICONOS_GLOBAL_ROLLING_FRICTION_3D_NSGS_WR);
+    collection[current].options->dparam[SICONOS_DPARAM_TOL] = 1e-8;
     current++;
   }
   // printf("\n test_ipm_grfc3d_1.c 004 OK \n");

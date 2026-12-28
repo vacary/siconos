@@ -92,9 +92,21 @@ extern "C" {
 
     [in]  iparam[8] = error computation frequency
 
+    [in] iparam[SICONOS_FRICTION_3D_NSGS_FREEZING_CONTACT] : number of sweeps a converged
+    contact is skipped (0: no freezing, default)
+
+    [in] iparam[SICONOS_FRICTION_3D_NSGS_IPARAM_ACCELERATION(21)] : acceleration of the
+    sweeps, NONE (default), NESTEROV, ANDERSON (memory iparam[22], Nesterov fallback window
+    iparam[28]); the full error is computed after each sweep and freezing is ignored
+    (fc3d_nsgs_acceleration.h, since 2026-12-28)
+
     [in]  dparam[SICONOS_DPARAM_TOL(0)] user tolerance on the loop
     [in]  dparam[8]  the relaxation parameter omega
-    [out] dparam[SICONOS_DPARAM_RESIDU(1)]  reached error
+    [out] dparam[SICONOS_DPARAM_RESIDU(1)]  reached error (full error; the increment with
+    ERROR_EVALUATION_LIGHT)
+
+    info: 0 if converged, NUMERICS_ERR_MAX_ITER when the iteration budget is exhausted
+    (docs/devel/FRICTION_CONTACT.md#rfc3d-nsgs)
 
     The internal (local) solver must set by the SolverOptions options[1]
 

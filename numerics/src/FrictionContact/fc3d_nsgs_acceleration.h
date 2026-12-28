@@ -35,7 +35,9 @@ extern "C" {
 /** State of the acceleration of the NSGS sweeps */
 typedef struct {
   int type;                  /**< SICONOS_FRICTION_3D_NSGS_ACCELERATION value */
-  int n;                     /**< size of the reaction */
+  int dim;                   /**< size of the block of a contact (3: FC3D, 5: RFC3D) */
+  const char* name;          /**< name of the solver in the messages */
+  int n;                     /**< size of the reaction, dim * nc */
   int nc;                    /**< number of contacts */
   int memory;                /**< Anderson memory m */
   int count;                 /**< rejected candidates (Anderson) */
@@ -58,6 +60,21 @@ typedef struct {
   double** F;    /**< history of f = T(x) - x (Anderson), memory + 1 vectors */
   double* small; /**< least-squares system (Anderson), memory (memory + 2) doubles */
 } FC3D_NSGS_Acceleration;
+
+/** The same state for any NSGS on blocks of size dim (nsgs_acceleration_*) */
+typedef FC3D_NSGS_Acceleration NSGS_Acceleration;
+
+/** What the acceleration needs from the problem (generic NSGS, nsgs_acceleration_*): data is
+ *  passed to both functions. */
+typedef struct {
+  /** full error of reaction (velocity filled), the convergence test of the NSGS */
+  void (*error)(void* data, double* reaction, double* velocity, double tolerance,
+                SolverOptions* options, double* error);
+  /** projection of the reaction r (size dim) of a contact onto its cone (Anderson
+   *  candidates) */
+  void (*project)(void* data, int contact, double* r);
+  void* data;
+} NSGS_AccelerationOps;
 
 /** Resolve SICONOS_FRICTION_3D_NSGS_ACCELERATION_AUTO for a global solver (GFC3D_NSGS,
  *  GFC3D_NSGS_WR): NESTEROV when rigid_bodies, NONE otherwise; other values unchanged.
@@ -87,6 +104,27 @@ void fc3d_nsgs_acceleration_finish(FC3D_NSGS_Acceleration* acc,
 
 /** Free the work arrays. */
 void fc3d_nsgs_acceleration_free(FC3D_NSGS_Acceleration* acc);
+
+/** fc3d_nsgs_acceleration_init() for nc blocks of size dim (the FC3D functions are these
+ *  with dim = 3, the error computeError and the projection onto the second-order cone;
+ *  RFC3D_NSGS uses them with dim = 5 and the rolling cone, since 2026-12-28).
+ *  \param name name of the solver in the messages
+ *  \return 1 if an acceleration is selected, 0 otherwise */
+int nsgs_acceleration_init(NSGS_Acceleration* acc, int nc, int dim, const char* name,
+                           SolverOptions* options, const double* reaction);
+
+/** fc3d_nsgs_acceleration_step() with the operations ops of the problem */
+int nsgs_acceleration_step(NSGS_Acceleration* acc, const NSGS_AccelerationOps* ops,
+                           SolverOptions* options, double* reaction, double* velocity,
+                           double tolerance, double* error, const FC3D_NSGS_Hooks* hooks);
+
+/** fc3d_nsgs_acceleration_finish() with the operations ops of the problem */
+void nsgs_acceleration_finish(NSGS_Acceleration* acc, const NSGS_AccelerationOps* ops,
+                              SolverOptions* options, double* reaction, double* velocity,
+                              double tolerance, double* error, const FC3D_NSGS_Hooks* hooks);
+
+/** Free the work arrays (= fc3d_nsgs_acceleration_free()). */
+void nsgs_acceleration_free(NSGS_Acceleration* acc);
 
 #if defined(__cplusplus)
 }
