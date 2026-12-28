@@ -1,7 +1,7 @@
 # Siconos
 
 [![Pipeline Status](https://gricad-gitlab.univ-grenoble-alpes.fr/nonsmooth/siconos/badges/main/pipeline.svg)](https://gricad-gitlab.univ-grenoble-alpes.fr/nonsmooth/siconos/-/commits/main)
-[![Version](https://img.shields.io/github/release/siconos/siconos.svg)](https://github.com/siconos/siconos/releases/latest)
+[![Release](https://img.shields.io/badge/release-2026--12--1-blue.svg)](RELEASE_NOTES.md)
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://github.com/siconos/siconos/blob/main/COPYING)
 
 **A software package for the modeling and simulation of nonsmooth dynamical systems in C++ and Python.**
@@ -93,55 +93,82 @@ cmake --install build
 
 ## Main Components
 
-Each component can be used from C/C++ or Python.
+The components have a C or C++ API; those marked *Python* also have a Python API, which may cover
+only part of the classes.
+Design notes on the schemes and solvers are in [docs/devel](docs/devel).
 
-### [siconos/numerics](numerics) (C)
+### [siconos/numerics](numerics) (C, Python)
 
-Low-level numerical algorithms for solving optimization problems:
-- **Complementarity problems**: LCP, MLCP, NCP
-- **Friction-contact problems**: 2D/3D with Coulomb friction, rolling friction, global
-  (sparse) formulations, cohesive zone models, plasticity
-- **Solvers**: projected/nonsmooth Gauss-Seidel, semi-smooth Newton, interior point methods,
-  optional parallel (OpenMP, PETSc) and GPU (CUDA) solvers
-- **Variational inequalities**: AVI, VI
-- **Second-order cone programming (SOCP)**
-- **Relay problems**
+Solvers for the nonsmooth problems of a time step, usable on their own:
+- **Friction-contact problems**: 2D/3D Coulomb friction, rolling friction, cohesive zones, in
+  reduced (Delassus operator) or [global](docs/devel/GLOBAL_FRICTION_CONTACT.md) form, the
+  latter for sparse FEM and large granular systems
+- **Complementarity problems, variational inequalities, cones**: LCP, MLCP, NCP, relay, AVI, VI,
+  second-order cone complementarity, convex QP
+- **[Plasticity](docs/devel/PLASTICITY.md) and [mixed problems](docs/devel/MIXED_PROBLEMS.md)**:
+  von Mises, Mohr-Coulomb and Drucker-Prager criteria, alone or coupled with frictional contacts
+- **Algorithms**: nonsmooth Gauss-Seidel, semi-smooth Newton, interior point methods, ADMM and
+  projected gradient methods, direct (pivoting, enumerative) solvers
+- **[Sparse linear solvers](docs/devel/SPARSE_LINEAR_SOLVERS.md)**: CSparse by default; KLU,
+  CHOLMOD, SuperLU, MUMPS or UMFPACK depending on the build
+- A [scaled error measure](docs/devel/NATURAL_MAP_ERROR.md) common to these problems, and an
+  existence check for global friction-contact problems
+- Some solvers in parallel (OpenMP, PETSc) or on GPU (CUDA), optional
 
 📖 [Numerics documentation](numerics/README.md)
 
-### [siconos/kernel](kernel) (C++)
+### [siconos/kernel](kernel) (C++, Python)
 
-Core library for modeling and simulation:
-- Dynamical systems: Lagrangian, Newton-Euler, first-order formulations
-- Numerical integration: Event-driven and time-stepping schemes (Moreau-Jean, projected
-  Moreau-Jean, Schatzman-Paoli, D1MinusLinear, generalized-alpha, ...)
-- Nonsmooth laws: Impact, friction, complementarity, relay
+Modeling and simulation of nonsmooth dynamical systems:
+- **Dynamical systems**: Lagrangian, Newton-Euler (3D rigid bodies), first-order, with dense or
+  sparse operators
+- **Nonsmooth laws**: Newton impact, impact with Coulomb or rolling friction, Fremond impact with
+  friction, multiple impacts, complementarity, relay, normal cone, equality constraints
+- **[Time-stepping](docs/devel/TIME_STEPPING_SCHEMES.md)**: Moreau-Jean, reduced or global
+  (`MoreauJeanGOSI`), with projection on the constraints, Moreau-Jean-Bilbao, Schatzman-Paoli,
+  D1MinusLinear, Euler-Moreau, zero-order hold
+- **[Event-driven](docs/devel/EVENT_DRIVEN_INTEGRATORS.md)**: SUNDIALS CVODE or generalized-alpha
+  integration between the events
 
-### [siconos/mechanics](mechanics) (C++)
+The Python API covers the most used classes; among others, the Schatzman-Paoli, D1MinusLinear,
+zero-order hold and generalized-alpha integrators are only available in C++.
 
-Mechanical simulation with contact detection:
-- Collision detection (native and [Bullet3](https://github.com/bulletphysics/bullet3))
-- CAD integration ([Open CASCADE](https://dev.opencascade.org))
-- Finite elements with contact, cohesive zones and plasticity
+### [siconos/mechanics](mechanics) (C++, Python)
 
-### [siconos/mechanisms](mechanisms) (C++, optional)
-
-Multibody systems built from CAD models (Open CASCADE), `WITH_mechanisms=ON`.
-
-### [siconos/vkernel](vkernel) (C++, experimental, optional)
-
-Vectorized kernel for large-scale systems (structure-of-arrays storage, disks, polytopes and
-FEM bodies, several time-stepping schemes), `WITH_vkernel=ON`.
+Bodies, contact detection and joints:
+- **Collision detection**: native 2D/3D primitives, and [Bullet](https://github.com/bulletphysics/bullet3)
+  for boxes, spheres, convex hulls, meshes, height maps...
+- **Joints**: pivot, prismatic, cylindrical, knee, fixed, with stops, friction and couplings
+- **[Finite elements](docs/devel/FEM_PLASTICITY_SCHEME.md)**: elastic and elasto-plastic solids
+  with frictional contact
+- **Cohesive zones** between bodies
+- **CAD shapes**: contacts between [Open CASCADE](https://dev.opencascade.org) shapes, optional
 
 ### [siconos/control](control) (C++)
 
-Control systems with sliding mode control and implicit discretization.
+Control and observation of nonsmooth systems, with implicit discretizations: sliding mode
+control, twisting, PID, Luenberger and sliding mode observers.
 
-### [siconos/io](io) (C++)
+### [siconos/io](io) (C++, Python)
 
-Serialization and visualization:
-- HDF5 input/output with a versioned format, `siconos` runner for mechanics scenes
-- Visualization with `siconos_vview` (VTK) and VTKHDF export for ParaView
+Mechanical scenes described in Python and stored, with their results, in versioned HDF5 files:
+- `siconos_run` runs a scene, `siconos_vview` displays it (VTK), `siconos_vtkhdf` and
+  `siconos_vexport` export it for ParaView, `siconos_svg` draws 2D scenes
+- `siconos_info`, `siconos_filter`, `siconos_compare`: contents of these files
+- `siconos_fclib_bench`: [benchmarks of the friction-contact solvers](docs/devel/FCLIB_BENCHMARK.md)
+  on FCLIB problems, with performance profiles
+
+The `siconos` command builds and runs C++ or Python user programs with their plugins.
+
+### [siconos/mechanisms](mechanisms) (C++, optional)
+
+Multibody systems built from CAD models (Open CASCADE), with the `siconos_mechanisms` script; no
+Python bindings. `WITH_mechanisms=ON`.
+
+### [siconos/vkernel](vkernel) (C++23, Python, experimental, optional)
+
+Vectorized kernel for large-scale systems: structure-of-arrays storage, disks, polytopes and FEM
+bodies, several time-stepping schemes. `WITH_vkernel=ON`, GCC 14 or later.
 
 ---
 

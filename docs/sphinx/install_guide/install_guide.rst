@@ -341,7 +341,8 @@ Options for developers and advanced users
 
 * WITH_OpenCASCADE=ON/OFF: enables/disables the OpenCASCADE interface (OCCT > 7.6, https://dev.opencascade.org) of the mechanics
   component (contacts between CAD shapes, siconos.mechanics.occ Python module). pythonocc-core
-  (https://github.com/tpaviot/pythonocc-core) is only needed by some visualization tools.
+  (https://github.com/tpaviot/pythonocc-core) is only needed by some visualization tools and one test,
+  left out when it is not found. VTK is needed only with OpenCASCADE 7.6.
 
 .. note::
   For most of the required or optional dependencies, you can help cmake find them by giving their installation path

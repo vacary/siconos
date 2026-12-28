@@ -99,7 +99,8 @@ Siconos with `find_package(siconos CONFIG)` or with the full number
 
 1. Same commit as a candidate, with `VERSION` `YEAR.MONTH`, the notes in `RELEASE_NOTES.md`
    at the root (the notes of the previous release move to
-   `docs/devel/releases/RELEASE_<tag>.md`), `README` if it quotes the version.
+   `docs/devel/releases/RELEASE_<tag>.md`), `README.md` (release badge, current
+   release, citation).
 2. Tag `YEAR-MM` in both repositories, push the tags.
 3. Next commit: `YEAR.MONTH.1.dev0`, or `NEXTYEAR.0rc1.dev0` when the next work is a new
    release.
