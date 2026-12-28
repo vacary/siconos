@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: INRIA
+//
+// SPDX-License-Identifier: Apache-2.0
+
 // Two unit cubes, [0, 1]^3 and [0, 1]^2 x [1.01, 2.01], one solid (SolidLinearTIDSTest):
 //   gmsh -3 -format msh22 two_cubes.geo -o two_cubes.msh
 SetFactory("OpenCASCADE");
