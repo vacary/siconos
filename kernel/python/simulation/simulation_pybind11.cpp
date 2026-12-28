@@ -91,14 +91,15 @@ PYBIND11_MODULE(simulation, m) {
            "get the OneStepNSProblem with the given id")
       .def("clearNSDSChangeLog", &siconos::simulation::Simulation::clearNSDSChangeLog,
            "clear the change log of the non-smooth dynamical system")
-      .def("initializeOSIAssociations",
-           &siconos::simulation::Simulation::initializeOSIAssociations,
-           "initialize integrators-DS links in the NSDS graph")
+      .def(
+          "initializeOSIAssociations",
+          &siconos::simulation::Simulation::initializeOSIAssociations,
+          "update the graphs of the simulation from the model, set the integrators of the DSs")
       .def("initializeIndexSets", &siconos::simulation::Simulation::initializeIndexSets,
            "initialize integrators index sets")
       .def("applyNSDSChangelogForDS",
            &siconos::simulation::Simulation::applyNSDSChangelogForDS,
-           "initialize/update all new dynamical systems and interactions")
+           "update the graphs of the simulation from the model, initialize the new DSs")
       .def("computeInitialStateOfTheStep",
            &siconos::simulation::Simulation::computeInitialStateOfTheStep)
       .def("updateWorldFromDS", &siconos::simulation::Simulation::updateWorldFromDS)
@@ -106,7 +107,8 @@ PYBIND11_MODULE(simulation, m) {
            "Call the interaction manager")
       .def("initializeNSDSChangelog",
            &siconos::simulation::Simulation::initializeNSDSChangelog,
-           " initialize objects (DSs and Interations) found in the NSDS")
+           "update the graphs of the simulation from the model, initialize the new "
+           "interactions")
       .def("updateOutput", &siconos::simulation::Simulation::updateOutput,
            py::arg("level") = 0)
       .def("updateAndSwapAllOutput", &siconos::simulation::Simulation::updateAndSwapAllOutput)

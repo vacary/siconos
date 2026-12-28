@@ -31,6 +31,7 @@ class TimeSteppingSchemesTest : public CppUnit::TestFixture {
   CPPUNIT_TEST(beadsMoreauJean);
   CPPUNIT_TEST(beadsReplacedModelMoreauJean);
   CPPUNIT_TEST(indexSetsOfTheSimulation);
+  CPPUNIT_TEST(beadsTwoSimulationsOfTheSameModel);
   CPPUNIT_TEST(beadsCombinedProjection);
   CPPUNIT_TEST(beadsDirectProjection);
   CPPUNIT_TEST(beadsD1MinusAccelerationLevel);
@@ -112,6 +113,7 @@ class TimeSteppingSchemesTest : public CppUnit::TestFixture {
   void beadsMoreauJean();
   void beadsReplacedModelMoreauJean();
   void indexSetsOfTheSimulation();
+  void beadsTwoSimulationsOfTheSameModel();
   void beadsCombinedProjection();
   void beadsDirectProjection();
   void beadsD1MinusAccelerationLevel();

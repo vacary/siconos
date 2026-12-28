@@ -587,18 +587,18 @@ void siconos::collision::bullet::SiconosBulletCollisionManager::updateInteractio
                  _with_equality_constraints);
 
     if (_with_equality_constraints && pairA->ds && pairB->ds) {
-      siconos::graphs::InteractionsGraph::VIterator ui, uiend;
-      auto indexSet0 = simulation->nonSmoothDynamicalSystem()->interactions();
+      // interactions between the two bodies
+      const auto nsds = simulation->nonSmoothDynamicalSystem();
+      if (!nsds->hasDynamicalSystem(pairA->ds) || !nsds->hasDynamicalSystem(pairB->ds))
+        continue;  // body removed from the model
+      const auto dsg = nsds->dynamicalSystems();
+      const auto vdB = dsg->descriptor(pairB->ds);
       bool match = false;
-      for (std::tie(ui, uiend) = indexSet0->vertices(); ui != uiend; ++ui) {
-        auto inter = indexSet0->bundle(*ui);
-        auto ds1 = std::dynamic_pointer_cast<siconos::modeling::SecondOrderDS>(
-            indexSet0->properties(*ui).source);
-        auto ds2 = std::dynamic_pointer_cast<siconos::modeling::SecondOrderDS>(
-            indexSet0->properties(*ui).target);
-        if (ds1 && ds2 &&
-            (((&*ds1 == &*pairA->ds) && (&*ds2 == &*pairB->ds)) ||
-             ((&*ds1 == &*pairB->ds) && (&*ds2 == &*pairA->ds)))) {
+      siconos::graphs::DynamicalSystemsGraph::OEIterator oei, oeiend;
+      for (std::tie(oei, oeiend) = dsg->out_edges(dsg->descriptor(pairA->ds)); oei != oeiend;
+           ++oei) {
+        if (dsg->target(*oei) == vdB) {
+          const auto& inter = dsg->bundle(*oei);
           auto br = std::dynamic_pointer_cast<BulletR>(inter->relation());
           DEBUG_EXPR(std::cout << "br" << br << std::endl;);
           if (!br) {

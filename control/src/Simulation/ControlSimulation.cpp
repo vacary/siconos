@@ -19,7 +19,8 @@
 
 namespace siconos::control::internal {
 static inline std::pair<size_t, std::string> getNumberOfStates(
-    siconos::graphs::DynamicalSystemsGraph& DSG0, siconos::graphs::InteractionsGraph& IG0) {
+    const siconos::modeling::NonSmoothDynamicalSystem& nsds) {
+  auto& DSG0 = *nsds.dynamicalSystems();
   std::string legend;
   siconos::graphs::DynamicalSystemsGraph::VIterator dsvi, dsvdend;
   size_t nb = 0;
@@ -57,23 +58,20 @@ static inline std::pair<size_t, std::string> getNumberOfStates(
     }
   }
 
-  siconos::graphs::InteractionsGraph::VIterator ivi, ivdend;
   counter = 0;
-  for (std::tie(ivi, ivdend) = IG0.vertices(); ivi != ivdend; ++ivi) {
-    std::string nameInter;
-    if (IG0.name.hasKey(*ivi)) {
-      nameInter = IG0.name[*ivi];
-    } else {
+  for (const auto& inter : nsds.interactions()) {
+    std::string nameInter = nsds.name(inter);
+    if (nameInter.empty()) {
       nameInter = "unknownInteraction" + std::to_string(counter);
       ++counter;
     }
-    auto& y = *IG0.bundle(*ivi)->y(0);
+    auto& y = *inter->y(0);
     nb += y.size();
     for (decltype(y.size()) i = 0; i < y.size(); ++i) {
       legend.append(" " + nameInter + "_y_" + std::to_string(i));
     }
 
-    auto& lambda = *IG0.bundle(*ivi)->lambda(0);
+    auto& lambda = *inter->lambda(0);
     nb += lambda.size();
     for (decltype(lambda.size()) i = 0; i < lambda.size(); ++i) {
       legend.append(" " + nameInter + "_lambda_" + std::to_string(i));
@@ -86,15 +84,14 @@ static inline std::pair<size_t, std::string> getNumberOfStates(
 /** store all the states of the graph in a matrix
  * \param indx row index in the matrix
  * \param startColumn the starting column
- * \param DSG0 the graph of DynamicalSystem
- * \param IG0 the graph of Interaction
+ * \param nsds the model
  * \param data the matrix where to save the data
  * \return the last written column
  */
 static inline size_t storeAllStates(size_t indx, size_t startColumn,
-                                    siconos::graphs::DynamicalSystemsGraph& DSG0,
-                                    siconos::graphs::InteractionsGraph& IG0,
+                                    const siconos::modeling::NonSmoothDynamicalSystem& nsds,
                                     siconos::algebra::SiconosMatrix& data) {
+  auto& DSG0 = *nsds.dynamicalSystems();
   siconos::graphs::DynamicalSystemsGraph::VIterator dsvi, dsvdend;
   auto column = startColumn;
   for (std::tie(dsvi, dsvdend) = DSG0.vertices(); dsvi != dsvdend; ++dsvi) {
@@ -122,16 +119,15 @@ static inline size_t storeAllStates(size_t indx, size_t startColumn,
     }
   }
 
-  siconos::graphs::InteractionsGraph::VIterator ivi, ivdend;
-  for (std::tie(ivi, ivdend) = IG0.vertices(); ivi != ivdend; ++ivi) {
+  for (const auto& inter : nsds.interactions()) {
     auto i = column;
-    auto& y = *IG0.bundle(*ivi)->y(0);
+    auto& y = *inter->y(0);
     for (decltype(y.size()) j = 0; j < y.size(); ++i, ++j) {
       data(static_cast<Eigen::Index>(indx), static_cast<Eigen::Index>(i)) = y(j);
     }
     column += y.size();
 
-    auto& lambda = *IG0.bundle(*ivi)->lambda(0);
+    auto& lambda = *inter->lambda(0);
     for (decltype(lambda.size()) j = 0; j < lambda.size(); ++i, ++j) {
       data(static_cast<Eigen::Index>(indx), static_cast<Eigen::Index>(i)) = lambda(j);
     }
@@ -161,9 +157,7 @@ void siconos::control::ControlSimulation::initialize() {
 
   // Output
   _N = (size_t)ceil((_T - _t0) / _h) + 1;  // Number of time steps
-  auto& DSG0 = *_nsds->dynamicalSystems();
-  auto& IG0 = *_nsds->interactions();
-  res = siconos::control::internal::getNumberOfStates(DSG0, IG0);
+  res = siconos::control::internal::getNumberOfStates(*_nsds);
   _nDim = res.first;
   _dataLegend += res.second;
   if (!_saveOnlyMainSimulation) {
@@ -172,8 +166,7 @@ void siconos::control::ControlSimulation::initialize() {
     for (auto it : allActuators) {
       if (it->getInternalNSDS()) {
         const auto& nsds = *it->getInternalNSDS();
-        res = siconos::control::internal::getNumberOfStates(*nsds.dynamicalSystems(),
-                                                            *nsds.interactions());
+        res = siconos::control::internal::getNumberOfStates(nsds);
         _nDim += res.first;
         _dataLegend += res.second;
       }
@@ -182,8 +175,7 @@ void siconos::control::ControlSimulation::initialize() {
     for (auto it : allObservers) {
       if (it->getInternalNSDS()) {
         const auto& nsds = *it->getInternalNSDS();
-        res = siconos::control::internal::getNumberOfStates(*nsds.dynamicalSystems(),
-                                                            *nsds.interactions());
+        res = siconos::control::internal::getNumberOfStates(nsds);
         _nDim += res.first;
         _dataLegend += res.second;
       }
@@ -242,7 +234,7 @@ void siconos::control::ControlSimulation::addObserver(std::shared_ptr<Observer> 
 void siconos::control::ControlSimulation::storeData(size_t indx) {
   size_t startingColumn = 1;
   startingColumn =
-      siconos::control::internal::storeAllStates(indx, startingColumn, *_DSG0, *_IG0, *_dataM);
+      siconos::control::internal::storeAllStates(indx, startingColumn, *_nsds, *_dataM);
 
   if (!_saveOnlyMainSimulation) {
     // iter over controller and observer
@@ -250,16 +242,16 @@ void siconos::control::ControlSimulation::storeData(size_t indx) {
     for (auto it : allActuators) {
       if (it->getInternalNSDS()) {
         const auto& nsds = *it->getInternalNSDS();
-        startingColumn = siconos::control::internal::storeAllStates(
-            indx, startingColumn, *nsds.dynamicalSystems(), *nsds.interactions(), *_dataM);
+        startingColumn =
+            siconos::control::internal::storeAllStates(indx, startingColumn, nsds, *_dataM);
       }
     }
     const auto& allObservers = _CM->getObservers();
     for (auto it : allObservers) {
       if (it->getInternalNSDS()) {
         const auto& nsds = *it->getInternalNSDS();
-        startingColumn = siconos::control::internal::storeAllStates(
-            indx, startingColumn, *nsds.dynamicalSystems(), *nsds.interactions(), *_dataM);
+        startingColumn =
+            siconos::control::internal::storeAllStates(indx, startingColumn, nsds, *_dataM);
       }
     }
   }

@@ -219,8 +219,8 @@ struct DynamicalSystemsGraph : public _DynamicalSystemsGraph {
     pluginL._store->erase(vd);
     eVector._store->erase(vd);
     u._store->erase(vd);
-    // pluginU._store->erase(vd);
-    // pluginJacgx._store->erase(vd);
+    pluginU._store->erase(vd);
+    pluginJacgx._store->erase(vd);
     tmpXdot._store->erase(vd);
     jacgx._store->erase(vd);
     name._store->erase(vd);
@@ -237,14 +237,10 @@ struct InteractionsGraph : public _InteractionsGraph {
       ((siconos::graphs::Edge, std::shared_ptr<siconos::algebra::SiconosMatrix>,
         upper_blockProj))  // idem
       ((siconos::graphs::Edge, std::shared_ptr<siconos::algebra::SiconosMatrix>,
-        lower_blockProj))  // idem
-      ((siconos::graphs::Vertex, std::string, name)));
+        lower_blockProj)));  // idem
 
   // to be installed with INSTALL_GRAPH_PROPERTIES
-  void eraseProperties(_InteractionsGraph::VDescriptor vd) {
-    blockProj._store->erase(vd);
-    name._store->erase(vd);
-  }
+  void eraseProperties(_InteractionsGraph::VDescriptor vd) { blockProj._store->erase(vd); }
 
   // to be installed with INSTALL_GRAPH_PROPERTIES
   void eraseProperties(_InteractionsGraph::EDescriptor ed) {

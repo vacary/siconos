@@ -115,6 +115,8 @@ PYBIND11_MODULE(modeling, m) {
       .def("dynamicalSystemsVector",
            &siconos::modeling::NonSmoothDynamicalSystem::dynamicalSystemsVector,
            "get the array of all DSs contained in the NonSmoothDynamicalSystem")
+      .def("interactions", &siconos::modeling::NonSmoothDynamicalSystem::interactions,
+           "list of all the interactions, in the order of their insertion")
 
       .def("link", &siconos::modeling::NonSmoothDynamicalSystem::link,
            "link an interaction to two dynamical systems", py::arg("inter"), py::arg("ds1"),

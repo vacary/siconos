@@ -1,6 +1,6 @@
 # Kernel: separating the model graph from the simulation graphs
 
-**Status: stages 0, 1 and 2 of step 3 done, stages 3 and 4 not started** (2026-12-28); steps 1 and 2 of the
+**Status: stages 0 to 3 of step 3 done, stage 4 (clean-up) not started** (2026-12-28); steps 1 and 2 of the
 [roadmap](#roadmap) are done on the branch `feature/kernel_split_adaptive_hybrid` (see
 [TIME_STEPPING_SCHEMES.md](TIME_STEPPING_SCHEMES.md#operators)). Written from a reading of the sources at
 `e82e6cfcf` (branch `features/FEM_contact_python`); line numbers refer to that commit. The
@@ -42,7 +42,7 @@ What works:
 
 What does not:
 
-1. **The model owns simulation storage.** `NonSmoothDynamicalSystem` creates a
+1. **The model owns simulation storage** (solved by step 3). `NonSmoothDynamicalSystem` created a
    `simulation::Topology` (`NonSmoothDynamicalSystem.cpp:28`) holding the model graph, the index
    sets, the OSI of each DS and its W. Subject of this page.
 2. **The model holds the discrete state.** `SiconosMemory`, `swapInMemory`, `LUMass` are in the
@@ -88,12 +88,10 @@ blocks, work vectors). Consequences:
 ```cpp
 namespace siconos::modeling {
 
-class NonSmoothDynamicalSystem {  // owns the graph of the model directly, no Topology
+class NonSmoothDynamicalSystem {
   std::shared_ptr<DynamicalSystemsGraph> _dsGraph;  // vertices: DSs, edges: interactions
-  // insertDynamicalSystem, removeDynamicalSystem, link, removeInteraction
-  // names, groupId, search by name or number
-  // interactionsForDS, interactionsForPairOfDS, dynamicalSystemsForInteraction
-  // control data: B, L, u, eVector, pluginB, pluginL, pluginU, pluginJacgx
+  std::unordered_map<const Interaction*, Link> _links;  // edge, revision of the link, name
+  std::deque<Change> _changeLog;
   // NO edges between interactions, NO index set, NO OSI, NO matrix
 };
 }  // namespace siconos::modeling
@@ -101,23 +99,22 @@ class NonSmoothDynamicalSystem {  // owns the graph of the model directly, no To
 namespace siconos::simulation {
 
 class Topology {  // owned by Simulation, one per simulation
-  std::shared_ptr<DynamicalSystemsGraph> _dsg;           // same type as today
-  std::vector<std::shared_ptr<InteractionsGraph>> _ig;   // I0, I1, ...
-  bool _hasChanged{true}, _symmetric{false}, _interactionEdges{false};
-
+  std::shared_ptr<NonSmoothDynamicalSystem> _model;
+  size_t _revision;                                      // of the model, applied
+  std::shared_ptr<DynamicalSystemsGraph> _dsGraph;       // same type as the model graph
+  std::vector<std::shared_ptr<InteractionsGraph>> _indexSets;  // I0, I1, ...
  public:
-  void sync(const modeling::NonSmoothDynamicalSystem& nsds);  // see below
-  // indexSet(i), indexSetsSize, resize, setOSI, buildInteractionEdges, hasChanged, ...
+  void sync();  // see below
 };
 }  // namespace siconos::simulation
 ```
 
 The model is one graph: the DSs and the interactions that link them. What depends on a
-simulation is its topology: I0 is the line graph of the graph of the model, so it goes to the
-simulation as well (stage 3). An edge of `_dsGraph` must then carry what only the vertices of I0
-know today: which DS is the source, which one the target, and their positions
-(`source`, `target`, `source_pos`, `target_pos`); and `sync` must give I0 the insertion order of
-the interactions, otherwise the results change in the last digits.
+simulation is its topology: I0 is the line graph of the graph of the model, so it belongs to the
+simulation. An edge of the model graph carries which DS is the source, which one the target, their
+positions and `forControl` (`linkProperties(inter)`). The edges are stored in the order of their
+insertion, which `sync` gives to I0: otherwise the order of the contacts, hence the last digits of
+the results, would change.
 
 Where the content of `Topology` and of the graph properties goes:
 
@@ -125,14 +122,14 @@ Where the content of `Topology` and of the graph properties goes:
 |---|---|
 | DS/interaction links, `source`, `target`, `source_pos`, `target_pos` | model (copied in the simulation graph by `sync`) |
 | `name`, `groupId`, searches by name/number | model |
-| `forControl`, `B`, `L`, `u`, `eVector`, `plugin*` | model (control data, set by actuators and observers before the simulation) |
-| `tmpXdot`, `jacgx` | simulation (work arrays); to check with the control component |
+| `forControl`, `B`, `L`, `u`, `eVector`, `plugin*` | model (control data, set by actuators and observers before the simulation), read by the `ExtraAdditionalTerms` in the model graph |
+| `tmpXdot`, `jacgx` | simulation (work arrays) |
 | index sets of level > 0, `hasChanged`, `symmetric`, `_interactionEdges` | simulation |
 | `osi_`, `osi1`, `osi2` | simulation |
 | `iterationMatrix*`, `LUW`, `block`, `upper_block`, `lower_block`, `blockProj*` | simulation |
 | `workVectors`, `workMatrices`, `workBlockVectors`, `absolute_position*` | simulation |
-| `Ad`, `AdInt`, `Ld`, `Bd` (ZOH) | `ZeroOrderHoldOSI` |
-| `numberOfConstraints` | model, computed or updated on removal ([defects](#defects)) |
+| `Ad`, `AdInt`, `Ld`, `Bd` (ZOH) | simulation; `ZeroOrderHoldOSI` in stage 4 |
+| `numberOfConstraints` | model, computed at each call ([defects](#defects)) |
 
 ### Why a second graph and not side tables
 
@@ -145,56 +142,56 @@ no edges between interactions.
 <a name="sync"></a>
 ## Synchronization through the changelog
 
-The NSDS already records its changes (`NonSmoothDynamicalSystem::Change`) for the simulation.
-`sync` replays them on the graphs of the simulation. The current changelog is not sufficient:
-
-1. **`Change` must store the DSs.** `addInteraction` records only the interaction. If it is added
-   and removed before a sync, its DSs cannot be found any more in the model graph. Add `ds1`,
-   `ds2`.
-2. **Replace the list iterators by a revision number.** `clearChangeLogTo` erases the beginning
-   of a `std::list`, which invalidates the position of any other simulation. Each simulation
-   keeps the integer revision it has applied; the NSDS keeps the oldest revision still in the log.
-3. **A new simulation starts from the graph, not from the log.** Today the constructor takes
-   `changeLog().begin()`: after `clearNSDSChangeLog()` (called at each step by
-   `mechanics_run.py`), a second simulation would miss what was inserted before. If the revision
-   of a simulation is older than the log, build from the model graph.
-4. **`clearTopology` must be handled**: the simulation ignores it today.
-
-Semantics of the replay, each change in order:
+The NSDS records its changes (`changeLog()`), numbered by its `revision()`: `changeLog()[k]` leads
+to the revision `changeLogStart() + k + 1`. `Topology::sync()` applies to the graphs of the
+simulation the changes made since the revision it knows. It does nothing if there are none.
 
 | Change | Action on the simulation graphs |
 |---|---|
-| `addDynamicalSystem` | `add_vertex` in `_dsg`; DS put in the list to initialize |
-| `rmDynamicalSystem` | remove its interactions from every level, then the vertex; `hasChanged` |
-| `addInteraction` | if already present, remove it first (as `Topology::link` does); add edge/vertex, copy the link; interaction put in the list to initialize |
-| `rmInteraction` | remove from every level; remove from the list to initialize; `hasChanged` |
-| `clearTopology` | clear everything |
+| `addDynamicalSystem` | add the vertex, DS to initialize; nothing if the DS has left the model since |
+| `rmDynamicalSystem` | remove its interactions from every level, then the vertex |
+| `addInteraction` | remove the former link from every level if there is one, add the edge and the vertex of I0, interaction to initialize. If the interaction has been removed or linked again *since* (`linkRevision(inter)` differs from the revision of the change), only remove the former link |
+| `rmInteraction` | remove from I0 and from the graph of the DSs; the levels > 0 are left to `updateIndexSet` ([why](#care)) |
+| `setControlProperty` | copy `forControl` |
+| `clearTopology` | empty the graphs |
 
-Replaying the changes in order gives the same insertion order as today, hence the same vertex
-order, hence the same order of the contacts in the OSNS and the same NSGS sweeps.
+Any insertion or removal sets `hasChanged`. The replay in order gives I0 the order of the
+interactions of the model, hence the same order of the contacts in the OSNS and the same NSGS
+sweeps as before.
 
-Graph replay and initialization are two different things. Today
-`applyNSDSChangelogForDS` reads the log for the DSs and *restores* its position so that
-`initializeNSDSChangelog` reads it again for the interactions. With `sync`, the log is read once
-and the simulation keeps two lists, DSs and interactions to initialize. New order in
-`Simulation::initialize()`:
+- **No DSs in the log.** `addInteraction` records the interaction only. The revision of the link,
+  kept by the model, tells if the change is still the current one; its DSs are then those of the
+  model. The intermediate states between two syncs are skipped: they need no initialization.
+- **Log cleared** (`clearNSDSChangeLog()`, called at each step by `mechanics_run.py`). A simulation
+  whose revision is older than the log, a new one for instance, compares its graphs with the model:
+  what is not in the model, or has been linked after its revision, is removed; what is missing is
+  added. The integrators already set are kept. The order of the interactions is still the one of the
+  model; that of the DSs differs if a DS has been removed and inserted again.
+- **Graph and initialization are two things.** `sync` records the objects inserted; the simulation
+  takes them when it initializes them (`takeNewDynamicalSystems()`, `takeNewInteractions()`), once
+  each and only if they are still there.
+
+The graphs are filled when the simulation is constructed, then updated by `Simulation::initialize()`,
+called at each step:
 
 ```
-sync()                         // graphs up to date with the model
-buildInteractionEdges()        // if an OSNS needs them, before any level > 0 is filled
-initializeOSIAssociations()
+initializeOSIAssociations()   // sync; edges of I0 if an OSNS needs them, before any level > 0
+                              // is filled; integrators declared with associate()
 initializeIndexSets()
-initialize the new DSs         // default OSI if none
+applyNSDSChangelogForDS()     // sync; initialize the new DSs, default OSI if none
 updateWorldFromDS()
-updateInteractions()           // the InteractionManager changes the MODEL
-sync()                         // second call: contacts added/removed just above
-initialize the new interactions, updateIndexSets, initializeOneStepNSProblem
+updateInteractions()          // the InteractionManager changes the MODEL
+initializeNSDSChangelog()     // sync; initialize the new interactions, update the index sets
 firstInitialize()
 ```
 
+These functions are called one by one by `mechanics_run.py` and `initializeNSDSChangelog()` in the
+Newton loop of `TimeStepping` (`NONLINEAR_FULL`): each of them calls `sync` itself.
+
 Between a change of the model and the next `sync`, the graphs of the simulation are out of date.
 Rule: code that runs in that window (collision managers, `InteractionManager`, user scripts)
-reads the model graph only.
+reads the model only. The pointers `dSG(0)` and `indexSet(0)` remain valid as long as the
+simulation: the graphs are updated in place.
 
 <a name="stages"></a>
 ## Stages
@@ -230,9 +227,6 @@ graphs of the model. The NSDS has no `Topology` any more: its two graphs, `dynam
 `interactions()` (I0), are attributes, and the functions of the former `Topology` on the model
 (names, searches, `numberOfConstraints`, edges between interactions) are functions of the NSDS.
 
-- `hasInteractionEdges()` and `buildInteractionEdges()` stay in the NSDS until stage 3: `link` needs
-  them to maintain the edges of I0. `Topology::buildInteractionEdges` checks that the sets of
-  level > 0 of the simulation are empty, then calls the function of the NSDS.
 - The model no longer sets `hasChanged` when a system or an interaction is added or removed:
   `Simulation::initializeNSDSChangelog` does it when it reads the change in the changelog.
 - A new simulation of a model starts with I0 only, and `setNonSmoothDynamicalSystemPtr` removes
@@ -246,7 +240,7 @@ graphs of the model. The NSDS has no `Topology` any more: its two graphs, `dynam
 | Before | After |
 |---|---|
 | `nsds->topology()->dSG(0)` | `nsds->dynamicalSystems()` |
-| `nsds->topology()->indexSet0()`, `indexSet(0)` | `nsds->interactions()` |
+| `nsds->topology()->indexSet0()`, `indexSet(0)` | `simulation->indexSet(0)` (stage 3) |
 | `nsds.topology().getDynamicalSystem(name)`, `getInteraction(name)` | `nsds.dynamicalSystem(name)`, `nsds.interaction(name)` |
 | `nsds->topology()->numberOfConstraints()`, `setName`, `interactionsForDS`... | same functions of the NSDS |
 | `nsds.topology().indexSet(i)`, i > 0 | `simulation.indexSet(i)` |
@@ -265,17 +259,47 @@ bitwise unchanged; tests `indexSetsOfTheSimulation` and `NonSmoothDynamicalSyste
 *Useful stopping point*: the index sets are out of the model; only the OSI, W and the work data
 remain on the model graph.
 
-### Stage 3: the simulation has its own level 0
+<a name="stage3"></a>
+### Stage 3: the simulation has its own level 0 (done)
 
-- Changelog: `ds1`/`ds2` in `Change`, revision number, rebuild from the graph.
-- `Topology` stores its own I0 and DS graph, and `_interactionEdges`; the NSDS keeps the graph of the
-  DSs only, with `source`, `target` and their positions on its edges.
-- `Topology::sync`, the two lists of objects to initialize, new `Simulation::initialize`.
-- The OSIs receive the DS graph of the simulation (`setDynamicalSystemsGraph`).
-- `EventDriven::_DSG0` points to the simulation graph.
-- `ControlSimulation::_DSG0`/`_IG0` point to the model graph (names, `u`, `eVector`).
-- The edges between interactions are built in the simulation graph only.
-- Measure memory and time ([cost](#cost)) on Chute or RockFall before merging.
+`Topology` stores its own graph of the DSs and I0, with all the simulation data (OSI, W, blocks, work
+vectors), updated by [`sync`](#sync). The NSDS keeps the graph of the DSs only.
+
+- `hasInteractionEdges()` and `buildInteractionEdges()` are functions of `Topology`: the model has no
+  edges between interactions.
+- `ExtraAdditionalTerms` (control) read the control data (`B`, `L`, `u`, `eVector`, plugins) in the
+  graph of the model and store the work data in the graph of the simulation (`modelVertex()`).
+  They are not copied: an actuator may be initialized after the integrator.
+- `link` inserts the DSs in the model if they are not there (before, they were in the graph but not
+  in the changelog, hence without integrator).
+- The optional properties of a DS (name, control data, `groupId`) are erased when it is removed:
+  they are stored by descriptor, an address that may be reused.
+- `removeInteraction` and `removeDynamicalSystem` throw if the object is not in the model.
+- The names of the interactions are in the NSDS, no longer a property of `InteractionsGraph`.
+
+**API break**, for the user code:
+
+| Before (stage 2) | After |
+|---|---|
+| `nsds->interactions()`, a graph | `simulation->indexSet(0)` for the graph; `nsds->interactions()` is a `std::vector` (list in python), in the order of insertion |
+| `graph->properties(vd).source`, on the graph of the model | `nsds->linkProperties(inter).source` |
+| `nsds->dynamicalSystems()->properties(vd).osi()`, `iterationMatrix`, `workVectors` | same properties of `simulation->topology().dSG(0)`; they are empty in the graph of the model |
+| `nsds->buildInteractionEdges()`, `hasInteractionEdges()` | same functions of `simulation->topology()` |
+| `nsds->changeLog().begin()`, `clearChangeLogTo(iterator)` | `nsds->revision()`, `clearChangeLogTo(revision)` |
+| `nsds->updateGraphIndices()` | removed |
+
+Code that compiled with `auto interactions = nsds->interactions();` followed by graph functions no
+longer compiles; there is no silent change, except for the properties of the simulation read in the
+graph of the model. An interaction linked after the construction of the simulation appears in
+`simulation->indexSet(0)` at the next `initialize()`, no longer at once.
+
+Checked on the Mac: 216 tests in Release, 42 tests of the kernel, control, mechanics and io with
+assertions and ASAN; the 74 trajectories of `TimeSteppingSchemesTest` and two Bullet runs are bitwise
+identical to stage 2. Of the 149 C++ tutorials outside OCC and Mechanisms, 121 write identical files
+(short runs). Four are not reproducible from one run to the next, at stage 2 already: the two LZB
+chains of balls, `BuckledBouquetins`, and `shear_wall` (1 run out of 12 at stage 2). Not compared:
+20 that the comparison script does not build, 2 stopped by its time limit, 2 without output file.
+Not checked: Linux, the OCC and MBTB code (compiled only), the python tutorials.
 
 ### Stage 4: clean-up
 
@@ -323,11 +347,14 @@ all of them use index sets. The vkernel examples and backend (Maurice) need a co
   would catch the errors.
 - **Properties are copied to the upper levels** by `copy_vertex`: the shared pointers are shared
   between I0 and I1, the scalars (`absolute_position`) are not. Unchanged by the split.
-- **Edges of I0 before I1**: `buildInteractionEdges` throws if a level > 0 is not empty.
-- **Interactions removed from the model but still in I1**: `updateIndexSet` handles this case by
-  testing `indexSet0->is_vertex`. If `sync` removes them from every level, keep the reset of the
-  properties and `setHasChanged(true)`, and check the other implementations
-  (`EventDriven`, `TimeSteppingD1Minus`, `TimeSteppingCombinedProjection`).
+- **Edges of I0 before I1**: `Topology::buildInteractionEdges` throws if a level > 0 is not empty.
+- **Interactions removed from the model but still in I1**: `TimeStepping::updateIndexSet` resets
+  `hasChanged`, then sets it if it finds in I1 an interaction which is not in I0 any more. `sync`
+  must therefore leave a removed interaction in I1, otherwise the OSNS would not see the change. It
+  purges all the levels only when the index sets are updated and `hasChanged` is set right after
+  (DS removed, interaction linked again: its properties in I1 would be those of the former link).
+  `EventDriven` and `TimeSteppingD1Minus` only look at the interactions of I0: an interaction
+  removed during such a simulation remains in I1 and I2, as before the split (open).
 - **`OccTimeStepping`** and other classes derived from the simulation outside the kernel.
 - **Removal of a DS with a current W**: the work data disappear with the vertex, as today.
 
@@ -363,42 +390,40 @@ Found by reading.
 - Full ctest on the Mac, then the Linux devmode build (warnings) and the tutorials.
 - New tests:
   - random sequences of add/remove/relink/clear on an NSDS; after `sync`, the simulation graph has
-    the same objects, in the same order, as one built from scratch with the same sequence;
-  - interaction added and removed between two syncs;
-  - changelog cleared, then a new simulation created;
+    the same objects, in the same order, as one built from scratch (`testTopologyRandomChanges`);
+  - interaction added and removed between two syncs, changelog cleared, then a new simulation
+    created (`testTopologySync`);
   - two simulations, with different OSIs, run one after the other on the same NSDS with a reset
-    of the state: same results as with two NSDSs.
-- Performance: memory and time per step on Chute or RockFall, before and after stage 3.
+    of the state: same results as with two NSDSs (`beadsTwoSimulationsOfTheSameModel`).
+- Performance: memory and time per step before and after stage 3, on the pile of spheres of
+  [Cost](#cost); not measured on Chute or RockFall.
 
 <a name="cost"></a>
 ## Cost
 
-Stages 1 and 2 move existing data: no measurable cost expected. Stage 3 adds a second graph,
-measured with `/scratch/vincent/claude/graph_split/bench.cpp` (Mac arm64, `-O3`; cubic pile of
-19 683 spheres, 57 591 active frictional contacts, `MoreauJeanOSI`, `FrictionContact` with NSGS,
-`NM_SPARSE_BLOCK`; heap size in use). A pile of 1 728 spheres gives the same figures per contact.
+Stages 1 and 2 move existing data: no measurable cost expected. Stage 3 adds a second graph. Measured
+before and after it with `/scratch/vincent/claude/graph_split/bench.cpp` (Mac arm64, Release; cubic
+pile of 19 683 spheres, 57 591 active frictional contacts, `MoreauJeanOSI`, `FrictionContact` with
+NSGS, `NM_SPARSE_BLOCK`; heap size in use; 5 alternated runs, machine almost idle).
 
-| Memory | Per contact | Total | Share |
-|---|---|---|---|
-| kernel run today, model and simulation | 11.4 kB | 658 MB | 100 % |
-| second graph, no edges between interactions | 0.73 kB | 42 MB | +6.4 % |
-| second graph, with the edges | 2.27 kB | 131 MB | +20 % |
+| | Stage 2 | Stage 3 |
+|---|---|---|
+| memory, model and simulation | 660 MB, 11.46 kB per contact | 689 MB, 11.96 kB per contact (+4.3 %) |
+| time step, 1 NSGS iteration, same contacts | 11.5-12.2 us per contact | 11.2-11.8 us per contact |
 
-The second graph of the benchmark has the full simulation properties (152 bytes per interaction,
-stored twice, 168 per DS). With the light properties of stage 4: about 0.5 kB per contact, 4 %
-(*estimate*).
+The time of a step does not change measurably. `sync` alone, when contacts are replaced (removed
+from the model and linked again) between two steps; share of a step of 0.66 s:
 
-| Time | Per contact |
-|---|---|
-| time step, 1 NSGS iteration | 11.8 us |
-| time step, 100 NSGS iterations | 24.2 us |
-| construction of the second graph, once | 0.3-0.4 us |
-| removal and insertion of a contact in the second graph | 0.4 us |
+| Contacts replaced | `sync` | Share | with the edges between interactions | Share |
+|---|---|---|---|---|
+| none | 1.6 ns | 0 | 1.6 ns | 0 |
+| 1 % | 1.5 ms | 0.2 % | 8.2 ms | 1.3 % |
+| 10 % | 4.8 ms | 0.7 % | 17 ms | 2.6 % |
+| 100 % | 42 ms | 6.4 % | 106 ms | 16 % |
 
-Hence, relative to these steps: nothing to replay when the contacts do not change, 0.2-0.4 % when
-10 % of them are replaced at each step, 2-3.5 % when all are. The steps measured have no contact
-detection and one Newton iteration, so the shares should be lower in real runs. The bookkeeping of
-`sync` itself is not included (not written).
+These steps have no contact detection, one Newton iteration and one NSGS iteration (24 us per
+contact with 100 iterations): the shares should be lower in real runs. It is not all additional
+cost: at stage 2 the model updated I0 and its edges itself.
 
 The edges between interactions cost about 1.5 kB per contact in *each* index set, a quarter of the
 memory here with I0 and I1. The `REDUCED_DIRECT` assembly does not need them: making it the default
@@ -419,8 +444,8 @@ the model objects (step 4 of the [roadmap](#roadmap)).
 ## Open decisions
 
 1. **API break at stage 2**: accepted (2026-12-28), see [stage 2](#stage2).
-2. **How far to go**: stop here, or continue to stages 3 and 4.
-3. **Control data** (`B`, `L`, `u`, `eVector`): on the model graph (proposal), or owned by the
-   control component.
+2. **How far to go**: stage 3 done (2026-12-28); stage 4 undecided.
+3. **Control data** (`B`, `L`, `u`, `eVector`): on the model graph (done at stage 3); they could
+   still move to the control component.
 4. **Interactions in the model graph**: only the DS graph, whose edges are the interactions
-   (decided 2026-12-28); I0 moves to the `Topology` of the simulation in stage 3.
+   (decided 2026-12-28); I0 is in the `Topology` of the simulation.

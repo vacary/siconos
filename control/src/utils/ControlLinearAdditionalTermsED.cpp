@@ -11,6 +11,7 @@
 
 #include "BlockVector.hpp"
 #include "DynamicalSystem.hpp"
+#include "NonSmoothDynamicalSystem.hpp"
 #include "SiconosMatrix.hpp"
 #include "SiconosVector.hpp"
 
@@ -25,12 +26,15 @@ void siconos::control::ControlLinearAdditionalTermsED::init(
     const siconos::modeling::NonSmoothDynamicalSystem& nsds,
     std::shared_ptr<siconos::simulation::TimeDiscretisation> td) {
   siconos::graphs::DynamicalSystemsGraph::VIterator dsvi, dsvdend;
+  _modelGraph = nsds.dynamicalSystems();
+  auto& MG = *_modelGraph;
   for (std::tie(dsvi, dsvdend) = DSG0.vertices(); dsvi != dsvdend; ++dsvi) {
+    const auto mvd = modelVertex(DSG0, *dsvi);
     auto& ds = *DSG0.bundle(*dsvi);
-    if (DSG0.pluginU.hasKey(*dsvi)) {
+    if (MG.pluginU.hasKey(mvd)) {
       DSG0.tmpXdot[*dsvi] = std::make_shared<siconos::algebra::SiconosVector>(ds.dimension());
     }
-    if (DSG0.pluginJacgx.hasKey(*dsvi)) {
+    if (MG.pluginJacgx.hasKey(mvd)) {
       DSG0.jacgx[*dsvi] =
           std::make_shared<siconos::algebra::SiconosMatrix>(ds.dimension(), ds.dimension());
     }
@@ -41,19 +45,21 @@ void siconos::control::ControlLinearAdditionalTermsED::addSmoothTerms(
     siconos::graphs::DynamicalSystemsGraph& DSG0,
     const siconos::graphs::DynamicalSystemsGraph::VDescriptor& dsgVD, const double t,
     siconos::algebra::SiconosVector& xdot) {
+  auto& MG = *_modelGraph;
+  const auto mvd = modelVertex(DSG0, dsgVD);
   // check whether we have a system with a control input
-  if (DSG0.u.hasKey(dsgVD)) {
-    if (DSG0.B.hasKey(dsgVD)) {
-      xdot.noalias() += DSG0.B.getRef(dsgVD) * DSG0.u.getRef(dsgVD);
-    } else if (DSG0.pluginU.hasKey(dsgVD)) {
+  if (MG.u.hasKey(mvd)) {
+    if (MG.B.hasKey(mvd)) {
+      xdot.noalias() += MG.B.getRef(mvd) * MG.u.getRef(mvd);
+    } else if (MG.pluginU.hasKey(mvd)) {
       auto& ds = *DSG0.bundle(dsgVD);
-      auto& u = DSG0.u.getRef(dsgVD);
+      auto& u = MG.u.getRef(mvd);
       auto tmpXdot = DSG0.tmpXdot[dsgVD];
       siconos::algebra::BlockVector xb;
       xb.insertPtr(ds.x());
       siconos::algebra::BlockVector xdotb;
       xdotb.insertPtr(tmpXdot);
-      (DSG0.pluginU[dsgVD])(xb, t, u, xdotb);
+      (MG.pluginU[mvd])(xb, t, u, xdotb);
       xdot += *tmpXdot;  // xdot += g(x, u)
     } else {
       THROW_EXCEPTION(
@@ -61,9 +67,9 @@ void siconos::control::ControlLinearAdditionalTermsED::addSmoothTerms(
     }
   }
   // check whether the DynamicalSystem is an Observer
-  if (DSG0.eVector.hasKey(dsgVD)) {
-    assert(DSG0.L.hasKey(dsgVD));
-    xdot.noalias() += *DSG0.L[dsgVD] * *DSG0.eVector[dsgVD];  // xdot += -L*e
+  if (MG.eVector.hasKey(mvd)) {
+    assert(MG.L.hasKey(mvd));
+    xdot.noalias() += *MG.L[mvd] * *MG.eVector[mvd];  // xdot += -L*e
   }
 }
 
@@ -71,14 +77,16 @@ void siconos::control::ControlLinearAdditionalTermsED::addJacobianRhsContributio
     siconos::graphs::DynamicalSystemsGraph& DSG0,
     const siconos::graphs::DynamicalSystemsGraph::VDescriptor& dsgVD, const double t,
     siconos::algebra::SiconosVector& jacRhs) {
+  auto& MG = *_modelGraph;
+  const auto mvd = modelVertex(DSG0, dsgVD);
   // check whether we have a system with a control input
-  if (DSG0.pluginJacgx.hasKey(dsgVD)) {
+  if (MG.pluginJacgx.hasKey(mvd)) {
     auto& ds = *DSG0.bundle(dsgVD);
-    auto& u = DSG0.u.getRef(dsgVD);
+    auto& u = MG.u.getRef(mvd);
     auto& tmpJacgx = DSG0.jacgx.getRef(dsgVD);
     siconos::algebra::BlockVector xb;
     xb.insertPtr(ds.x());
-    DSG0.pluginJacgx[dsgVD](xb, t, u, tmpJacgx);
+    MG.pluginJacgx[mvd](xb, t, u, tmpJacgx);
     const double* result_data = tmpJacgx.data();
     for (auto i = 0; i < jacRhs.size(); ++i) {
       jacRhs(i) +=

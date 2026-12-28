@@ -103,12 +103,6 @@ class ControlSimulation {
   /** the ControlManager */
   std::shared_ptr<ControlManager> _CM{nullptr};
 
-  /** siconos::graphs::DynamicalSystemsGraph (for convenience)*/
-  std::shared_ptr<siconos::graphs::DynamicalSystemsGraph> _DSG0{nullptr};
-
-  /** InteractionsGraph (for convenience)*/
-  std::shared_ptr<siconos::graphs::InteractionsGraph> _IG0{nullptr};
-
   // Rule of five
   ControlSimulation() = delete;
   ControlSimulation(const ControlSimulation&) = delete;

@@ -39,7 +39,6 @@ siconos::simulation::Simulation::Simulation(
       std::vector<std::shared_ptr<siconos::nonsmooth_formulations::OneStepNSProblem>>>();
   _eventsManager = std::make_shared<EventsManager>(td);
   _eventsManager->updateT(nsds->finalT());
-  _nsdsChangeLogPosition = nsds->changeLog().begin();
 }
 
 // --- Destructor ---
@@ -152,6 +151,19 @@ void siconos::simulation::Simulation::initializeOSIAssociations() {
   // integrators declared in the set.
   auto& topo = topology();
 
+  // 0 - changes of the model since the last step
+  topo.sync();
+
+  // edges of the interaction graphs, if a one-step problem uses them (built on demand:
+  // quadratic in the number of interactions sharing a dynamical system)
+  if (!topo.hasInteractionEdges() && _allNSProblems) {
+    for (auto& osnsp : *_allNSProblems)
+      if (osnsp && osnsp->needsInteractionEdges()) {
+        topo.buildInteractionEdges();
+        break;
+      }
+  }
+
   for (auto osi : *_allOSI) {
     if (!osi->isInitialized()) {
       DEBUG_PRINT("- 1 - set simulation pointer  and the graph of ds in osi\n");
@@ -175,153 +187,47 @@ void siconos::simulation::Simulation::initializeOSIAssociations() {
 }
 
 void siconos::simulation::Simulation::applyNSDSChangelogForDS() {
-  // 4- we initialize new  ds and interaction
   /* Changes to the NSDS are tracked by a changelog, making it fast
    * for the Simulation to scan any changes it has not yet seen and
-   * initialize the associated ata structures.  It is just an
+   * initialize the associated data structures.  It is just an
    * optimisation over scanning the whole NSDS for new elements at
    * each step. */
-  auto nsds = nonSmoothDynamicalSystem();
+  auto& topo = topology();
+  topo.sync();
+  auto DSG = topo.dSG(0);
 
-  auto DSG = topology().dSG(0);
-
-  auto _nsdsChangeLogPosition_save = _nsdsChangeLogPosition;
-
-  auto& itc = _nsdsChangeLogPosition;
-
-  itc++;
-  while (itc != nsds->changeLog().end()) {
-    DEBUG_PRINT("- 3 - we initialize new  ds and interaction \n");
-    DEBUG_PRINT("The nsds has changed\n");
-    const auto& change = *itc;
-    itc++;
-
-    DEBUG_EXPR(change.display());
-    if (change.typeOfChange ==
-        siconos::modeling::NonSmoothDynamicalSystem::ChangeType::addDynamicalSystem) {
-      auto ds = change.ds;
-      DEBUG_PRINTF("ds number : %zu\n", ds->number());
-      auto osi = DSG->properties(DSG->descriptor(ds)).osi();
-      if (!osi) {
-        if (_allOSI->size() == 0)
-          THROW_EXCEPTION("Simulation::initialize - there is no osi in this Simulation !!");
-        DEBUG_PRINTF("_allOSI->size() = %lu\n", _allOSI->size());
-        auto osi_default = *_allOSI->begin();
-        topology().setOSI(ds, osi_default);
-        if (_allOSI->size() > 1) {
-          std::cout << "Warning. The simulation has multiple OneStepIntegrators "
-                       "(OSI) but the DS number "
-                    << ds->number()
-                    << " is not assigned to an "
-                       "OSI. We assign the following OSI to this DS."
-                    << std::endl;
-        }
-        osi_default->initializeWorkVectorsForDS(getTk(), ds);
-      } else
-        osi->initializeWorkVectorsForDS(getTk(), ds);
+  for (auto& ds : topo.takeNewDynamicalSystems()) {
+    DEBUG_PRINTF("- 3 - we initialize the new ds number : %zu\n", ds->number());
+    auto osi = DSG->properties(DSG->descriptor(ds)).osi();
+    if (!osi) {
+      if (_allOSI->size() == 0)
+        THROW_EXCEPTION("Simulation::initialize - there is no osi in this Simulation !!");
+      DEBUG_PRINTF("_allOSI->size() = %lu\n", _allOSI->size());
+      osi = *_allOSI->begin();
+      topo.setOSI(ds, osi);
+      if (_allOSI->size() > 1) {
+        std::cout << "Warning. The simulation has multiple OneStepIntegrators "
+                     "(OSI) but the DS number "
+                  << ds->number()
+                  << " is not assigned to an "
+                     "OSI. We assign the following OSI to this DS."
+                  << std::endl;
+      }
     }
-    // else if(change.typeOfChange == NonSmoothDynamicalSystem::addInteraction)
-    // {
-    //   auto inter = change.i;
-    //   initializeInteraction(getTk(), inter);
-    //   interactionInitialized = true;
-    // }
-    // else if(change.typeOfChange ==
-    // NonSmoothDynamicalSystem::rmDynamicalSystem)
-    // {
-    //   // also need to force an update in this case since indexSet1 may
-    //   // still have Interactions that refer to DSs that are not in graph
-    //   interactionInitialized = true;
-    // }
+    osi->initializeWorkVectorsForDS(getTk(), ds);
   }
-  _nsdsChangeLogPosition = _nsdsChangeLogPosition_save;
-
-  // _nsdsChangeLogPosition = _nsds->changeLogPosition();
-
-  // // (re)initialize OneStepNSProblem(s) if necessary
-  // if(interactionInitialized || !_isInitialized)
-  // {
-  //   DEBUG_PRINT("(re)Initialize OneStepNSProblem(s)\n");
-  //   // Initialize OneStepNSProblem(s). Depends on the type of simulation.
-  //   // Warning FP : must be done in any case, even if the interactions set
-  //   // is empty.
-  //   initializeOneStepNSProblem();
-
-  //   // Since initializeOneStepNSProblem calls updateIndexSets() which resets
-  //   the
-  //   // topology.hasChanged() flag, it must be specified explicitly.
-  //   // Otherwise OneStepNSProblem may fail to update its matrices.
-  //   topology().setHasChanged(true);
-  // }
 }
 
 void siconos::simulation::Simulation::initializeNSDSChangelog() {
-  // 4- we initialize new  ds and interaction
-  /* Changes to the NSDS are tracked by a changelog, making it fast
-   * for the Simulation to scan any changes it has not yet seen and
-   * initialize the associated ata structures.  It is just an
-   * optimisation over scanning the whole NSDS for new elements at
-   * each step. */
-  auto nsds = nonSmoothDynamicalSystem();
+  auto& topo = topology();
+  // the interaction manager may have changed the model since the last call
+  topo.sync();
 
-  auto DSG = topology().dSG(0);
-  auto& itc = _nsdsChangeLogPosition;
+  for (auto& inter : topo.takeNewInteractions()) initializeInteraction(getTk(), inter);
 
-  bool interactionInitialized = false;
-  itc++;
-
-  while (itc != nsds->changeLog().end()) {
-    DEBUG_PRINT("- 3 - we initialize new  ds and interaction \n");
-    DEBUG_PRINT("The nsds has changed\n");
-    const auto& change = *itc;
-    itc++;
-
-    DEBUG_EXPR(change.display());
-    // if(change.typeOfChange == NonSmoothDynamicalSystem::addDynamicalSystem)
-    // {
-    //   auto ds = change.ds;
-    //   if(!DSG->properties(DSG->descriptor(ds)).osi)
-    //   {
-    //     if(_allOSI->size() == 0)
-    //       THROW_EXCEPTION
-    //       ("Simulation::initialize - there is no osi in this Simulation !!");
-    //     DEBUG_PRINTF("_allOSI->size() = %lu\n", _allOSI->size());
-    //     auto osi_default = *_allOSI->begin();
-    //     topology().setOSI(ds, osi_default);
-    //     if(_allOSI->size() > 1)
-    //     {
-    //       std::cout << "Warning. The simulation has multiple
-    //       OneStepIntegrators "
-    //                 "(OSI) but the DS number " << ds->number() << " is not
-    //                 assigned to an " "OSI. We assign the following OSI to
-    //                 this DS." << std::endl;
-    //     }
-    //   }
-    //   OneStepIntegrator& osi = *DSG->properties(DSG->descriptor(ds)).osi;
-    //   osi.initializeWorkVectorsForDS(getTk(),ds);
-    // }
-    if (change.typeOfChange ==
-        siconos::modeling::NonSmoothDynamicalSystem::ChangeType::addInteraction) {
-      auto inter = change.i;
-      initializeInteraction(getTk(), inter);
-      interactionInitialized = true;
-    } else if (change.typeOfChange ==
-               siconos::modeling::NonSmoothDynamicalSystem::ChangeType::rmDynamicalSystem) {
-      // ---- A ds has been removed from the NDS ? ----
-      // also need to force an update in this case since indexSet1 may
-      // still have Interactions that refer to DSs that are not in graph
-      interactionInitialized = true;
-    }
-    // the model does not know the simulation: a system added, or a system or an interaction
-    // removed, is seen here
-    if (change.typeOfChange !=
-        siconos::modeling::NonSmoothDynamicalSystem::ChangeType::clearTopology)
-      topology().setHasChanged(true);
-  }
-  _nsdsChangeLogPosition = std::prev(nsds->changeLog().end());
-
-  // (re)initialize OneStepNSProblem(s) if necessary
-  if (interactionInitialized || !_isInitialized) {
+  // (re)initialize OneStepNSProblem(s) if necessary. Also needed if a ds has been removed:
+  // indexSet1 may still have Interactions that refer to DSs that are not in graph
+  if (topo.takeIndexSetsOutdated() || !_isInitialized) {
     DEBUG_PRINT("(re)Initialize OneStepNSProblem(s)\n");
     // Initialize OneStepNSProblem(s). Depends on the type of simulation.
     // Warning FP : must be done in any case, even if the interactions set
@@ -332,7 +238,7 @@ void siconos::simulation::Simulation::initializeNSDSChangelog() {
     // Since updateIndexSets() call resets the
     // topology.hasChanged() flag, it must be specified explicitly.
     // Otherwise OneStepNSProblem may fail to update its matrices.
-    topology().setHasChanged(true);
+    topo.setHasChanged(true);
   }
 }
 
@@ -402,18 +308,7 @@ void siconos::simulation::Simulation::initialize() {
   DEBUG_BEGIN("siconos::simulation::Simulation::initialize()");
   DEBUG_EXPR_WE(std::cout << "Simulation name :" << name() << std::endl;);
 
-  // 0 - edges of the interaction graphs, if a one-step problem uses them (built on demand:
-  // quadratic in the number of interactions sharing a dynamical system)
-  auto& topo = topology();
-  if (!topo.hasInteractionEdges() && _allNSProblems) {
-    for (auto& osnsp : *_allNSProblems)
-      if (osnsp && osnsp->needsInteractionEdges()) {
-        topo.buildInteractionEdges();
-        break;
-      }
-  }
-
-  // 1 - Process any pending OSI->DS associations
+  // 1 - Update the graphs from the model, process any pending OSI->DS associations
   initializeOSIAssociations();
 
   // 2 - Initialize index sets for OSIs
@@ -614,7 +509,7 @@ void siconos::simulation::Simulation::processEvents() {
 }
 
 void siconos::simulation::Simulation::clearNSDSChangeLog() {
-  nonSmoothDynamicalSystem()->clearChangeLogTo(_nsdsChangeLogPosition);
+  nonSmoothDynamicalSystem()->clearChangeLogTo(topology().revision());
 }
 
 void siconos::simulation::Simulation::updateT(double T) {

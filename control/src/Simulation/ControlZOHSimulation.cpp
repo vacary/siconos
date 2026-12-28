@@ -31,9 +31,6 @@ siconos::control::ControlZOHSimulation::ControlZOHSimulation(double t0, double T
   _processSimulation->setName("plant simulation");
   _processSimulation->insertIntegrator(_processIntegrator);
 
-  _DSG0 = _nsds->dynamicalSystems();
-  _IG0 = _nsds->interactions();
-
   // Control part
   _CM = std::make_shared<ControlManager>(_processSimulation);
 }

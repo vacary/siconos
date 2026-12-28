@@ -1242,7 +1242,7 @@ void TimeSteppingSchemesTest::beadsReplacedModelMoreauJean() {
 }
 
 void TimeSteppingSchemesTest::indexSetsOfTheSimulation() {
-  // the index sets of level > 0 belong to the simulation, I0 to the model
+  // the graphs belong to the simulation
   auto c = beads();
   setupSimulation(c, Scheme::moreau_jean, 2e-3);
   CPPUNIT_ASSERT_EQUAL(size_t(1), size_t(c.simulation->indexSetsSize()));
@@ -1252,7 +1252,7 @@ void TimeSteppingSchemesTest::indexSetsOfTheSimulation() {
   const auto n_active = active->size();
   CPPUNIT_ASSERT_EQUAL(size_t(2), size_t(first->indexSetsSize()));
   CPPUNIT_ASSERT_MESSAGE("contacts expected", n_active > 0);
-  CPPUNIT_ASSERT(first->indexSet(0) == c.nsds->interactions());
+  CPPUNIT_ASSERT_EQUAL(c.nsds->getNumberOfInteractions(), size_t(first->indexSet(0)->size()));
   CPPUNIT_ASSERT_THROW(first->indexSet(2), siconos::exception);
 
   // a second simulation of the same model has its own sets and leaves the first ones alone
@@ -1261,6 +1261,16 @@ void TimeSteppingSchemesTest::indexSetsOfTheSimulation() {
   c.simulation->initialize();
   CPPUNIT_ASSERT_EQUAL(size_t(2), size_t(c.simulation->indexSetsSize()));
   CPPUNIT_ASSERT(c.simulation->indexSet(1) != active);
+  CPPUNIT_ASSERT(c.simulation->indexSet(0) != first->indexSet(0));
+  for (auto& ds : c.nsds->dynamicalSystemsVector()) {
+    auto& g1 = *first->topology().dSG(0);
+    auto& g2 = *c.simulation->topology().dSG(0);
+    auto& p1 = g1.properties(g1.descriptor(ds));
+    auto& p2 = g2.properties(g2.descriptor(ds));
+    CPPUNIT_ASSERT(p1.osi() && p2.osi() && p1.osi() != p2.osi());
+    CPPUNIT_ASSERT(p1.iterationMatrix && p1.iterationMatrix != p2.iterationMatrix);
+    CPPUNIT_ASSERT(p1.workVectors != p2.workVectors);
+  }
   CPPUNIT_ASSERT(first->indexSet(1) == active);
   CPPUNIT_ASSERT_EQUAL(n_active, active->size());
 
@@ -1272,6 +1282,20 @@ void TimeSteppingSchemesTest::indexSetsOfTheSimulation() {
   c.nsds->removeInteraction(I0->bundle(*I0->begin()));
   c.simulation->initialize();
   CPPUNIT_ASSERT_MESSAGE("interaction removed", c.simulation->topology().hasChanged());
+}
+
+void TimeSteppingSchemesTest::beadsTwoSimulationsOfTheSameModel() {
+  // a simulation with another scheme, then the state is reset: the second simulation must give
+  // the same results as with a new model
+  auto c = beads();
+  setupSimulation(c, Scheme::direct_projection, 2e-3);
+  run(c, 300);
+  auto first = c.simulation;
+  for (auto& ds : c.nsds->dynamicalSystemsVector()) ds->resetToInitialState();
+  for (auto& inter : c.nsds->interactions()) inter->resetAllLambda();
+  c.nsds->setCurrentTime(c.nsds->t0());
+  setupSimulation(c, Scheme::moreau_jean, 2e-3);
+  check("beadsMoreauJean", run(c, 300, "beadsTwoSimulationsOfTheSameModel"));
 }
 
 void TimeSteppingSchemesTest::beadsCombinedProjection() {

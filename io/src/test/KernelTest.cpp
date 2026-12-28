@@ -269,10 +269,7 @@ void KernelTest::t6() {
 
     auto s = std::static_pointer_cast<TimeStepping>(sim);
     std::shared_ptr<siconos::modeling::Interaction> inter;
-    InteractionsGraph::VIterator ui, uiend;
-    auto indexSet0 = bouncingBall->interactions();
-    for (std::tie(ui, uiend) = indexSet0->vertices(); ui != uiend; ++ui)
-      inter = indexSet0->bundle(*ui);
+    for (const auto& i : bouncingBall->interactions()) inter = i;
 
     // --- Get the values to be plotted ---
     // -> saved in a matrix dataPlot

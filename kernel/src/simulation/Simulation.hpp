@@ -85,7 +85,7 @@ class Simulation : public std::enable_shared_from_this<Simulation> {
    */
   std::shared_ptr<siconos::modeling::NonSmoothDynamicalSystem> _nsds;
 
-  /** topology of the simulation: index sets of level > 0, access to the graphs of the model */
+  /** graphs of the simulation */
   Topology _topology;
 
   /** An interaction manager
@@ -132,10 +132,6 @@ class Simulation : public std::enable_shared_from_this<Simulation> {
   double _relativeConvergenceTol{10e-3};
 
   bool _isInitialized{false};
-
-  /** current NSDS changelog position */
-  std::list<siconos::modeling::NonSmoothDynamicalSystem::Change>::const_iterator
-      _nsdsChangeLogPosition;
 
   /** map of not-yet-initialized DS variables for each OS. This an internal and temporary map
       that must be empty after initialize. */
@@ -272,11 +268,10 @@ class Simulation : public std::enable_shared_from_this<Simulation> {
    *  sets, work data.
    *
    *  Single access point of the simulation, the integrators and the one-step problems to the
-   *  graphs. The index sets of level > 0, hasChanged and the symmetry option belong to the
-   *  simulation; the graph of the dynamical systems, I0 and their properties (integrators,
-   *  iteration matrices, work vectors) are still those of the model. Use
-   *  nonSmoothDynamicalSystem() for the data of the model (names, links, control data). See
-   * docs/devel/KERNEL_MODEL_SIMULATION_SPLIT.md.
+   *  graphs, which belong to the simulation with their properties (integrators, iteration
+   *  matrices, work vectors). They are updated from the model by initialize(), called at each
+   *  step. Use nonSmoothDynamicalSystem() for the data of the model (names, links, control
+   *  data). See docs/devel/KERNEL_MODEL_SIMULATION_SPLIT.md.
    */
   Topology& topology() { return _topology; }
 
@@ -353,7 +348,6 @@ class Simulation : public std::enable_shared_from_this<Simulation> {
       std::shared_ptr<siconos::modeling::NonSmoothDynamicalSystem> newPtr) {
     _nsds = newPtr;
     _topology.setModel(_nsds);
-    _nsdsChangeLogPosition = _nsds->changeLog().begin();
   }
 
   /** get tolerance
@@ -479,7 +473,7 @@ class Simulation : public std::enable_shared_from_this<Simulation> {
    */
   virtual void advanceToEvent() = 0;
 
-  /** clear the NSDS changelog up to current position.  If you have a
+  /** remove from the NSDS changelog the changes known by this simulation.  If you have a
    *  particularly dynamic simulation (DS and Interactions created and
    *  destroyed frequently), then it is important to call this
    *  periodically.
@@ -587,14 +581,17 @@ class Simulation : public std::enable_shared_from_this<Simulation> {
     Overload this method to update user model.*/
   virtual void updateWorldFromDS() { ; };
 
-  /** initialize OSI-DS links in the NSDS graph. */
+  /** first step of initialize(): update the graphs of the simulation from the model, build
+   *  the edges between the interactions if a one-step problem uses them, set the integrators
+   *  declared with associate(). */
   void initializeOSIAssociations();
 
-  /** initialize objects (DSs and Interations) found in the NSDS
-   *  Changelog and update the changelog iterator.
-   */
+  /** update the graphs of the simulation from the model and initialize the new interactions.
+   *  If needed, update the index sets and initialize the one-step problems. */
   void initializeNSDSChangelog();
 
+  /** update the graphs of the simulation from the model and initialize the new dynamical
+   *  systems; those without integrator get the first one of the simulation. */
   void applyNSDSChangelogForDS();
 
   /** initialize index sets for OSIs */

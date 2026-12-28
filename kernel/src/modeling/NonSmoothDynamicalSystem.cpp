@@ -7,7 +7,7 @@
 
 #include "NonSmoothDynamicalSystem.hpp"
 
-#include <unordered_set>
+#include <utility>
 
 #include "DynamicalSystem.hpp"
 #include "Interaction.hpp"
@@ -22,18 +22,23 @@
 // #define DEBUG_STDOUT
 #include "siconos_debug.h"
 
+namespace {
+
+/** apply a function to all the interactions of the model, in the order of their insertion
+ *  (order of the edges of the graph) */
+template <typename Function>
+void forEachInteraction(const siconos::graphs::DynamicalSystemsGraph& graph,
+                        Function&& function) {
+  siconos::graphs::DynamicalSystemsGraph::EIterator ei, eiend;
+  for (std::tie(ei, eiend) = graph.edges(); ei != eiend; ++ei) function(graph.bundle(*ei));
+}
+
+}  // namespace
+
 //  constructor
 siconos::modeling::NonSmoothDynamicalSystem::NonSmoothDynamicalSystem(double t0, double T)
     : _t0(t0), _T(T) {
-  // === empty graphs ===
   _dsGraph = std::make_shared<siconos::graphs::DynamicalSystemsGraph>();
-  _interactionsGraph = std::make_shared<siconos::graphs::InteractionsGraph>();
-  _interactionsGraph->update_vertices_indices();
-  _interactionsGraph->update_edges_indices();
-  // we push a first element in the list to avoid acces to null when
-  // we call --_changeLog.end();
-  _changeLog.push_back(Change(ChangeType::clearTopology));
-  DEBUG_EXPR(std::prev(_changeLog.end())->display());
 
   // see Simulation::initialize() for an explanation of why we
   // implement this changelog
@@ -58,15 +63,13 @@ void siconos::modeling::NonSmoothDynamicalSystem::Change::display() const {
   }
 }
 
-void siconos::modeling::NonSmoothDynamicalSystem::clearChangeLogTo(
-    const std::list<Change>::const_iterator& it) {
-  /* Given an interator into the changelog list, clear everything that
-   * comes before it. User must be careful calling this if he has two
-   * simulations, but in the one-simulation case (currently 100% of
-   * cases), calling this will prevent changelog from building up
-   * forever. Important especially for simulations using an
-   * InteractionManager, e.g. mechanics_run.py. */
-  _changeLog.erase(_changeLog.begin(), it);
+void siconos::modeling::NonSmoothDynamicalSystem::clearChangeLogTo(size_t revision) {
+  /* Important especially for simulations using an InteractionManager, e.g. mechanics_run.py:
+   * the changelog would build up forever. */
+  while (!_changeLog.empty() && _changeLogStart < revision) {
+    _changeLog.pop_front();
+    ++_changeLogStart;
+  }
 }
 
 // === DynamicalSystems management ===
@@ -74,218 +77,54 @@ void siconos::modeling::NonSmoothDynamicalSystem::clearChangeLogTo(
 void siconos::modeling::NonSmoothDynamicalSystem::display() const {
   std::cout << " ===== Non Smooth Dynamical System display =====\n ";
   std::cout << "---> isBVP = " << _BVP << std::endl;
-  _interactionsGraph->display();
-  std::cout << "---> last change :\n";
-  std::prev(_changeLog.end())->display();
+  _dsGraph->update_vertices_indices();
+  _dsGraph->update_edges_indices();
+  _dsGraph->display();
+  if (!_changeLog.empty()) {
+    std::cout << "---> last change :\n";
+    _changeLog.back().display();
+  }
   std::cout << "===================================================\n";
 }
 
-// === graphs ===
+// === graph ===
 
-void siconos::modeling::NonSmoothDynamicalSystem::_insertInteraction(
-    std::shared_ptr<siconos::modeling::Interaction> inter,
-    std::shared_ptr<siconos::modeling::DynamicalSystem> ds1,
-    std::shared_ptr<siconos::modeling::DynamicalSystem> ds2) {
-  // This function must
-  // - insert the interaction and the ds into the graphs
-  // - update graph properties related to modeling (ds_vars ...)
-  //
-  // Expected result : all interaction methods can be safely called after a call
-  // to this function (whatever the simulation is, if it exists or not).
-
-  auto ds2_ = ds2;
-  // _DSG is the hyper forest : (vertices : dynamical systems, edges :
-  // Interactions)
-  //
-  // _interactionsGraph is the hyper graph : (vertices : Interactions, edges :
-  // dynamical systems)
-  assert(_dsGraph->edges_number() == _interactionsGraph->size());
-
-  // _interactionsGraph = L(_DSG),  L is the line graph transformation
-  // vector of the Interaction
-  siconos::graphs::DynamicalSystemsGraph::VDescriptor dsgv1, dsgv2;
-  dsgv1 = _dsGraph->add_vertex(ds1);
-
-  if (ds2) {
-    dsgv2 = _dsGraph->add_vertex(ds2);
-  } else {
-    dsgv2 = dsgv1;
-    ds2_ = ds1;
-  }
-
-  // this may be a multi edges graph
-  assert(!_dsGraph->is_edge(dsgv1, dsgv2, inter));
-  assert(!_interactionsGraph->is_vertex(inter));
-  siconos::graphs::InteractionsGraph::VDescriptor ig_new_ve;
-  siconos::graphs::DynamicalSystemsGraph::EDescriptor new_ed;
-  if (_hasInteractionEdges) {
-    // edge of _dsGraph, vertex of _interactionsGraph and its edges to the interactions sharing
-    // a ds
-    std::tie(new_ed, ig_new_ve) = _dsGraph->add_edge(dsgv1, dsgv2, inter, *_interactionsGraph);
-  } else {
-    // edges of _interactionsGraph built on demand (buildInteractionEdges)
-    new_ed = _dsGraph->add_edge(dsgv1, dsgv2, inter);
-    ig_new_ve = _interactionsGraph->add_vertex(inter);
-  }
-
-  inter->initialize_read_access_to_ds_variables(*ds1, *ds2_);
-
-  // add self branches in vertex properties
-  // note : boost graph SEGFAULT on self branch removal
-  // see https://svn.boost.org/trac/boost/ticket/4622
-  _interactionsGraph->properties(ig_new_ve).source = ds1;
-  _interactionsGraph->properties(ig_new_ve).source_pos = 0;
-
-  if (!ds2)  // self loop in ds graph, source=target in interaction graph
-  {
-    _interactionsGraph->properties(ig_new_ve).target = ds1;
-    _interactionsGraph->properties(ig_new_ve).target_pos = 0;
-  } else {
-    _interactionsGraph->properties(ig_new_ve).target = ds2;
-    _interactionsGraph->properties(ig_new_ve).target_pos = ds1->dimension();
-  }
-
-  assert(_interactionsGraph->bundle(ig_new_ve) == inter);
-  assert(_interactionsGraph->is_vertex(inter));
-  assert(_dsGraph->is_edge(dsgv1, dsgv2, inter));
-  assert(_dsGraph->edges_number() == _interactionsGraph->size());
+const siconos::modeling::NonSmoothDynamicalSystem::Link&
+siconos::modeling::NonSmoothDynamicalSystem::_link(
+    const std::shared_ptr<Interaction>& inter) const {
+  auto it = _links.find(inter.get());
+  if (it == _links.end())
+    THROW_EXCEPTION("NonSmoothDynamicalSystem: the interaction is not in the model.");
+  return it->second;
 }
 
-namespace {
-
-/* an edge is removed from the graph of the dynamical systems if the corresponding vertex is
-   removed from the adjoint graph (interactions)
-*/
-struct VertexIsRemoved {
-  VertexIsRemoved(std::shared_ptr<siconos::modeling::Interaction> I,
-                  std::shared_ptr<siconos::graphs::DynamicalSystemsGraph> sg,
-                  std::shared_ptr<siconos::graphs::InteractionsGraph> asg)
-      : _I(I), __DSG(sg), __IG(asg) {};
-  bool operator()(siconos::graphs::DynamicalSystemsGraph::EDescriptor ed) {
-    if (__IG->is_vertex(__DSG->bundle(ed))) {
-      auto ivd = __IG->descriptor(__DSG->bundle(ed));
-
-      if (__IG->bundle(ivd) == _I) {
-        __IG->remove_vertex(__DSG->bundle(ed));
-
-        assert(__IG->size() == __DSG->edges_number() - 1);
-
-        return true;
-      } else {
-        return false;
-      }
-    } else {
-      return true;
-    }
-  }
-  std::shared_ptr<siconos::modeling::Interaction> _I{nullptr};
-  std::shared_ptr<siconos::graphs::DynamicalSystemsGraph> __DSG{nullptr};
-  std::shared_ptr<siconos::graphs::InteractionsGraph> __IG{nullptr};
-};
-
-/* an edge is removed from the graph of the dynamical systems if the corresponding vertex is
-   removed from the adjoint graph (interactions)
-*/
-struct VertexIsRemovedDS {
-  VertexIsRemovedDS(std::shared_ptr<siconos::modeling::DynamicalSystem> ds,
-                    std::shared_ptr<siconos::graphs::DynamicalSystemsGraph> sg,
-                    std::shared_ptr<siconos::graphs::InteractionsGraph> asg)
-      : _ds(ds), __DSG(sg), __IG(asg) {};
-  bool operator()(siconos::graphs::DynamicalSystemsGraph::EDescriptor ed) {
-    if (__IG->is_vertex(__DSG->bundle(ed))) {
-      auto ivd = __IG->descriptor(__DSG->bundle(ed));
-
-      if (__IG->properties(ivd).source == _ds || __IG->properties(ivd).target == _ds) {
-        __IG->remove_vertex(__DSG->bundle(ed));
-
-        assert(__IG->size() == __DSG->edges_number() - 1);
-
-        return true;
-      } else {
-        return false;
-      }
-    } else {
-      return true;
-    }
-  }
-  std::shared_ptr<siconos::modeling::DynamicalSystem> _ds{nullptr};
-  std::shared_ptr<siconos::graphs::DynamicalSystemsGraph> __DSG{nullptr};
-  std::shared_ptr<siconos::graphs::InteractionsGraph> __IG{nullptr};
-};
-
-}  // namespace
-
-/* remove an interaction : remove edges (Interaction) from _DSG if
-   corresponding vertices are removed from _interactionsGraph */
-void siconos::modeling::NonSmoothDynamicalSystem::_removeInteractionFromGraphs(
-    std::shared_ptr<siconos::modeling::Interaction> inter) {
-  std::shared_ptr<siconos::modeling::DynamicalSystem> ds1 =
-      _interactionsGraph->properties(_interactionsGraph->descriptor(inter)).source;
-  std::shared_ptr<siconos::modeling::DynamicalSystem> ds2 =
-      _interactionsGraph->properties(_interactionsGraph->descriptor(inter)).target;
-  _dsGraph->remove_out_edge_if(_dsGraph->descriptor(ds1),
-                               VertexIsRemoved(inter, _dsGraph, _interactionsGraph));
-  if (ds1 != ds2)
-    _dsGraph->remove_out_edge_if(_dsGraph->descriptor(ds2),
-                                 VertexIsRemoved(inter, _dsGraph, _interactionsGraph));
+const siconos::graphs::InteractionProperties&
+siconos::modeling::NonSmoothDynamicalSystem::linkProperties(
+    std::shared_ptr<Interaction> inter) const {
+  return _dsGraph->properties(_link(inter).edge);
 }
 
-/* remove a dynamical system : remove edges (DynamicalSystem) from _interactionsGraph if
-   corresponding vertices are removed from _DSG */
-void siconos::modeling::NonSmoothDynamicalSystem::_removeDynamicalSystemFromGraphs(
-    std::shared_ptr<siconos::modeling::DynamicalSystem> ds) {
-  _dsGraph->remove_edge_if(_dsGraph->descriptor(ds),
-                           VertexIsRemovedDS(ds, _dsGraph, _interactionsGraph));
-
-  // note: remove_vertex also calls clear_vertex and removes all in/out edges
-  _dsGraph->remove_vertex(ds);
+size_t siconos::modeling::NonSmoothDynamicalSystem::linkRevision(
+    std::shared_ptr<Interaction> inter) const {
+  return _link(inter).revision;
 }
 
-void siconos::modeling::NonSmoothDynamicalSystem::buildInteractionEdges() {
-  if (_hasInteractionEdges) return;
-
-  auto& DSG = *_dsGraph;
-  auto& IG = *_interactionsGraph;
-  // same edges, in the same order, as link() with the edges: the interactions are taken in
-  // their insertion order (vertices of _interactionsGraph) and each one is joined to the
-  // interactions inserted before it that share one of its dynamical systems, one edge per
-  // shared ds
-  std::unordered_set<const siconos::modeling::Interaction*> inserted;
-  std::unordered_set<const siconos::modeling::Interaction*> joined;
-  siconos::graphs::InteractionsGraph::VIterator vi, viend;
-  for (std::tie(vi, viend) = IG.vertices(); vi != viend; ++vi) {
-    auto inter = IG.bundle(*vi);
-    auto& p = IG.properties(*vi);
-    auto v1 = DSG.descriptor(p.source);
-    auto v2 = DSG.descriptor(p.target);
-    for (auto vdx : {v1, v2}) {
-      joined.clear();
-      siconos::graphs::DynamicalSystemsGraph::OEIterator oei, oeiend;
-      for (std::tie(oei, oeiend) = DSG.out_edges(vdx); oei != oeiend; ++oei) {
-        auto other = DSG.bundle(*oei);
-        if (other == inter || !inserted.count(other.get()) || joined.count(other.get()))
-          continue;
-        joined.insert(other.get());
-        IG.add_edge(*vi, IG.descriptor(other), DSG.bundle(vdx));
-      }
-      if (v1 == v2) break;
-    }
-    inserted.insert(inter.get());
-  }
-  _hasInteractionEdges = true;
-}
-
-void siconos::modeling::NonSmoothDynamicalSystem::updateGraphIndices() {
-  _interactionsGraph->update_vertices_indices();
-  _interactionsGraph->update_edges_indices();
-
-  _dsGraph->update_vertices_indices();
-  _dsGraph->update_edges_indices();
+void siconos::modeling::NonSmoothDynamicalSystem::_removeInteractionFromGraph(
+    std::shared_ptr<Interaction> inter) {
+  const auto source = linkProperties(inter).source;
+  const auto target = linkProperties(inter).target;
+  auto is_inter = [&](const siconos::graphs::DynamicalSystemsGraph::EDescriptor& ed) {
+    return _dsGraph->bundle(ed) == inter;
+  };
+  _dsGraph->remove_out_edge_if(_dsGraph->descriptor(source), is_inter);
+  if (source != target) _dsGraph->remove_out_edge_if(_dsGraph->descriptor(target), is_inter);
+  _links.erase(inter.get());
+  assert(_dsGraph->edges_number() == _links.size());
 }
 
 bool siconos::modeling::NonSmoothDynamicalSystem::hasInteraction(
     std::shared_ptr<siconos::modeling::Interaction> inter) const {
-  return _interactionsGraph->is_vertex(inter);
+  return _links.count(inter.get()) > 0;
 }
 
 bool siconos::modeling::NonSmoothDynamicalSystem::hasDynamicalSystem(
@@ -313,17 +152,20 @@ void siconos::modeling::NonSmoothDynamicalSystem::insertDynamicalSystem(
 
 void siconos::modeling::NonSmoothDynamicalSystem::removeDynamicalSystem(
     std::shared_ptr<DynamicalSystem> ds) {
-  assert(_dsGraph->edges_number() == _interactionsGraph->size() && "1");
-  _removeDynamicalSystemFromGraphs(ds);
-  assert(_dsGraph->edges_number() == _interactionsGraph->size() && "2");
+  if (!hasDynamicalSystem(ds))
+    THROW_EXCEPTION(
+        "NonSmoothDynamicalSystem::removeDynamicalSystem: the dynamical system is not in the "
+        "model.");
+  for (auto& inter : interactionsForDS(ds)) _removeInteractionFromGraph(inter);
+  // the properties are stored by descriptor, which may be reused
+  _dsGraph->eraseProperties(_dsGraph->descriptor(ds));
+  _dsGraph->remove_vertex(ds);
   _changeLog.push_back(Change(ChangeType::rmDynamicalSystem, ds));
 }
 
 void siconos::modeling::NonSmoothDynamicalSystem::removeInteraction(
     std::shared_ptr<Interaction> inter) {
-  assert(_dsGraph->edges_number() == _interactionsGraph->size());
-  _removeInteractionFromGraphs(inter);
-  assert(_dsGraph->edges_number() == _interactionsGraph->size());
+  _removeInteractionFromGraph(inter);
   _changeLog.push_back(Change(ChangeType::rmInteraction, inter));
 }
 
@@ -333,7 +175,10 @@ void siconos::modeling::NonSmoothDynamicalSystem::link(std::shared_ptr<Interacti
   _mIsLinear = (inter->relation()->isLinear() && _mIsLinear);
 
   // If the interaction is already in the graph remove it
-  if (hasInteraction(inter)) _removeInteractionFromGraphs(inter);
+  if (hasInteraction(inter)) _removeInteractionFromGraph(inter);
+
+  if (!hasDynamicalSystem(ds1)) insertDynamicalSystem(ds1);
+  if (ds2 && !hasDynamicalSystem(ds2)) insertDynamicalSystem(ds2);
 
   // Compute interaction dimension (sum of involved dynamical systems sizes)
   siconos::algebra::Index sumOfDSSizes = ds1->dimension();
@@ -343,13 +188,25 @@ void siconos::modeling::NonSmoothDynamicalSystem::link(std::shared_ptr<Interacti
   }
   inter->setDSSizes(sumOfDSSizes);
 
-  _insertInteraction(inter, ds1, ds2);
+  // Expected result : all interaction methods can be safely called after a call
+  // to this function (whatever the simulation is, if it exists or not).
+  const auto edge = _dsGraph->add_edge(_dsGraph->descriptor(ds1),
+                                       _dsGraph->descriptor(ds2 ? ds2 : ds1), inter);
+  auto& p = _dsGraph->properties(edge);
+  p.source = ds1;
+  p.source_pos = 0;
+  p.target = ds2 ? ds2 : ds1;  // self loop if there is only one ds
+  p.target_pos = ds2 ? ds1->dimension() : 0;
+  inter->initialize_read_access_to_ds_variables(*p.source, *p.target);
+
   _changeLog.push_back(Change(ChangeType::addInteraction, inter));
+  _links[inter.get()] = Link{edge, revision()};
+  assert(_dsGraph->edges_number() == _links.size());
 };
 
 void siconos::modeling::NonSmoothDynamicalSystem::clear() {
-  _interactionsGraph.reset();
-  _dsGraph.reset();
+  _links.clear();
+  _dsGraph = std::make_shared<siconos::graphs::DynamicalSystemsGraph>();
   _changeLog.push_back(Change(ChangeType::clearTopology));
 }
 
@@ -368,18 +225,10 @@ void siconos::modeling::NonSmoothDynamicalSystem::swapInMemory() {
 }
 void siconos::modeling::NonSmoothDynamicalSystem::pushInteractionsInMemory() {
   // Save Interactions state into Memory.
-
-  if (_interactionsGraph->size() > 0) {
-    // Temp FP : saveInOldVar was called for each osns and each osns call
-    // swapInOldVar for all interactions in the nsds.
-    // ==> let's do it only once, by the simu.
-
-    siconos::graphs::InteractionsGraph::VIterator ui, uiend;
-    auto indexSet0 = _interactionsGraph;
-    for (std::tie(ui, uiend) = indexSet0->vertices(); ui != uiend; ++ui) {
-      indexSet0->bundle(*ui)->swapInMemory();
-    }
-  }
+  // Temp FP : saveInOldVar was called for each osns and each osns call
+  // swapInOldVar for all interactions in the nsds.
+  // ==> let's do it only once, by the simu.
+  forEachInteraction(*_dsGraph, [](auto& inter) { inter->swapInMemory(); });
 }
 void siconos::modeling::NonSmoothDynamicalSystem::updateDSPlugins(double time) {
   // could be better to call bind method
@@ -399,15 +248,11 @@ void siconos::modeling::NonSmoothDynamicalSystem::updateInput(
   resetNonSmoothPart(level);
 
   // We compute input using lambda(level).
-  siconos::graphs::InteractionsGraph::VIterator ui, uiend;
-  std::shared_ptr<siconos::modeling::Interaction> inter;
-  auto indexSet0 = _interactionsGraph;
-  for (std::tie(ui, uiend) = indexSet0->vertices(); ui != uiend; ++ui) {
-    inter = indexSet0->bundle(*ui);
+  forEachInteraction(*_dsGraph, [&](auto& inter) {
     assert(inter->lowerLevelForInput() <= level);
     assert(inter->upperLevelForInput() >= level);
     inter->computeInput(time, level);
-  }
+  });
 
   DEBUG_END("Nonsmoothdynamicalsystem::updateInput(...)\n");
 }
@@ -419,15 +264,11 @@ void siconos::modeling::NonSmoothDynamicalSystem::updateOutput(
 
   DEBUG_BEGIN("siconos::modeling::NonSmoothDynamicalSystem::updateOutput(...)\n");
   DEBUG_PRINTF("with level = %i\n", level);
-  siconos::graphs::InteractionsGraph::VIterator ui, uiend;
-  std::shared_ptr<siconos::modeling::Interaction> inter;
-  auto indexSet0 = _interactionsGraph;
-  for (std::tie(ui, uiend) = indexSet0->vertices(); ui != uiend; ++ui) {
-    inter = indexSet0->bundle(*ui);
+  forEachInteraction(*_dsGraph, [&](auto& inter) {
     assert(inter->lowerLevelForOutput() <= level);
     assert(inter->upperLevelForOutput() >= level);
     inter->computeOutput(time, level);
-  }
+  });
   DEBUG_END(
       "siconos::modeling::NonSmoothDynamicalSystem::updateOutput(siconos::algebra::blocks::"
       "size_type "
@@ -441,30 +282,22 @@ void siconos::modeling::NonSmoothDynamicalSystem::updateOutput(
   // and for a range of levels in a single pass through I0.
   //  assert(level>=0);
 
-  siconos::graphs::InteractionsGraph::VIterator ui, uiend;
-  std::shared_ptr<siconos::modeling::Interaction> inter;
-  auto indexSet0 = _interactionsGraph;
-  for (std::tie(ui, uiend) = indexSet0->vertices(); ui != uiend; ++ui) {
-    inter = indexSet0->bundle(*ui);
+  forEachInteraction(*_dsGraph, [&](auto& inter) {
     assert(inter->lowerLevelForOutput() <= level_max);
     assert(inter->upperLevelForOutput() >= level_min);
     for (siconos::algebra::blocks::size_type level = level_min; level <= level_max; ++level)
       inter->computeOutput(time, level);
-  }
+  });
 }
 
 void siconos::modeling::NonSmoothDynamicalSystem::computeInteractionJacobians(double time) {
   DEBUG_BEGIN(
       "siconos::modeling::NonSmoothDynamicalSystem::computeInteractionJacobians(double "
       "time)\n");
-  siconos::graphs::InteractionsGraph::VIterator ui, uiend;
-  std::shared_ptr<siconos::modeling::Interaction> inter;
-  auto indexSet0 = _interactionsGraph;
-  for (std::tie(ui, uiend) = indexSet0->vertices(); ui != uiend; ++ui) {
-    inter = indexSet0->bundle(*ui);
+  forEachInteraction(*_dsGraph, [&](auto& inter) {
     inter->relation()->computeJach(time, *inter);
     inter->relation()->computeJacg(time, *inter);
-  }
+  });
   DEBUG_END(
       "siconos::modeling::NonSmoothDynamicalSystem::computeInteractionJacobians(double "
       "time)\n");
@@ -506,14 +339,16 @@ siconos::modeling::NonSmoothDynamicalSystem::dynamicalSystems() const {
   return _dsGraph;
 }
 
-siconos::graphs::InteractionsGraph::size_type
-siconos::modeling::NonSmoothDynamicalSystem::getNumberOfInteractions() const {
-  return _interactionsGraph->size();
+size_t siconos::modeling::NonSmoothDynamicalSystem::getNumberOfInteractions() const {
+  return _links.size();
 };
 
-const std::shared_ptr<siconos::graphs::InteractionsGraph>
+std::vector<std::shared_ptr<siconos::modeling::Interaction>>
 siconos::modeling::NonSmoothDynamicalSystem::interactions() const {
-  return _interactionsGraph;
+  std::vector<std::shared_ptr<siconos::modeling::Interaction>> result;
+  result.reserve(_links.size());
+  forEachInteraction(*_dsGraph, [&](auto& inter) { result.push_back(inter); });
+  return result;
 };
 
 std::vector<std::shared_ptr<siconos::modeling::DynamicalSystem>>
@@ -528,17 +363,6 @@ siconos::modeling::NonSmoothDynamicalSystem::dynamicalSystemsVector() const {
 
   return dynamicalSystemsVector;
 }
-std::vector<std::shared_ptr<siconos::modeling::Interaction>>
-siconos::modeling::NonSmoothDynamicalSystem::InteractionsVector() const {
-  std::vector<std::shared_ptr<siconos::modeling::Interaction>> interactionsVector;
-  auto indexSet0 = _interactionsGraph;
-  siconos::graphs::InteractionsGraph::VIterator ui, uiend;
-  for (std::tie(ui, uiend) = indexSet0->vertices(); ui != uiend; ++ui) {
-    interactionsVector.push_back(indexSet0->bundle(*ui));
-  }
-
-  return interactionsVector;
-}
 
 // === names, searches ===
 
@@ -549,47 +373,32 @@ void siconos::modeling::NonSmoothDynamicalSystem::setName(
 }
 
 std::string siconos::modeling::NonSmoothDynamicalSystem::name(
-    std::shared_ptr<siconos::modeling::DynamicalSystem> ds) {
+    std::shared_ptr<siconos::modeling::DynamicalSystem> ds) const {
   auto dsgv = _dsGraph->descriptor(ds);
   return _dsGraph->name.hasKey(dsgv) ? _dsGraph->name.at(dsgv) : std::string{};
 }
 
 void siconos::modeling::NonSmoothDynamicalSystem::setName(
     std::shared_ptr<siconos::modeling::Interaction> inter, const std::string& name) {
-  auto igv = _interactionsGraph->descriptor(inter);
-  _interactionsGraph->name.insert(igv, name);
+  _link(inter);  // exception if it is not in the model
+  _links[inter.get()].name = name;
 }
 
 std::string siconos::modeling::NonSmoothDynamicalSystem::name(
-    std::shared_ptr<siconos::modeling::Interaction> inter) {
-  auto igv = _interactionsGraph->descriptor(inter);
-  return _interactionsGraph->name.hasKey(igv) ? _interactionsGraph->name.at(igv)
-                                              : std::string{};
+    std::shared_ptr<siconos::modeling::Interaction> inter) const {
+  return _link(inter).name;
 }
 
 void siconos::modeling::NonSmoothDynamicalSystem::setControlProperty(
     std::shared_ptr<siconos::modeling::Interaction> inter, const bool isControlInteraction) {
-  auto ivd = _interactionsGraph->descriptor(inter);
-  auto dvd = _dsGraph->descriptor(_interactionsGraph->properties(ivd).target);
-  std::shared_ptr<siconos::modeling::Interaction> interG;
-  siconos::graphs::DynamicalSystemsGraph::OEIterator oei, oeiend;
-  for (std::tie(oei, oeiend) = _dsGraph->out_edges(dvd); oei != oeiend; ++oei) {
-    interG = _dsGraph->bundle(*oei);
-    if (inter == interG) {
-      _dsGraph->properties(*oei).forControl = isControlInteraction;
-      break;
-    }
-  }
-  _interactionsGraph->properties(ivd).forControl = isControlInteraction;
+  _dsGraph->properties(_link(inter).edge).forControl = isControlInteraction;
+  _changeLog.push_back(Change(ChangeType::setControlProperty, inter));
 }
 
 siconos::algebra::Index siconos::modeling::NonSmoothDynamicalSystem::numberOfConstraints()
     const {
   siconos::algebra::Index size = 0;
-  if (!_interactionsGraph) return size;
-  siconos::graphs::InteractionsGraph::VIterator vi, viend;
-  for (std::tie(vi, viend) = _interactionsGraph->vertices(); vi != viend; ++vi)
-    size += _interactionsGraph->bundle(*vi)->nonSmoothLaw()->size();
+  forEachInteraction(*_dsGraph, [&](auto& inter) { size += inter->nonSmoothLaw()->size(); });
   return size;
 }
 
@@ -638,44 +447,33 @@ siconos::modeling::NonSmoothDynamicalSystem::dynamicalSystem(const std::string& 
 
 std::shared_ptr<siconos::modeling::Interaction>
 siconos::modeling::NonSmoothDynamicalSystem::interaction(size_t requiredNumber) const {
-  siconos::graphs::InteractionsGraph::VIterator vi, vdend;
-  std::shared_ptr<siconos::modeling::Interaction> inter;
-  size_t currentNumber;
-  for (std::tie(vi, vdend) = _interactionsGraph->vertices(); vi != vdend; ++vi) {
-    inter = _interactionsGraph->bundle(*vi);
-    currentNumber = inter->number();
-    if (currentNumber == requiredNumber) return inter;
-  }
-
-  return inter;
+  siconos::graphs::DynamicalSystemsGraph::EIterator ei, eiend;
+  for (std::tie(ei, eiend) = _dsGraph->edges(); ei != eiend; ++ei)
+    if (_dsGraph->bundle(*ei)->number() == requiredNumber) return _dsGraph->bundle(*ei);
+  return nullptr;
 }
 
 std::shared_ptr<siconos::modeling::Interaction>
 siconos::modeling::NonSmoothDynamicalSystem::interaction(const std::string& name) const {
-  siconos::graphs::DynamicalSystemsGraph::VIterator vi, vdend;
-  for (std::tie(vi, vdend) = _interactionsGraph->vertices(); vi != vdend; ++vi) {
-    if (_interactionsGraph->name.hasKey(*vi) && name == _interactionsGraph->name.at(*vi))
-      return _interactionsGraph->bundle(*vi);
-  }
-
-  return std::shared_ptr<siconos::modeling::Interaction>();
+  // an interaction without name is never found
+  if (name.empty()) return nullptr;
+  siconos::graphs::DynamicalSystemsGraph::EIterator ei, eiend;
+  for (std::tie(ei, eiend) = _dsGraph->edges(); ei != eiend; ++ei)
+    if (_links.at(_dsGraph->bundle(*ei).get()).name == name) return _dsGraph->bundle(*ei);
+  return nullptr;
 }
 
 std::vector<std::shared_ptr<siconos::modeling::Interaction>>
 siconos::modeling::NonSmoothDynamicalSystem::interactionsForDS(
     std::shared_ptr<siconos::modeling::DynamicalSystem> ds) const {
-  siconos::graphs::InteractionsGraph::VIterator ui, uiend;
-  std::shared_ptr<siconos::modeling::Interaction> inter;
   std::vector<std::shared_ptr<siconos::modeling::Interaction>> result;
-  if (!ds) return result;
-  for (std::tie(ui, uiend) = _interactionsGraph->vertices(); ui != uiend; ++ui) {
-    inter = _interactionsGraph->bundle(*ui);
-    std::shared_ptr<siconos::modeling::DynamicalSystem> ds1 =
-        _interactionsGraph->properties(_interactionsGraph->descriptor(inter)).source;
-    std::shared_ptr<siconos::modeling::DynamicalSystem> ds2 =
-        _interactionsGraph->properties(_interactionsGraph->descriptor(inter)).target;
-    if (ds == ds1 || ds == ds2) result.push_back(inter);
-  }
+  if (!ds || !hasDynamicalSystem(ds)) return result;
+  siconos::graphs::DynamicalSystemsGraph::OEIterator oei, oeiend;
+  for (std::tie(oei, oeiend) = _dsGraph->out_edges(_dsGraph->descriptor(ds)); oei != oeiend;
+       ++oei)
+    // an interaction with one ds is a self loop, seen twice
+    if (result.empty() || result.back() != _dsGraph->bundle(*oei))
+      result.push_back(_dsGraph->bundle(*oei));
   return result;
 }
 
@@ -683,16 +481,11 @@ std::vector<std::shared_ptr<siconos::modeling::Interaction>>
 siconos::modeling::NonSmoothDynamicalSystem::interactionsForPairOfDS(
     std::shared_ptr<siconos::modeling::DynamicalSystem> dsA,
     std::shared_ptr<siconos::modeling::DynamicalSystem> dsB) const {
-  siconos::graphs::InteractionsGraph::VIterator ui, uiend;
-  std::shared_ptr<siconos::modeling::Interaction> inter;
   std::vector<std::shared_ptr<siconos::modeling::Interaction>> result;
   if (!dsA && !dsB) return result;
-  for (std::tie(ui, uiend) = _interactionsGraph->vertices(); ui != uiend; ++ui) {
-    inter = _interactionsGraph->bundle(*ui);
-    std::shared_ptr<siconos::modeling::DynamicalSystem> ds1 =
-        _interactionsGraph->properties(_interactionsGraph->descriptor(inter)).source;
-    std::shared_ptr<siconos::modeling::DynamicalSystem> ds2 =
-        _interactionsGraph->properties(_interactionsGraph->descriptor(inter)).target;
+  forEachInteraction(*_dsGraph, [&](auto& inter) {
+    const auto& ds1 = linkProperties(inter).source;
+    const auto& ds2 = linkProperties(inter).target;
     int found = 0;
     if (dsA == ds1)
       found = 1;
@@ -703,19 +496,15 @@ siconos::modeling::NonSmoothDynamicalSystem::interactionsForPairOfDS(
     else if (found == 1 && dsB == ds2)
       found = 0;
     if (found) result.push_back(inter);
-  }
+  });
   return result;
 }
 
 std::vector<std::shared_ptr<siconos::modeling::DynamicalSystem>>
 siconos::modeling::NonSmoothDynamicalSystem::dynamicalSystemsForInteraction(
     std::shared_ptr<siconos::modeling::Interaction> inter) const {
-  std::shared_ptr<siconos::modeling::DynamicalSystem> ds1 =
-      _interactionsGraph->properties(_interactionsGraph->descriptor(inter)).source;
-  std::shared_ptr<siconos::modeling::DynamicalSystem> ds2 =
-      _interactionsGraph->properties(_interactionsGraph->descriptor(inter)).target;
-  std::vector<std::shared_ptr<siconos::modeling::DynamicalSystem>> result;
-  if (ds1) result.push_back(ds1);
-  if (ds2 && ds1 != ds2) result.push_back(ds2);
+  const auto& link = linkProperties(inter);
+  std::vector<std::shared_ptr<siconos::modeling::DynamicalSystem>> result{link.source};
+  if (link.target != link.source) result.push_back(link.target);
   return result;
 }
