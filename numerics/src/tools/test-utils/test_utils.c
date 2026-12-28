@@ -93,7 +93,7 @@ void print_tests_collection_report(TestCase* collection, int n_failed, int* fail
 TestCase* build_test_collection_generic(int n_data, const char** data_collection,
                                         int n_solvers, int* solvers_ids) {
   int number_of_tests = n_data * n_solvers;
-  TestCase* collection = (TestCase*)malloc((size_t)number_of_tests * sizeof(TestCase));
+  TestCase* collection = (TestCase*)calloc((size_t)number_of_tests, sizeof(TestCase));
 
   for (int s = 0; s < n_solvers; ++s) {
     int current = s * n_data;

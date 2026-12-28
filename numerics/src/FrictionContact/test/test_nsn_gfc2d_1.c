@@ -61,7 +61,7 @@ TestCase* build_test_collection(int n_data, const char** data_collection,
   int n_presets = (int)(sizeof(presets) / sizeof(presets[0]));
 
   *number_of_tests = n_data * n_presets;
-  TestCase* collection = (TestCase*)malloc((*number_of_tests) * sizeof(TestCase));
+  TestCase* collection = (TestCase*)calloc((size_t)(*number_of_tests), sizeof(TestCase));
 
   int current = 0;
 

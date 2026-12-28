@@ -22,7 +22,7 @@ TestCase* build_test_collection(int n_data, const char** data_collection,
      FEM problems: docs/devel/GLOBAL_FRICTION_CONTACT.md#ipm-linear-systems) */
   int n_solvers = 3;
   *number_of_tests = n_data * n_solvers;
-  TestCase* collection = (TestCase*)malloc((*number_of_tests) * sizeof(TestCase));
+  TestCase* collection = (TestCase*)calloc((size_t)(*number_of_tests), sizeof(TestCase));
 
   int current = 0;
   for (int d = 0; d < n_data; d++) {

@@ -17,7 +17,7 @@ TestCase* build_test_collection(int n_data, const char** data_collection,
                                 int* number_of_tests) {
   int n_solvers = 4;
   *number_of_tests = n_data * n_solvers;
-  TestCase* collection = malloc((*number_of_tests) * sizeof(TestCase));
+  TestCase* collection = calloc((size_t)(*number_of_tests), sizeof(TestCase));
 
   /* Short regression test (< 1 s): the cases expected to fail on the Capsules data with the
      per-contact error (norm-inf rho, forced asymmetry + residual balancing,

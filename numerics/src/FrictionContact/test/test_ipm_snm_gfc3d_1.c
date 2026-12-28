@@ -26,7 +26,7 @@ TestCase* build_test_collection(int n_data, const char** data_collection,
      path following and the Newton systems reduced to v */
   int n_solvers = 6;
   *number_of_tests = n_data * n_solvers;
-  TestCase* collection = (TestCase*)malloc((*number_of_tests) * sizeof(TestCase));
+  TestCase* collection = (TestCase*)calloc((size_t)(*number_of_tests), sizeof(TestCase));
 
   int current = 0;
   for (int d = 0; d < n_data; d++) {

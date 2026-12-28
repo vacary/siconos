@@ -17,7 +17,7 @@ TestCase* build_test_collection(int n_data, const char** data_collection,
                                 int* number_of_tests) {
   int n_solvers = 1;
   *number_of_tests = n_data * n_solvers;
-  TestCase* collection = (TestCase*)malloc((*number_of_tests) * sizeof(TestCase));
+  TestCase* collection = (TestCase*)calloc((size_t)(*number_of_tests), sizeof(TestCase));
   // //printf("\n test_ipm_grfc3d_1.c 001 OK \n");
   int current = 0;
   for (int d = 0; d < n_data; d++) {

@@ -16,7 +16,7 @@
 TestCase* build_test_collection(int n_data, const char** data_collection,
                                 int* number_of_tests) {
   *number_of_tests = 22;  // n_data * n_solvers;
-  TestCase* collection = (TestCase*)malloc((*number_of_tests) * sizeof(TestCase));
+  TestCase* collection = (TestCase*)calloc((size_t)(*number_of_tests), sizeof(TestCase));
 
   // "External" solver parameters
   // -> same values for all tests.
