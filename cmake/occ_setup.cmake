@@ -31,7 +31,11 @@ set(SICONOS_HAS_OpenCASCADE TRUE CACHE INTERNAL "True if OpenCASCADE API has bee
 
 if(OpenCASCADE_FOUND)
 
-  if(OpenCASCADE_WITH_VTK) # Required for 7.6 but not for 7.7, 7.8  ...
+  if(OpenCASCADE_VERSION VERSION_GREATER_EQUAL 7.7)
+    # TKIVtk, TKIVtkDraw: VTK viewer of OCCT, not used by Siconos; their targets need the
+    # CMake targets of VTK (and of MPI when VTK is built with it, e.g. on Ubuntu).
+    list(FILTER OpenCASCADE_LIBRARIES EXCLUDE REGEX "^TKIVtk")
+  elseif(OpenCASCADE_WITH_VTK)
     find_package(VTK  REQUIRED  COMPONENTS CommonCore RenderingOpenGL2 RenderingFreeType)
   endif()
 

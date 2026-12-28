@@ -91,6 +91,8 @@ function(create_siconos_component COMPONENT)
   if(WITH_SANITIZER AND NOT ${COMPONENT} STREQUAL "externals")
     target_compile_options(${COMPONENT} PUBLIC "-fsanitize=address")
     target_compile_options(${COMPONENT} PUBLIC "-fsanitize=undefined")
+    # undefined behaviour stops the program: a test fails instead of printing a message
+    target_compile_options(${COMPONENT} PUBLIC "-fno-sanitize-recover=undefined")
     target_compile_options(${COMPONENT} PUBLIC "-fno-omit-frame-pointer")
     target_compile_options(${COMPONENT} PUBLIC "-fno-common")
     target_link_options(${COMPONENT} PUBLIC "-fsanitize=address")
