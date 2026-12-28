@@ -83,6 +83,14 @@ create_siconos_component(${COMPONENT})
 
 # --- Extra setup for the component ---
 
+# GCC (-Wstrict-overflow, devmode) warns about nlohmann_json (dtoa_impl) when it inlines it in
+# this file. The warning is located at the end of the file: a pragma around the #include has no
+# effect on it.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+  set_source_files_properties(src/fem/cable/TransportCableResult.cpp
+    PROPERTIES COMPILE_OPTIONS -Wno-strict-overflow)
+endif()
+
 # Links with other Siconos components
 target_link_libraries(mechanics PUBLIC
   externals # for boost/numerics/bindings
