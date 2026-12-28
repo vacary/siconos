@@ -142,7 +142,7 @@ namespace cxd
     return std::get<2>(s);
   }
 
-  static constexpr const bool clockwise(const any_vector auto& a,
+  static constexpr bool clockwise(const any_vector auto& a,
                                         const any_vector auto& b,
                                         const any_vector auto& c)
   {
