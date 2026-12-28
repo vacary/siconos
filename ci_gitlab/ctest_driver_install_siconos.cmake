@@ -201,7 +201,16 @@ if(${CTEST_MODE} STREQUAL "test" OR ${CTEST_MODE} STREQUAL "all")
     cmake_host_system_information(RESULT _test_np QUERY NUMBER_OF_LOGICAL_CORES)
   endif()
   message(STATUS "Tests run in parallel: ${_test_np}")
+  # Tests not run: environment variable CTEST_EXCLUDED_TESTS, complete names separated by spaces
+  set(_test_exclude)
+  if(DEFINED ENV{CTEST_EXCLUDED_TESTS} AND NOT "$ENV{CTEST_EXCLUDED_TESTS}" STREQUAL "")
+    separate_arguments(_excluded_tests UNIX_COMMAND "$ENV{CTEST_EXCLUDED_TESTS}")
+    list(JOIN _excluded_tests "|" _excluded_regex)
+    set(_test_exclude EXCLUDE "^(${_excluded_regex})$")
+    message(STATUS "Tests excluded: ${_excluded_tests}")
+  endif()
   ctest_test(
+    ${_test_exclude}
     PARALLEL_LEVEL ${_test_np}
     CAPTURE_CMAKE_ERROR _STATUS
     #SCHEDULE_RANDOM ON

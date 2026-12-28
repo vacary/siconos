@@ -37,10 +37,10 @@ built and saved during the current CI pipeline (named siconos-<branch-name> and 
 
 To check the complete pipeline, see https://gricad-gitlab.univ-grenoble-alpes.fr/nonsmooth/siconos/-/pipelines.
 
-* Ubuntu 26.04 is the default system: jobs `ubuntu26.04-{debug,release,asan}:{configure,build,test}`,
+* Ubuntu 26.04 is the default system: jobs `ubuntu26.04-full` and `ubuntu26.04-asan`,
   PETSc image (`ubuntu26.04-petsc`), documentation image (`image4doc`), jupyterlab and siconoslab
   images (used by siconos-tutorials). Its image `sources/ubuntu26.04` has no Fortran compiler.
-  Ubuntu 24.04 (long-term support) keeps one release build (`ubuntu24.04-release:*`).
+  Ubuntu 24.04 (long-term support) keeps one release build (`ubuntu24.04-release`).
   `ubuntu26.04:docker-build-manual` rebuilds that image without a "[docker-build]" commit (the jobs
   of that pipeline do not wait for it).
   `DOCKER_BUILD_ARGS` passes extra arguments to the kaniko builds (e.g. another base image of the
@@ -60,12 +60,22 @@ To check the complete pipeline, see https://gricad-gitlab.univ-grenoble-alpes.fr
 
 * One job per configuration (template `.siconos-ci`): configure, build and tests in a row
   (`ctest_siconos.sh` in mode "all"); the full output is in the artifact `build/siconos-ctest.log`,
-  its end in the job log. Only `ubuntu26.04-release` and `with-mechanisms` keep the build tree
+  its end in the job log. Only `ubuntu26.04-full` and `with-mechanisms` keep the build tree
   (`.siconos-ci-install`), for `jupyterlab:install` and `mambalab:install`.
 
-* `ubuntu26.04-vkernel` builds and tests the vkernel component
-  (`config_samples/siconos_ci_vkernel.cmake`, C++23: GCC >= 14). It is allowed to fail as long as
-  some vkernel tests do not match their references with GCC 15 (list in `.gitlab-ci.yml`).
+* `ubuntu26.04-full` builds and tests all the components in Release mode, mechanisms and vkernel
+  included (`config_samples/siconos_ci_full.cmake`; OpenCASCADE of the image, GCC >= 14). The
+  tests in its variable `CTEST_EXCLUDED_TESTS` (complete names separated by spaces, read by
+  `ctest_driver_install_siconos.cmake`) are not run: vkernel tests that do not match their
+  references with GCC 15.
+
+* `ubuntu26.04-asan`: debug build with the strict warnings and the address and undefined
+  behaviour sanitizers, without mechanisms and vkernel.
+
+* `with-mechanisms` (micromamba, OpenCASCADE 7.7) runs on main and for tags, on demand elsewhere
+  (`.main-or-manual`), as `mambalab:install` which uses its build tree. It is the only job with
+  pythonocc, needed by `mechanics/python/tests/test_occ_inertia.py`; without pythonocc, CMake
+  leaves this test out.
 
 * ccache: the images have ccache, the driver then configures with `WITH_CCACHE=ON`; GitLab cache
   per job and branch (`ccache-<job>-<branch>`, a new branch starts from the cache of main),

@@ -6,7 +6,8 @@
 # of non smooth dynamical systems.
 
 # ===============================================================================
-# Setup of the CI job with the vkernel component: siconos_ci_default.cmake + WITH_vkernel.
+# siconos_ci_default.cmake + WITH_vkernel, without OpenCASCADE (the CI job uses
+# siconos_ci_full.cmake).
 # vkernel needs C++23 with <print> (GCC >= 14) and pybind11 >= 3.0.2; some of its python
 # tests need meshio.
 #

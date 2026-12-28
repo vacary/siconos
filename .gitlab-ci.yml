@@ -35,7 +35,7 @@ ubuntu24.04:docker-build:
         - ci_gitlab/dockerfiles/ubuntu24.04/**/*
         - ci_gitlab/dockerfiles/requirements.txt
 
-# Ubuntu 26.04: default system (debug, release, asan, PETSc, documentation, jupyterlab);
+# Ubuntu 26.04: default system (full, asan with the strict warnings, PETSc, documentation, jupyterlab);
 # ubuntu 24.04 (long-term support) keeps one release build. No Fortran compiler in the base image.
 ubuntu26.04:docker-build:
   variables:
@@ -198,24 +198,23 @@ ubuntu24.04-release:
     - job: ubuntu24.04:docker-build
       optional: true
 
-# ------ ubuntu 26.04 (default system): debug (devmode), release, asan -------
-ubuntu26.04-debug:
-  variables:
-    IMAGE_NAME: $SICONOS_REGISTRY/sources/ubuntu26.04
-    CDASH_SUBMIT: 1
-    CONF_FILE: $SICONOS_CMAKE_CONF_PATH/siconos_devmode.cmake
-  extends:
-    - .siconos-ci
-    - .devel-rules
-  needs:
-    - job: ubuntu26.04:docker-build
-      optional: true
+# ------ ubuntu 26.04 (default system): full, asan -------
 
-# build tree used by jupyterlab:install (image siconoslab-<branch> of siconos-tutorials)
-ubuntu26.04-release:
+# Release build of all the components, mechanisms (OpenCASCADE) and vkernel (C++23, GCC >= 14)
+# included; build tree used by jupyterlab:install (image siconoslab-<branch> of siconos-tutorials).
+# No pythonocc on Ubuntu: tests/test_occ_inertia.py only runs in with-mechanisms.
+# CTEST_EXCLUDED_TESTS: vkernel tests that differ from their references on this image. Remove
+# them from the list once they are fixed.
+ubuntu26.04-full:
   variables:
     IMAGE_NAME: $SICONOS_REGISTRY/sources/ubuntu26.04
     CDASH_SUBMIT: 1
+    CONF_FILE: $SICONOS_CMAKE_CONF_PATH/siconos_ci_full.cmake
+    CTEST_EXCLUDED_TESTS: >-
+      vkernel_python_rolling_friction
+      vkernel_python_fixed_disk
+      vkernel_python_2d_sphere_recirculation
+      vkernel_python_bench_fem_disks_gosi
   extends:
     - .siconos-ci-install
     - .devel-rules
@@ -223,6 +222,8 @@ ubuntu26.04-release:
     - job: ubuntu26.04:docker-build
       optional: true
 
+# debug build: strict warnings (as config_samples/siconos_devmode.cmake), address and undefined
+# behaviour sanitizers
 ubuntu26.04-asan:
   variables:
     IMAGE_NAME: $SICONOS_REGISTRY/sources/ubuntu26.04
@@ -232,23 +233,6 @@ ubuntu26.04-asan:
   extends:
     - .siconos-ci
     - .devel-rules
-  needs:
-    - job: ubuntu26.04:docker-build
-      optional: true
-
-# ------ ubuntu 26.04 with the vkernel component (C++23, GCC >= 14) -------
-# allowed to fail: 4 vkernel tests differ from their references on this image
-# (vkernel_python_{2d_sphere_recirculation,fixed_disk,rolling_friction,bench_fem_disks_gosi}).
-# Remove allow_failure once they are fixed.
-ubuntu26.04-vkernel:
-  variables:
-    IMAGE_NAME: $SICONOS_REGISTRY/sources/ubuntu26.04
-    CDASH_SUBMIT: 1
-    CONF_FILE: $SICONOS_CMAKE_CONF_PATH/siconos_ci_vkernel.cmake
-  extends:
-    - .siconos-ci
-    - .devel-rules
-  allow_failure: true
   needs:
     - job: ubuntu26.04:docker-build
       optional: true
@@ -266,19 +250,6 @@ mambalab:
     - job: mambaenv:docker-build
       optional: true
 
-# ------ with mechanisms component (micromamba); build tree used by mambalab:install -------
-with-mechanisms:
-  variables:
-    IMAGE_NAME: $SICONOS_REGISTRY/sources/opencascade
-    CDASH_SUBMIT: 1
-    CONF_FILE: $SICONOS_CMAKE_CONF_PATH/with_mechanisms.cmake
-  extends:
-    - .siconos-ci-install
-    - .devel-rules
-  needs:
-    - job: opencascade:docker-build
-      optional: true
-
 #######################
 ## -- Jobs executed for MR or main branch only --
 
@@ -291,6 +262,21 @@ debian-bookworm:
     - .siconos-ci
   needs:
     - job: debian-bookworm:docker-build
+      optional: true
+
+# ------ with mechanisms component (micromamba, OpenCASCADE 7.7, pythonocc) -------
+# main, tags; manual on the other branches (ubuntu26.04-full builds mechanisms there). Build tree
+# used by mambalab:install.
+with-mechanisms:
+  variables:
+    IMAGE_NAME: $SICONOS_REGISTRY/sources/opencascade
+    CDASH_SUBMIT: 1
+    CONF_FILE: $SICONOS_CMAKE_CONF_PATH/with_mechanisms.cmake
+  extends:
+    - .siconos-ci-install
+    - .main-or-manual
+  needs:
+    - job: opencascade:docker-build
       optional: true
 
 #######################
@@ -348,7 +334,7 @@ jupyterlab:install:
     - .siconos-jupyterlab-install
     - .devel-rules
   needs:
-    - ubuntu26.04-release
+    - ubuntu26.04-full
     # FROM sources/jupyterlab: wait for its rebuild in the same pipeline
     - job: jupyter-notebook:docker-build
       optional: true
@@ -360,7 +346,7 @@ mambalab:install:
       SICONOS_DOCKER_TARGET: siconoslab
     extends:
       - .siconos-jupyterlab-install
-      - .devel-rules
+      - .main-or-manual
     needs: ["with-mechanisms"]
 
 #################

@@ -6,7 +6,8 @@
 # of non smooth dynamical systems.
 
 # ======================================================================
-# Debug mode (more warnings, ...), all components, no doc, some deps ...
+# Debug mode with the strict warnings of siconos_devmode.cmake and the address and undefined
+# behaviour sanitizers. All components but mechanisms and vkernel, no doc, some deps ...
 #
 #
 #
@@ -26,7 +27,7 @@ option(WITH_vkernel "Build vkernel component" OFF)
 option(WITH_PYB11_WRAPPER "Build and install python bindings" ON)
 
 # --- Build/compiling options ---
-set(WARNINGS_LEVEL 1 CACHE STRING "Set compiler diagnostics level. 0: no warnings, 1: developer's minimal warnings, 2: strict level, warnings to errors and so on.")
+set(WARNINGS_LEVEL 2 CACHE STRING "Set compiler diagnostics level. 0: no warnings, 1: developer's minimal warnings, 2: strict level, warnings to errors and so on.")
 option(WITH_TESTING "Enable 'make test' target" ON)
 set(CMAKE_BUILD_TYPE Debug CACHE STRING "build type (compiler options)" FORCE)
 

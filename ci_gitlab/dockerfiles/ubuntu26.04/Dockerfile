@@ -4,6 +4,8 @@
 
 # 1.ubuntu 26.04 image where we add all Siconos-required ubuntu packages, as root
 # No Fortran compiler: the default Siconos build needs none (gfortran only in the PETSc stage).
+# OpenCASCADE (libocct-*): mechanisms component. All the modules are required by its CMake
+# package. pythonocc is not packaged for Ubuntu.
 #
 FROM ubuntu:26.04 AS siconos-base
 ENV TZ=Europe/Paris
@@ -37,6 +39,14 @@ RUN  apt-get update && apt-get upgrade -y && apt-get install --no-install-recomm
 	libeigen3-dev \
 	libsundials-dev \
 	gdb \
+	libocct-foundation-dev \
+	libocct-modeling-data-dev \
+	libocct-modeling-algorithms-dev \
+	libocct-visualization-dev \
+	libocct-ocaf-dev \
+	libocct-data-exchange-dev \
+	libocct-draw-dev \
+	libocct-ivtk-dev \
 	&&  apt-get autoclean -y && apt-get autoremove -y&& rm -rf /var/lib/apt/lists/*
 RUN useradd -ms /bin/bash siconos-user
 

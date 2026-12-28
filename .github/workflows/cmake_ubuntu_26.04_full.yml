@@ -1,0 +1,118 @@
+# SPDX-FileCopyrightText: INRIA
+#
+# SPDX-License-Identifier: Apache-2.0
+
+name: ubuntu 26.04 full build (CDash)
+
+on: [push]
+
+jobs:
+  build:
+    # All the components, mechanisms and vkernel included: as the GitLab job ubuntu26.04-full
+    # (ci_gitlab/dockerfiles/ubuntu26.04/Dockerfile, config_samples/siconos_ci_full.cmake).
+    # Container: OpenCASCADE >= 7.7 and GCC >= 14 are not the default of Ubuntu 24.04.
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEBIAN_FRONTEND: noninteractive
+
+    steps:
+    - name: Install dependencies
+      # before the checkout, which needs git
+      run: |
+        apt-get update -y
+        apt-get install --no-install-recommends -y -qq \
+          ca-certificates \
+          git \
+          cmake \
+          ccache \
+          make \
+          g++ \
+          libgmp-dev \
+          libopenblas-dev \
+          liblapacke-dev \
+          libcppunit-dev \
+          libhdf5-dev \
+          lp-solve \
+          liblpsolve55-dev \
+          libbullet-dev \
+          libbullet-extras-dev \
+          python3-full \
+          libpython3-dev \
+          libxrender1 \
+          libboost-all-dev \
+          nlohmann-json3-dev \
+          libgl-dev \
+          libgl1 \
+          libeigen3-dev \
+          libsundials-dev \
+          libocct-foundation-dev \
+          libocct-modeling-data-dev \
+          libocct-modeling-algorithms-dev \
+          libocct-visualization-dev \
+          libocct-ocaf-dev \
+          libocct-data-exchange-dev \
+          libocct-draw-dev \
+          libocct-ivtk-dev
+
+    - uses: actions/checkout@v5
+
+    - name: Environment
+      # Paths set here: in a container, the paths of the expressions (github.workspace,
+      # runner.workspace) are those of the host. Install prefix of Siconos: VIRTUAL_ENV.
+      run: |
+        git config --global --add safe.directory "$GITHUB_WORKSPACE"
+        python3 -m venv $HOME/siconosenv
+        $HOME/siconosenv/bin/pip install --no-cache-dir -U -r ci_gitlab/dockerfiles/requirements.txt
+        echo "VIRTUAL_ENV=$HOME/siconosenv" >> $GITHUB_ENV
+        echo "$HOME/siconosenv/bin" >> $GITHUB_PATH
+        echo "CCACHE_DIR=$GITHUB_WORKSPACE/.ccache" >> $GITHUB_ENV
+        echo "CCACHE_BASEDIR=$GITHUB_WORKSPACE" >> $GITHUB_ENV
+
+    - name: Compiler cache
+      uses: actions/cache@v4
+      with:
+        path: .ccache
+        key: ccache-full-${{ github.ref_name }}-${{ github.run_id }}
+        restore-keys: |
+          ccache-full-${{ github.ref_name }}-
+          ccache-full-
+
+    - name: Configure, build, test and submit to CDash (cdash-ci.irisa.fr)
+      # Same CTest driver as GitLab CI (ci_gitlab/ctest_siconos.sh); the drop site
+      # is set in CTestConfig.cmake. The job fails if a phase fails.
+      # CTEST_EXCLUDED_TESTS: same list as ubuntu26.04-full in .gitlab-ci.yml.
+      env:
+        OPENBLAS_NUM_THREADS: 1
+        OMP_NUM_THREADS: 1
+        CCACHE_SLOPPINESS: pch_defines,time_macros,include_file_mtime,include_file_ctime
+        CCACHE_MAXSIZE: 2G
+        CTEST_EXCLUDED_TESTS: >-
+          vkernel_python_rolling_friction
+          vkernel_python_fixed_disk
+          vkernel_python_2d_sphere_recirculation
+          vkernel_python_bench_fem_disks_gosi
+      run: >
+        ctest -S $GITHUB_WORKSPACE/ci_gitlab/ctest_driver_install_siconos.cmake
+        -Dmodel=Experimental
+        -DCTEST_MODE=all
+        -DCDASH_SUBMIT=1
+        -DCTEST_SITE="github-actions-ubuntu-26.04"
+        -DUSER_OPTIONS_FILE=$GITHUB_WORKSPACE/config_samples/siconos_ci_full.cmake
+        -DCTEST_SOURCE_DIRECTORY=$GITHUB_WORKSPACE
+        -DCTEST_BINARY_DIRECTORY=$GITHUB_WORKSPACE/build
+        --output-junit test_results.xml
+        -V
+
+    - name: Archive test results
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: test-results-full
+        path: |
+          build/test_results.xml
+          build/Testing/Temporary/LastTest*.log
+        if-no-files-found: ignore
