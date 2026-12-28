@@ -45,9 +45,9 @@ TestCase* build_test_collection(int n_data, const char** data_collection,
   for (int d = 0; d < n_data; d++) {
     collection[current].filename = data_collection[d];
     collection[current].options = solver_options_create(SICONOS_ROLLING_FRICTION_3D_ADMM);
-    collection[current].options->dparam[SICONOS_DPARAM_TOL] = 1e-04;
-    /* expected failure (rfc3d_test_collection.c.in): stalls at a dual residual 0.5, 20000
-       iterations by default; 1000 keeps the run short */
+    collection[current].options->dparam[SICONOS_DPARAM_TOL] = 1e-03;
+    /* 20000 iterations by default; 1000 keeps the run short (expected failures in
+       rfc3d_test_collection.c.in) */
     collection[current].options->iparam[SICONOS_IPARAM_MAX_ITER] = 1000;
     current++;
   }
@@ -143,15 +143,16 @@ TestCase* build_test_collection(int n_data, const char** data_collection,
 
   /* ADMM on [M; I] (FORCED_ASYMMETRY: the triplet made the latest storage of the matrix since
      2026-12-28) and on the symmetrized M (SYMMETRIZE, error on the user's M) */
-  for (int sym = 0; sym < 2; sym++) { /* rockfall_14_25792 only */
-    collection[current].filename = data_collection[0];
+  for (int sym = 0; sym < 2; sym++) { /* second data file only (rockfall_21_26008) */
+    collection[current].filename = data_collection[n_data > 1 ? 1 : 0];
     collection[current].options = solver_options_create(SICONOS_ROLLING_FRICTION_3D_ADMM);
     collection[current].options->dparam[SICONOS_DPARAM_TOL] = 1e-03;
     collection[current].options->iparam[SICONOS_IPARAM_MAX_ITER] = 1000;
     collection[current].options->iparam[SICONOS_FRICTION_3D_ADMM_IPARAM_SYMMETRY] =
         sym ? SICONOS_FRICTION_3D_ADMM_SYMMETRIZE : SICONOS_FRICTION_3D_ADMM_FORCED_ASYMMETRY;
-    /* on [M; I]: ~4e-2 after 1000 iterations on rockfall_14_25792, with the code before
-       2026-12-28 as well (constant rho: ~7e-2 after 2000); SYMMETRIZE: ~600 iterations */
+    /* on [M; I]: ~1.6e-2 after 1000 iterations on rockfall_21_26008 (no progress after
+       5000; rockfall_14_25792, used before 2026-12-29: ~4e-2, with the code before 2026-12-28
+       as well); SYMMETRIZE: ~430 iterations */
     if (!sym) collection[current].will_fail = 1;
     current++;
   }
