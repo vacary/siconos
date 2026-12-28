@@ -752,7 +752,7 @@ void gfc3d_ADMM(GlobalFrictionContactProblem* restrict problem, double* restrict
 
   DEBUG_PRINT("Strategies for dealing with symmetry \n");
 
-  LinearSolverPtr linear_solver;
+  LinearSolverPtr linear_solver = NULL;
   NumericsMatrix* Msym = NULL;
 
   if (options->iparam[SICONOS_FRICTION_3D_ADMM_IPARAM_SYMMETRY] ==
@@ -798,6 +798,14 @@ void gfc3d_ADMM(GlobalFrictionContactProblem* restrict problem, double* restrict
         "gfc3d_admm",
         "iparam[SICONOS_FRICTION_3D_ADMM_IPARAM_SYMMETRY] = %i is not implemented",
         options->iparam[SICONOS_FRICTION_3D_ADMM_IPARAM_SYMMETRY]);
+
+  if (!linear_solver) { /* error above: *info is set */
+    if (problem->M != M_original) NM_free(problem->M);
+    if (problem->H != H_original) NM_free(problem->H);
+    problem->M = M_original;
+    problem->H = H_original;
+    return;
+  }
 
   assert((int)problem->H->size1 == problem->numberOfContacts * problem->dimension);
   /* matrices of the iterations (sparse copies, symmetrized M); the error uses the user's */

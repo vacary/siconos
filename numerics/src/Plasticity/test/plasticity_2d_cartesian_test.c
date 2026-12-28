@@ -298,7 +298,13 @@ static void test_footing(void) {
     return;
   }
   PlasticityStressCoordinates c = PLASTICITY_STRESS_COORDINATES_CARTESIAN_VOIGT;
-  int nc = problem->numberOfCones, n = 3 * nc;
+  const int nc = problem->numberOfCones;
+  if (nc <= 0) {
+    check(0, "no cone in the data file", 0.);
+    plasticityProblem_free(problem);
+    return;
+  }
+  const int n = 3 * nc;
   PlasticityProblem* cartesian = plasticity_copy(problem);
   double* Ms = cartesian_matrix(c, n, problem->M->dense);
   NM_free(cartesian->M);

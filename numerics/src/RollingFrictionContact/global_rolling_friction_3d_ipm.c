@@ -2708,7 +2708,7 @@ void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restric
   }
 
   /* -------------------------- Print into matlab file -------------------------- */
-  FILE *iterates, *iterates_python;
+  FILE *iterates = NULL, *iterates_python = NULL;
   char matlab_name[100];
   snprintf(matlab_name, sizeof(matlab_name), "iteratesNC%d.m", n);
 
@@ -2760,6 +2760,7 @@ void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restric
     /* writing data in a Matlab file */
     if (options->iparam[SICONOS_FRICTION_3D_IPM_IPARAM_ITERATES_MATLAB_FILE]) {
       // iterates = fopen("iterates.m", "w");
+      if (iterates) fclose(iterates); /* solver restarted (reinit) */
       iterates = fopen(matlab_name, "w");
 
       print_data_prob_matlab_file(M, f, H, w, d, n, m, problem->mu, problem->mu_r, iterates);
@@ -2911,7 +2912,10 @@ void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restric
 
       /* writing solution data in a Python file */
       if (options->iparam[SICONOS_FRICTION_3D_IPM_IPARAM_ITERATES_PYTHON_FILE]) {
-        if (iteration == 0) iterates_python = fopen(python_name, "w");
+        if (iteration == 0) {
+          if (iterates_python) fclose(iterates_python); /* solver restarted (reinit) */
+          iterates_python = fopen(python_name, "w");
+        }
         print_interes_prob_python_file(iteration, globalVelocity, velocity, velocity_1,
                                        velocity_2, reaction, reaction_1, reaction_2, d, n, m,
                                        iterates_python);
@@ -5722,9 +5726,9 @@ void global_rolling_friction_3d_IPM(GlobalRollingFrictionContactProblem* restric
 
   options->dparam[SICONOS_FRICTION_3D_IPM_DPARAM_PROJECTION_ERROR] = proj_error;
 
-  if (options->iparam[SICONOS_FRICTION_3D_IPM_IPARAM_ITERATES_MATLAB_FILE]) fclose(iterates);
+  if (iterates) fclose(iterates);
 
-  if (options->iparam[SICONOS_FRICTION_3D_IPM_IPARAM_ITERATES_PYTHON_FILE]) {
+  if (iterates_python) {
     fprintf(iterates_python, "it = %d\n", iteration + 1);
     fclose(iterates_python);
   }

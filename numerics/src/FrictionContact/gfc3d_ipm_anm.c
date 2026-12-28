@@ -575,7 +575,7 @@ static int anm_schur_solve(const anm_model* md, double* b) {
     du[2] = t[2];
     anm_arw_prod(cd + 3, du, y);
     for (int i = 0; i < 3; i++) y[i] = bC[3 * c + i] - y[i];
-    anm_arw_solve(cd, y, dr0 + 3 * c);
+    if (anm_arw_solve(cd, y, dr0 + 3 * c)) return 1;
   }
   /* K dv = b_D + H P dr0 */
   for (int k = 0; k < nd; k++) md->work_nd[k] = md->p[k] * dr0[k];
@@ -601,7 +601,7 @@ static int anm_schur_solve(const anm_model* md, double* b) {
     t[0] += ds; /* du */
     anm_arw_prod(cd + 3, t, y);
     for (int i = 0; i < 3; i++) y[i] = bC[3 * c + i] - y[i];
-    anm_arw_solve(cd, y, dr);
+    if (anm_arw_solve(cd, y, dr)) return 1;
     for (int i = 0; i < 3; i++) {
       bP[3 * c + i] = t[i];
       bC[3 * c + i] = dr[i];

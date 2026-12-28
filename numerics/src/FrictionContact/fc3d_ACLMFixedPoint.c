@@ -50,10 +50,10 @@ int fc3d_ACLMFixedPoint(FrictionContactProblem* problem, double* reaction, doubl
   double tolerance = dparam[SICONOS_DPARAM_TOL];
 
   if (options->numberOfInternalSolvers < 1) {
-    return numerics_error(
-        "fc3d_ACLMFixedpoint",
-        "The ACLM Fixed Point method needs options for the internal solvers, "
-        "please check your options.");
+    return *info = numerics_error(
+               "fc3d_ACLMFixedpoint",
+               "The ACLM Fixed Point method needs options for the internal solvers, "
+               "please check your options.");
   }
 
   SolverOptions* internalsolver_options = options->internalSolvers[0];
@@ -66,7 +66,7 @@ int fc3d_ACLMFixedPoint(FrictionContactProblem* problem, double* reaction, doubl
   int iter = 0;      /* Current iteration number */
   double error = 1.; /* Current error */
   int hasNotConverged = 1;
-  soclcp_InternalSolverPtr internalsolver;
+  soclcp_InternalSolverPtr internalsolver = NULL;
 
   SecondOrderConeLinearComplementarityProblem* soclcp =
       (SecondOrderConeLinearComplementarityProblem*)malloc(
@@ -104,7 +104,12 @@ int fc3d_ACLMFixedPoint(FrictionContactProblem* problem, double* reaction, doubl
           "==========================\n");
     internalsolver = &soclcp_VI_ExtraGradient;
   } else {
-    assert(0);
+    *info = numerics_error("fc3d_ACLMFixedPoint", "unknown internal solver: id %d",
+                           internalsolver_options->solverId);
+    free(soclcp->q);
+    free(soclcp->coneIndex);
+    free(soclcp);
+    return *info;
   }
 
   double normUT;

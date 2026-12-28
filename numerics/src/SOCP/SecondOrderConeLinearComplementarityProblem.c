@@ -109,12 +109,24 @@ int secondOrderConeLinearComplementarityProblem_newFromFile(
       "secondOrderConeLinearComplementarityProblem_newFromFile("
       "SecondOrderConeLinearComplementarityProblem* problem, FILE* file)\n");
   int n = 0;
-  int nc = 0;
+  int nc_read = 0;
   int i;
 
+  problem->M = NULL;
+  problem->q = NULL;
+  problem->coneIndex = NULL;
+  problem->tau = NULL;
+
   check_io(fscanf(file, "%d\n", &n));
+  check_io(fscanf(file, "%d\n", &nc_read));
+  const int nc = nc_read;
+  if (n < 0 || nc < 0) {
+    problem->n = 0;
+    problem->nc = 0;
+    return numerics_error("secondOrderConeLinearComplementarityProblem_newFromFile",
+                          "invalid sizes in the file: n = %d, nc = %d", n, nc);
+  }
   problem->n = n;
-  check_io(fscanf(file, "%d\n", &nc));
   problem->nc = nc;
   problem->M = NM_new_from_file(file);
 

@@ -60,8 +60,7 @@ static SparseBlockCoordinateMatrix* fc3d_extract_diagonal_blocks(
   for (int contact = 0; contact < nc; ++contact) {
     //    sbcm->blocksize0[contact]=2;
     //    sbcm->blocksize1[contact]=2;
-    if (problem->M->storageType != NM_SPARSE_BLOCK)
-      sbcm->block[contact] = (double*)calloc(sizeof(double*), 4);
+    if (problem->M->storageType != NM_SPARSE_BLOCK) sbcm->block[contact] = NV_calloc(4);
     CHECK_RETURN(NM_extract_diag_block2(problem->M, contact, &sbcm->block[contact]) ==
                  NUMERICS_OK);
   }
@@ -78,7 +77,7 @@ static SparseBlockCoordinateMatrix* fc3d_free_diagonal_blocks(
     }
   }
   if (sbcm->blocksize0) free(sbcm->blocksize0);
-  if (sbcm->blocksize0) free(sbcm->blocksize0);
+  if (sbcm->blocksize1) free(sbcm->blocksize1);
   if (sbcm->block) free(sbcm->block);
   free(sbcm);
   return NULL;
@@ -317,10 +316,7 @@ void fc2d_nsgs(FrictionContactProblem* problem, double* reaction, double* veloci
                      "-- FC2D - NSGS - error: determinant diagonal block in W is zero \n");
     *info = 1;
     diagonal_blocks = fc3d_free_diagonal_blocks(problem, diagonal_blocks);
-    free(diagonal_block_determinant);
-    free(local_problem->q);
-    free(local_problem->M);
-    free(local_problem);
+    free(local_problem); /* its M and q are not allocated yet */
     return;
   }
 

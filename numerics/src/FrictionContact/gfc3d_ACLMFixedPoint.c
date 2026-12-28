@@ -60,6 +60,11 @@ void gfc3d_ACLMFixedPoint(GlobalFrictionContactProblem* restrict problem,
   }
 
   SolverOptions* internalsolver_options = options->internalSolvers[0];
+  if (internalsolver_options->solverId != SICONOS_CONVEXQP_ADMM) {
+    *info = numerics_error("gfc3d_ACLMFixedPoint", "unknown internal solver: id %d",
+                           internalsolver_options->solverId);
+    return;
+  }
 
   if (verbose > 0) {
     solver_options_print(options);
@@ -69,7 +74,6 @@ void gfc3d_ACLMFixedPoint(GlobalFrictionContactProblem* restrict problem,
   int iter = 0;      /* Current iteration number */
   double error = 1.; /* Current error */
   int hasNotConverged = 1;
-  internalSolverPtr internalsolver;
 
   ConvexQP* cqp = (ConvexQP*)malloc(sizeof(ConvexQP));
   cqp->size = n;
@@ -97,15 +101,11 @@ void gfc3d_ACLMFixedPoint(GlobalFrictionContactProblem* restrict problem,
   gfc3d_as_cqp->cqp = cqp;
   gfc3d_as_cqp->gfc3d = problem;
   gfc3d_as_cqp->options = options;
-  if (internalsolver_options->solverId == SICONOS_CONVEXQP_ADMM) {
-    numerics_printf_verbose(1,
-                            " ========================== set ADMM solver internal ConveQP "
-                            "problem ==========================\n");
-    internalsolver = &convexQP_ADMM;
-    convexQP_ADMM_init(cqp, options->internalSolvers[0]);
-  } else {
-    assert(0);
-  }
+  numerics_printf_verbose(1,
+                          " ========================== set ADMM solver internal ConveQP "
+                          "problem ==========================\n");
+  internalSolverPtr internalsolver = &convexQP_ADMM;
+  convexQP_ADMM_init(cqp, options->internalSolvers[0]);
 
   double normUT;
   int cumul_iter = 0;

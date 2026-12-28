@@ -1960,7 +1960,7 @@ void gfc3d_IPM_SNM(GlobalFrictionContactProblem* restrict problem, double* restr
   NumericsMatrix *J = NULL, *J_dense = NULL;
   NumericsMatrix *arrow_r = NULL, *arrow_u = NULL;
 
-  long J_nzmax;
+  long J_nzmax = 0; /* LS_4X4_QP2: set when J is built */
   size_t H_nzmax = NM_nnz(H);
   size_t M_nzmax = NM_nnz(M);
   //  size_t arrow_nzmax = 0;

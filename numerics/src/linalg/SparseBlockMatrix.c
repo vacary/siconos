@@ -2458,9 +2458,9 @@ int sparseMatrixNext(sparse_matrix_iterator* it) {
         return 1;
       } else {
         /* next column */
+        assert(it->counter1 >= 0);
         it->counter1++;
 
-        assert(it->counter1 >= 0);
         assert(it->counter1 < (it->mat->n + 1));
         it->counter2 = it->mat->p[it->counter1];
 
@@ -2499,9 +2499,9 @@ int sparseMatrixNext(sparse_matrix_iterator* it) {
         return 1;
       } else {
         /* next line */
+        assert(it->counter1 >= 0);
         it->counter1++;
 
-        assert(it->counter1 >= 0);
         assert(it->counter1 < (it->mat->m + 1));
 
         it->counter2 = it->mat->p[it->counter1];

@@ -420,7 +420,10 @@ void natural_map_error_cache_free(SolverOptions* options) {
 void natural_map_error_cache_end(SolverOptions* options) {
   if (!options || !options->errorData) return;
   NaturalMapErrorCache* c = (NaturalMapErrorCache*)options->errorData;
-  if (--c->depth <= 0) natural_map_error_cache_free(options);
+  if (c->depth <= 1)
+    natural_map_error_cache_free(options);
+  else
+    c->depth--;
 }
 
 const double* natural_map_error_cache_lookup(const SolverOptions* options, const void* key1,
