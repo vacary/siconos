@@ -26,6 +26,7 @@
 #include "Relay.hpp"
 #include "RollingFrictionContact.hpp"
 #include "RollingFrictionContactProblem.h"
+#include "Simulation.hpp"
 #include "SolverOptions.h"
 // #include "Relay_options.h"
 
@@ -61,6 +62,8 @@ PYBIND11_MODULE(nonsmooth_formulations, m) {
       .def("numericsSolverOptions",
            &siconos::nonsmooth_formulations::OneStepNSProblem::numericsSolverOptions,
            py::return_value_policy::reference_internal, "Access to solver options object")
+      .def("simulation", &siconos::nonsmooth_formulations::OneStepNSProblem::simulation,
+           "the simulation that owns the problem (None before its insertion)")
       .def("setMaxSize", &siconos::nonsmooth_formulations::OneStepNSProblem::setMaxSize,
            "Set the maximum size of the nonsmooth problem")
       .def("setNumericsVerboseMode",

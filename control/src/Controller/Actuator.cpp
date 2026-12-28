@@ -40,7 +40,7 @@ void siconos::control::Actuator::initialize(
   }
 
   // Init the control variable and add the necessary properties
-  auto& DSG0 = *nsds.topology()->dSG(0);
+  auto& DSG0 = *nsds.dynamicalSystems();
   auto dsgVD = DSG0.descriptor(_sensor->getDS());
   if (_B) {
     DSG0.B[dsgVD] = _B;

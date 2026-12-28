@@ -152,7 +152,7 @@ class StressLinearTIR : public siconos::modeling::LagrangianLinearTIR {
   void display() const override;
 
   /** @brief allocation of memory space for relations in the graph
-   *      Warning: internal use only (called from Topology)
+   *      Warning: internal use only (called from NonSmoothDynamicalSystem::link)
    *  @param dslink a container of vectors (pointers), from the parent interaction
    *  @param ds1 first ds concerned by the relation
    *  @param ds2 second ds concerned by the relation

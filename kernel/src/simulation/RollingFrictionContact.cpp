@@ -58,13 +58,13 @@ void siconos::nonsmooth_formulations::RollingFrictionContact::initialize(
   // Connect to the right function according to dim. of the problem
 
   // get topology
-  auto& topology = simulation()->graphs();
+  auto& topology = simulation()->topology();
 
   // Note that interactionBlocks is up to date since updateInteractionBlocks
   // has been called during OneStepNSProblem::initialize()
 
   // Fill vector of friction coefficients
-  auto sizeMu = simulation()->graphs().indexSet(0)->size();
+  auto sizeMu = simulation()->topology().indexSet(0)->size();
   _mu->reserve(sizeMu);
   _muR->reserve(sizeMu);
   if (_contactProblemDim == 6) _muS->reserve(sizeMu);

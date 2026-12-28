@@ -12,6 +12,7 @@
 
 #include "MechanicsIO.hpp"
 #include "NonSmoothDynamicalSystem.hpp"
+#include "Simulation.hpp"
 
 namespace py = pybind11;
 
@@ -26,13 +27,17 @@ PYBIND11_MODULE(_io, m) {
       .def("contactPoints", &siconos::io::MechanicsIO::contactPoints,
            py::return_value_policy::move)
       .def("contactContactWork", &siconos::io::MechanicsIO::contactContactWork,
-           py::return_value_policy::move, py::arg("nsds"), py::arg("index_Set") = 1,
+           py::return_value_policy::move, py::arg("simulation"), py::arg("index_Set") = 1,
            py::arg("omega") = 0.5, py::arg("tol") = 1e-8,
            "return the dissipation values  of all contact points as a matrix where"
            "each row corresponds to a contact, row[i] = id, normal contact work, "
            "tangent contact work, friction dissipation, contact status")
       .def("contactInternalVariables", &siconos::io::MechanicsIO::contactInternalVariables,
-           py::return_value_policy::move, py::arg("nsds"), py::arg("index_Set") = 1,
+           py::return_value_policy::move, py::arg("simulation"), py::arg("index_Set") = 1,
            "return internal variables of all contact points as a matrix where"
-           "each row corresponds to a contact");
+           "each row corresponds to a contact")
+      .def("domains", &siconos::io::MechanicsIO::domains, py::return_value_policy::move,
+           py::arg("simulation"),
+           "return the domain of all contact points as a matrix where each row corresponds to "
+           "a contact, row[i] = domain, id");
 }

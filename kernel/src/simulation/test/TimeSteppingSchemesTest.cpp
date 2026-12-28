@@ -1241,6 +1241,39 @@ void TimeSteppingSchemesTest::beadsReplacedModelMoreauJean() {
   check("beadsMoreauJean", run(c, 300, "beadsReplacedModelMoreauJean"));
 }
 
+void TimeSteppingSchemesTest::indexSetsOfTheSimulation() {
+  // the index sets of level > 0 belong to the simulation, I0 to the model
+  auto c = beads();
+  setupSimulation(c, Scheme::moreau_jean, 2e-3);
+  CPPUNIT_ASSERT_EQUAL(size_t(1), size_t(c.simulation->indexSetsSize()));
+  run(c, 300);
+  auto first = c.simulation;
+  auto active = first->indexSet(1);
+  const auto n_active = active->size();
+  CPPUNIT_ASSERT_EQUAL(size_t(2), size_t(first->indexSetsSize()));
+  CPPUNIT_ASSERT_MESSAGE("contacts expected", n_active > 0);
+  CPPUNIT_ASSERT(first->indexSet(0) == c.nsds->interactions());
+  CPPUNIT_ASSERT_THROW(first->indexSet(2), siconos::exception);
+
+  // a second simulation of the same model has its own sets and leaves the first ones alone
+  setupSimulation(c, Scheme::moreau_jean, 2e-3);
+  CPPUNIT_ASSERT_EQUAL(size_t(1), size_t(c.simulation->indexSetsSize()));
+  c.simulation->initialize();
+  CPPUNIT_ASSERT_EQUAL(size_t(2), size_t(c.simulation->indexSetsSize()));
+  CPPUNIT_ASSERT(c.simulation->indexSet(1) != active);
+  CPPUNIT_ASSERT(first->indexSet(1) == active);
+  CPPUNIT_ASSERT_EQUAL(n_active, active->size());
+
+  // the simulation sees an interaction removed from the model
+  c.simulation->topology().setHasChanged(false);
+  c.simulation->initialize();
+  CPPUNIT_ASSERT_MESSAGE("nothing changed", !c.simulation->topology().hasChanged());
+  auto I0 = c.simulation->indexSet(0);
+  c.nsds->removeInteraction(I0->bundle(*I0->begin()));
+  c.simulation->initialize();
+  CPPUNIT_ASSERT_MESSAGE("interaction removed", c.simulation->topology().hasChanged());
+}
+
 void TimeSteppingSchemesTest::beadsCombinedProjection() {
   auto c = beads();
   setupSimulation(c, Scheme::combined_projection, 2e-3);
@@ -1736,8 +1769,8 @@ void TimeSteppingSchemesTest::stackMoreauJeanSymmetricGraph() {
   // same as stackMoreauJean, with the symmetric version of the interaction graphs
   // (OneStepNSProblem::updateInteractionBlocks, symmetric case): same trajectory
   auto c = stack(false);
-  c.nsds->setSymmetric(true);
   setupSimulation(c, Scheme::moreau_jean, 4e-3);
+  c.simulation->setSymmetric(true);
   check("stackMoreauJeanSymmetricGraph", run(c, 200, "stackMoreauJeanSymmetricGraph"));
 }
 

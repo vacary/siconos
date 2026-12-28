@@ -1168,7 +1168,7 @@ void siconos::integrators::MoreauJeanOSI::updateInput(double time, unsigned int 
       "siconos::integrators::MoreauJeanOSI::updateInput(double time, unsigned int level)\n");
   DEBUG_PRINTF("level = %u\n", level);
 
-  auto& indexSet0 = *simulation()->graphs().indexSet(0);
+  auto& indexSet0 = *simulation()->topology().indexSet(0);
 
   // we first compute p[1] from lambda[1] on indexSet0, as in
   // OneStepIntegrator::updateInput: lambda[1] is zero for the interactions that are not

@@ -262,7 +262,7 @@ void KernelTest::t6() {
     double h = sim->timeStep();
     int N = (int)((T - t0) / h);  // Number of time steps
 
-    auto dsg = bouncingBall->topology()->dSG(0);
+    auto dsg = bouncingBall->dynamicalSystems();
 
     auto ball = std::static_pointer_cast<siconos::modeling::LagrangianDS>(
         dsg->bundle(*(dsg->begin())));
@@ -270,7 +270,7 @@ void KernelTest::t6() {
     auto s = std::static_pointer_cast<TimeStepping>(sim);
     std::shared_ptr<siconos::modeling::Interaction> inter;
     InteractionsGraph::VIterator ui, uiend;
-    auto indexSet0 = bouncingBall->topology()->indexSet(0);
+    auto indexSet0 = bouncingBall->interactions();
     for (std::tie(ui, uiend) = indexSet0->vertices(); ui != uiend; ++ui)
       inter = indexSet0->bundle(*ui);
 

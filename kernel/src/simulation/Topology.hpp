@@ -6,424 +6,165 @@
 // of non smooth dynamical systems.
 
 /*! \file Topology.hpp
-  \brief Describes the topology of the DynamicalSystem and Interaction in the Simulation
+  \brief Graphs of a simulation: index sets of the interactions
 */
 #ifndef TOPOLOGY_H
 #define TOPOLOGY_H
 
-#include <memory>  // shared_from_this
+#include <cstddef>
+#include <memory>
 #include <vector>
 
 #include "SiconosSerialization.hpp"
 #include "SimulationGraphs.hpp"
 
+namespace siconos::modeling {
+class NonSmoothDynamicalSystem;
+}
+
 namespace siconos::simulation {
 
 /**
-   This class describes the topology of the non-smooth dynamical
-   system. It holds all the "potential" Interactions".
+   Topology of a simulation: the graphs used by the simulation, its integrators and its
+   one-step problems (Simulation::topology()).
 
-   Topology is built in NSDS constructors but initialized in
-   Simulation->initialize(), ie when all Interactions have been
-   clearly defined.
+   - The graph of the dynamical systems and the index set I0 (all the interactions) are those
+     of the model (NonSmoothDynamicalSystem::dynamicalSystems() and interactions()): this
+     class only gives access to them.
+   - The index sets of level > 0 (the active interactions, see Simulation::updateIndexSet()),
+     the flag hasChanged and the symmetry option belong to the simulation: two simulations of
+     the same model have their own.
 
-   Note that indexSet0 holds all the possible relations (declared by
-   user) not only those which are "actives".
+   The integrators assigned to the dynamical systems, the iteration matrices and the work
+   vectors are still properties of the graphs of the model. An interaction removed from the
+   model stays in the index sets of level > 0 until the next update of these sets.
 
-   Construction consists in:
-   - link with the NSDS that owns the topology.
-
-   Initialization consists in:
-   - scan of all the interactions of the NSDS
-   - initialization of each interaction
-   - insertion of the relations of all the Interaction into indexSet0
-
-   Insertion of an Interaction into the set indexSet0:
-   addInteractionInIndexSet0(std::shared_ptr<siconos::modeling::Interaction> inter) for each
-   relation of the interaction, it creates a new Interaction and inserts it into indexSet0 It
-   also counts the total number of "constraints" in the system.
+   See docs/devel/KERNEL_MODEL_SIMULATION_SPLIT.md.
 */
-class Topology : public std::enable_shared_from_this<Topology> {
+class Topology {
+ public:
+  using InteractionsGraphPtr = std::shared_ptr<siconos::graphs::InteractionsGraph>;
+  using size_type = std::vector<InteractionsGraphPtr>::size_type;
+
  private:
   ACCEPT_SERIALIZATION(Topology);
 
-  /** dynamical systems graphs */
-  std::vector<std::shared_ptr<siconos::graphs::DynamicalSystemsGraph>> _DSG;
+  /** the model, which owns the graph of the dynamical systems and I0 */
+  std::shared_ptr<siconos::modeling::NonSmoothDynamicalSystem> _model{nullptr};
 
-  /** Interaction graphs (_IG[0]=L[DSG[0]], L is the line graph
-      transformation) */
-  std::vector<std::shared_ptr<siconos::graphs::InteractionsGraph>> _IG;
+  /** index sets of level > 0: _activeSets[i] is the index set of level i + 1 */
+  std::vector<InteractionsGraphPtr> _activeSets;
 
-  /** check if topology is static or  not */
-  bool _hasChanged = true;
+  /** true if the index sets have changed since their last update */
+  bool _hasChanged{true};
 
   /** symmetry in the blocks computation */
-  bool _symmetric = false;
+  bool _symmetric{false};
 
-  /** true when the edges of the interaction graph _IG[0] are built (see
-      buildInteractionEdges) */
-  bool _interactionEdges = false;
-
-  /** initializations ( time invariance) from non
-      smooth laws kind */
-  struct SetupFromNslaw;
-  friend struct Topology::SetupFromNslaw;
-
-  // === PRIVATE FUNCTIONS ===
-
-  /** schedules the relations of Interaction inter into IndexSet0 (ie
-   *  creates the corresponding Interactions and add them into _DSG
-   *  and _IG)
-   *
-   *  \param  inter the Interaction to add
-   *  \param ds1 a std::shared_ptr<siconos::modeling::DynamicalSystem> first dynamical system
-   * linked to the interaction \param ds2 a std::shared_ptr<siconos::modeling::DynamicalSystem>
-   * second dynamical system linked to the interaction (default = None) \return a vertex
-   * descriptor of the new vertex in IndexSet0
-   */
-  std::pair<siconos::graphs::DynamicalSystemsGraph::EDescriptor,
-            siconos::graphs::InteractionsGraph::VDescriptor>
-  __addInteractionInIndexSet0(std::shared_ptr<siconos::modeling::Interaction> inter,
-                              std::shared_ptr<siconos::modeling::DynamicalSystem> ds1,
-                              std::shared_ptr<siconos::modeling::DynamicalSystem> ds2 =
-                                  std::shared_ptr<siconos::modeling::DynamicalSystem>());
-
-  /** remove an Interaction from _IG and _DSG
-   *
-   *  \param inter a pointer to the Interaction to be removed
-   */
-  void __removeInteractionFromIndexSet(std::shared_ptr<siconos::modeling::Interaction> inter);
-
-  /** remove a siconos::modeling::DynamicalSystem from _IG and _DSG
-   *
-   *  \param ds a pointer to the Dynamical System to be removed
-   */
-  void __removeDynamicalSystemFromIndexSet(
-      std::shared_ptr<siconos::modeling::DynamicalSystem> ds);
-
-  // Rules of five ...
-  Topology(const Topology&) = delete;
-  Topology(Topology&&) = delete;
-  Topology& operator=(const Topology&) = delete;
-  Topology& operator=(Topology&&) = delete;
+  /** \return the model, exception if there is none */
+  siconos::modeling::NonSmoothDynamicalSystem& model() const;
 
  public:
-  using size_type =
-      std::vector<std::shared_ptr<siconos::graphs::InteractionsGraph>>::size_type;
+  /** no model (default constructor of Simulation) */
+  Topology() = default;
 
-  /** default constructor */
-  Topology();
+  /** \param model the simulated nonsmooth dynamical system */
+  explicit Topology(std::shared_ptr<siconos::modeling::NonSmoothDynamicalSystem> model);
 
-  /** destructor */
-  ~Topology() noexcept;
-
-  // === GETTERS/SETTERS ===
-
-  /** check if an dynamical system is already a vertex of the DSs graph.
+  /** replace the model: the index sets of level > 0 are removed, the symmetry option is kept
    *
-   *  \param ds the DS to test
-   *  \return true if ds is in the graph
+   *  \param model the new nonsmooth dynamical system
    */
-  bool hasDynamicalSystem(std::shared_ptr<siconos::modeling::DynamicalSystem> ds) const;
+  void setModel(std::shared_ptr<siconos::modeling::NonSmoothDynamicalSystem> model);
 
-  /** check if an interaction is already a vertex of the Interactions graph.
-   *
-   *  \param inter the Interaction to test
-   *  \return true if inter is in the graph
+  // === graphs of the model ===
+
+  /** \return the graph of the dynamical systems
+   *  \param num level, 0 only
    */
-  bool hasInteraction(std::shared_ptr<siconos::modeling::Interaction> inter) const;
+  std::shared_ptr<siconos::graphs::DynamicalSystemsGraph> dSG(size_t num) const;
 
-  /** remove an Interaction from the topology. The interaction is
-   *  removed from Dynamical Systems graph and Interactions Graph.
-   *  The interaction is not removed from actives subgraphs : see updateIndexSet
-   *
-   *  \param inter the interaction to remove
-   */
-  void removeInteraction(std::shared_ptr<siconos::modeling::Interaction> inter);
+  /** \return the graph of all the interactions of the model */
+  InteractionsGraphPtr indexSet0() const;
 
-  /** add a dynamical system
+  /** set the integrator of a dynamical system
    *
-   *  \param ds the DynamicalSystem to add
-   */
-  void insertDynamicalSystem(std::shared_ptr<siconos::modeling::DynamicalSystem> ds);
-
-  /** remove a Dynamical System from the topology. The dynamical
-   *  system is removed from Dynamical Systems graph and Interactions
-   *  Graph.  The dynamical system is not removed from actives
-   *  subgraphs : see updateIndexSet
-   *
-   *  \param ds the dynamical system to remove
-   */
-  void removeDynamicalSystem(std::shared_ptr<siconos::modeling::DynamicalSystem> ds);
-
-  /** set the name for this Dynamical System
-   *
-   *  \param ds a pointer to the system
-   *  \param name the name of the DynamicalSystem
-   */
-  void setName(std::shared_ptr<siconos::modeling::DynamicalSystem> ds,
-               const std::string& name);
-
-  /** get the name for this Dynamical System
-   *
-   *  \param ds a pointer to the system
-   *  \return name the name of the DynamicalSystem, or empty string if not found.
-   */
-  std::string name(std::shared_ptr<siconos::modeling::DynamicalSystem> ds);
-
-  /** set the name for an Interaction
-   *
-   *  \param inter a pointer to the Interaction
-   *  \param name the name of the Interaction
-   */
-  void setName(std::shared_ptr<siconos::modeling::Interaction> inter, const std::string& name);
-
-  /** get the name for this Interaction
-   *
-   *  \param inter a pointer to the Interaction
-   *  \return name the name of the Interaction, or empty string if not found.
-   */
-  std::string name(std::shared_ptr<siconos::modeling::Interaction> inter);
-
-  /** set the OSI for this DynamicalSystem
-   *
-   *  \param ds the DynamicalSystem
-   *  \param OSI the integrator to use for this DS
+   *  \param ds the dynamical system
+   *  \param osi the integrator
    */
   void setOSI(std::shared_ptr<siconos::modeling::DynamicalSystem> ds,
-              std::shared_ptr<siconos::integrators::OneStepIntegrator> OSI);
+              std::shared_ptr<siconos::integrators::OneStepIntegrator> osi);
 
-  /** link two dynamical systems to a relation
-   *
-   *  \param inter a std::shared_ptr<siconos::modeling::Interaction>
-   *  \param ds a std::shared_ptr<DynamicalSystem>
-   *  \param ds2 a std::shared_ptr<DynamicalSystem> (optional)
-   *  \return a vertex descriptor of the new vertex in IndexSet0
-   */
-  std::pair<siconos::graphs::DynamicalSystemsGraph::EDescriptor,
-            siconos::graphs::InteractionsGraph::VDescriptor>
-  link(std::shared_ptr<siconos::modeling::Interaction> inter,
-       std::shared_ptr<siconos::modeling::DynamicalSystem> ds,
-       std::shared_ptr<siconos::modeling::DynamicalSystem> ds2 =
-           std::shared_ptr<siconos::modeling::DynamicalSystem>());
+  /** \return true if the edges of I0 are built, see
+   *  NonSmoothDynamicalSystem::hasInteractionEdges() */
+  bool hasInteractionEdges() const;
 
-  /** specify if the given Interaction is for controlling the DS
-   *
-   *  \param inter Interaction
-   *  \param isControlInteraction true if the Interaction is used for
-   *  control purposes
-   **/
-  void setControlProperty(std::shared_ptr<siconos::modeling::Interaction> inter,
-                          const bool isControlInteraction);
-
-  /** get a pointer to the graph of all Interactions.
-   *
-   *  \return a std::shared_ptr<siconos::graphs::InteractionsGraph>
-   */
-  inline std::shared_ptr<siconos::graphs::InteractionsGraph> indexSet0() const {
-    return _IG[0];
-  }
-
-  std::shared_ptr<siconos::graphs::InteractionProperties> interaction_properties(
-      unsigned int index, std::shared_ptr<siconos::modeling::Interaction> inter) {
-    auto ui = indexSet(index)->descriptor(inter);
-    return std::make_shared<siconos::graphs::InteractionProperties>(
-        indexSet(index)->properties(ui));
-  };
-
-  /** get a pointer to the graph at level num of Interactions
-   *
-   *  \param num the number of indexSet
-   *  \return a std::shared_ptr<siconos::graphs::InteractionsGraph>
-   */
-  std::shared_ptr<siconos::graphs::InteractionsGraph> indexSet(size_type num) const;
-
-  /** get a pointer to the graph at level num of Interactions
-   *
-   *  \return a std::shared_ptr<siconos::graphs::InteractionsGraph>
-   */
-  inline size_t numberOfIndexSet() const { return _IG.size(); };
-
-  /** reset graph at level num of Interactions
-   *
-   *  \param num the indexSet to reset
-   */
-  inline void resetIndexSetPtr(size_t num) {
-    assert(num < _IG.size());
-
-    // .. global properties may be defined here with
-    // InteractionsSubGraphProperties(), see SiconosProperties.hpp
-    // VertexSubProperties or EdgeSubProperties and the macros
-    // INSTALL_GRAPH_PROPERTIES
-
-    _IG[num] = std::make_shared<siconos::graphs::InteractionsGraph>();
-
-    _IG[num]->properties().symmetric = _symmetric;
-    _IG[num]->update_vertices_indices();
-    _IG[num]->update_edges_indices();
-  };
-
-  /** get a pointer to the graph at level num of Dynamical System
-   *
-   *  \param num the level
-   *  \return a shared ptr to the DynamicalSystemsGraph
-   */
-  inline std::shared_ptr<siconos::graphs::DynamicalSystemsGraph> dSG(size_t num) const {
-    assert(num < _DSG.size());
-    return _DSG[num];
-  };
-
-  /** get the number of Interactions Graphs
-   *
-   *  \return the number of Interactions Graphs
-   */
-  inline size_t indexSetsSize() const { return _IG.size(); };
-
-  /** get the size of the  InteractionGraphs at a given level
-   *
-   *  \param level
-   *  \return size of the  InteractionGraphs at a given level
-   */
-  inline size_t indexSetSize(size_t level) const { return _IG[level]->size(); };
-
-  /** resize Interactions Graphs
-   *
-   *  \param newSize the new size
-   */
-  inline void indexSetsResize(size_t newSize) { _IG.resize(newSize); };
-
-  // --- _hasChanged ---
-
-  /** set _hasChanged to val
-   *
-   *  \param val a bool
-   */
-  inline void setHasChanged(const bool val) { _hasChanged = val; }
-
-  /** check
-   *
-   *  \return a bool
-   */
-  inline bool hasChanged() const { return _hasChanged; }
-
-  /** \return the number of scalar constraints of the interactions of indexSet0: sum of the
-   *  sizes of their nonsmooth laws. Computed at each call.
-   */
-  siconos::algebra::Index numberOfConstraints() const;
-
-  void clear();
-
-  /** edges of the interaction graphs
-   *
-   *  _IG[0] is the line graph of _DSG[0]: an edge (labelled by the dynamical system)
-   *  between two interactions that share a dynamical system. These edges carry the
-   *  extra-diagonal blocks of the reduced (Delassus) assembly
-   *  (LinearOSNSAssemblyType::REDUCED_BLOCK, OSNSMatrix::fillM) and are used by the
-   *  projection schemes. For n interactions on the same dynamical system (the elements of a
-   *  finite element solid) there are n(n - 1)/2 of them, in _IG[0] and again in the index
-   *  sets, quadratic in memory and in time.
-   *
-   *  They are therefore built on demand: link() inserts only the vertex while
-   *  hasInteractionEdges() is false; Simulation::initialize() calls buildInteractionEdges()
-   *  if one of its one-step problems needs them (OneStepNSProblem::needsInteractionEdges()),
-   *  after which link() maintains them. The edges are built in the order link() would have
-   *  built them.
-   *
-   *  \return true if the edges of _IG[0] are built
-   */
-  inline bool hasInteractionEdges() const { return _interactionEdges; }
-
-  /** build the edges of _IG[0] (nothing if they are already built); the index sets of
-   *  level > 0 must be empty (their edges are copied from _IG[0] when interactions are
-   *  inserted in them) */
+  /** build the edges of I0 (NonSmoothDynamicalSystem::buildInteractionEdges()). The index sets
+   * of level > 0 must be empty: their edges are copied from I0 when interactions are inserted
+   * in them. */
   void buildInteractionEdges();
 
-  /** set symmetry in the blocks computation
+  // === index sets ===
+
+  /** \return the index set of level num, exception if it does not exist
+   *  \param num 0 for all the interactions of the model
+   */
+  InteractionsGraphPtr indexSet(size_type num) const;
+
+  /** \return the number of index sets, I0 included */
+  size_type indexSetsSize() const { return _activeSets.size() + 1; }
+
+  /** \return the number of index sets, I0 included */
+  size_type numberOfIndexSet() const { return indexSetsSize(); }
+
+  /** \return the number of interactions in the index set of level num
+   *  \param num level
+   */
+  size_t indexSetSize(size_type num) const;
+
+  /** set the number of index sets. The new ones must be created by resetIndexSetPtr().
+   *
+   *  \param newSize number of index sets, I0 included (at least 1)
+   */
+  void indexSetsResize(size_type newSize);
+
+  /** replace an index set by an empty one
+   *
+   *  \param num level, > 0
+   */
+  void resetIndexSetPtr(size_type num);
+
+  /** number the vertices and the edges of all the graphs and set the symmetry option of the
+   *  index sets of level > 0 */
+  void setProperties();
+
+  /** \return the number of dynamical systems involved in an index set
+   *  \param num level of the index set
+   */
+  size_t numberOfInvolvedDS(size_type num) const;
+
+  /** \return the number of dynamical systems involved in a set of interactions
+   *  \param indexSet the set of interactions
+   */
+  static size_t numberOfInvolvedDS(siconos::graphs::InteractionsGraph& indexSet);
+
+  // === flags ===
+
+  /** \param val true to tell the one-step problems that the index sets have changed */
+  void setHasChanged(bool val) { _hasChanged = val; }
+
+  /** \return true if the index sets have changed since their last update */
+  bool hasChanged() const { return _hasChanged; }
+
+  /** symmetry in the blocks computation, taken into account at the next
+   *  Simulation::initialize() (called at each step)
    *
    *  \param val a bool
    */
   void setSymmetric(bool val) { _symmetric = val; }
 
-  /** initialize graphs properties */
-  void setProperties();
-
-  /** Get a dynamical system using its number
-   *  \warning O(n) complexity
-   *
-   *  \param requiredNumber the required number
-   *  \return a siconos::modeling::DynamicalSystem
-   */
-  std::shared_ptr<siconos::modeling::DynamicalSystem> getDynamicalSystem(
-      size_t requiredNumber) const;
-
-  /** list and display all dynamical systems
-   */
-  void displayDynamicalSystems() const;
-
-  /** Get a dynamical system using its name
-   *  \warning O(n) complexity
-   *
-   *  \param name the name of the dynamical system
-   *  \return a siconos::modeling::DynamicalSystem
-   */
-  std::shared_ptr<siconos::modeling::DynamicalSystem> getDynamicalSystem(
-      std::string name) const;
-
-  /** Get a interaction using its number
-   *  \warning O(n) complexity
-   *
-   *  \param requiredNumber the required number
-   *  \return an Interaction
-   */
-  std::shared_ptr<siconos::modeling::Interaction> getInteraction(size_t requiredNumber) const;
-
-  /** Get a interaction using its name
-   *  \warning O(n) complexity
-   *
-   *  \param name the name of the Interaction
-   *  \return an Interaction pointer
-   */
-  std::shared_ptr<siconos::modeling::Interaction> getInteraction(std::string name) const;
-
-  /** get Interactions for a given DS
-   *
-   *  \return a vector of pointers to Interaction
-   */
-  std::vector<std::shared_ptr<siconos::modeling::Interaction>> interactionsForDS(
-      std::shared_ptr<siconos::modeling::DynamicalSystem>) const;
-
-  /** get Interactions for a given pair of DSs
-   *
-   *  \return a vector of pointers to Interaction
-   */
-  std::vector<std::shared_ptr<siconos::modeling::Interaction>> interactionsForPairOfDS(
-      std::shared_ptr<siconos::modeling::DynamicalSystem> ds1,
-      std::shared_ptr<siconos::modeling::DynamicalSystem> ds2 =
-          std::shared_ptr<siconos::modeling::DynamicalSystem>()) const;
-
-  /** get DynamicalSystems for a given Interaction
-   *
-   *  \return a vector of pointers to DynamicalSystem
-   */
-  std::vector<std::shared_ptr<siconos::modeling::DynamicalSystem>>
-      dynamicalSystemsForInteraction(std::shared_ptr<siconos::modeling::Interaction>) const;
-
-  /** Helper to get the descriptor in DSG0 from a DynamicalSystem
-   *
-   *  \param ds DynamicalSystem of which we want the descriptor
-   *  \return the descriptor in DSG0 from a DynamicalSystem
-   */
-  siconos::graphs::DynamicalSystemsGraph::VDescriptor getDSG0Descriptor(
-      std::shared_ptr<siconos::modeling::DynamicalSystem> ds) {
-    return _DSG[0]->descriptor(ds);
-  }
-
-  /** get the number of siconos::modeling::DynamicalSystem currently involved in an indexSet
-   *
-   *  \param inumber the indexSet number
-   *  \return the number of siconos::modeling::DynamicalSystem involved
-   */
-  size_t numberOfInvolvedDS(size_t inumber);
+  /** \return true if the blocks are computed with the symmetry option */
+  bool symmetric() const { return _symmetric; }
 };
 
 }  // namespace siconos::simulation

@@ -215,8 +215,6 @@ void Disks::init(std::string disks_input) {
       nsds->insertDynamicalSystem(body);
     }
 
-    nsds->setSymmetric(true);
-
     // ------------------
     // --- Simulation ---
     // ------------------
@@ -241,6 +239,7 @@ void Disks::init(std::string disks_input) {
 
     // -- Simulation --
     _sim = std::make_shared<siconos::simulation::TimeStepping>(nsds, timedisc, osi, osnspb);
+    _sim->setSymmetric(true);
 
     std::static_pointer_cast<siconos::simulation::TimeStepping>(_sim)->setNewtonMaxIteration(
         3);

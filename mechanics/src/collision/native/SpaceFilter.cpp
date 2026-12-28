@@ -199,7 +199,7 @@ struct siconos::collision::native::SpaceFilter::CircularFilterVisitor_
   void visit_circular(
       std::shared_ptr<siconos::collision::native::bodies::CircularDS> ds2) const {
     assert(ds1 != ds2);
-    auto DSG0 = sim->nonSmoothDynamicalSystem()->topology()->dSG(0);
+    auto DSG0 = sim->nonSmoothDynamicalSystem()->dynamicalSystems();
     assert(DSG0->bundle(DSG0->descriptor(ds1)) == ds1);
     assert(DSG0->bundle(DSG0->descriptor(ds2)) == ds2);
     double r1 = ds1->getRadius();
@@ -281,7 +281,7 @@ struct siconos::collision::native::SpaceFilter::SphereLDSFilterVisitor_
       : sim(s), parent(p), ds1(ds) {};
 
   void visit(std::shared_ptr<siconos::collision::native::bodies::SphereLDS> ds2) override {
-    auto DSG0(sim->nonSmoothDynamicalSystem()->topology()->dSG(0));
+    auto DSG0(sim->nonSmoothDynamicalSystem()->dynamicalSystems());
 
     assert(ds1 != ds2);
     assert(DSG0->bundle(DSG0->descriptor(ds1)) == ds1);
@@ -331,7 +331,7 @@ struct siconos::collision::native::SpaceFilter::SphereNEDSFilterVisitor_
       : sim(s), parent(p), ds1(neds) {};
 
   void visit(std::shared_ptr<siconos::collision::native::bodies::SphereNEDS> ds2) override {
-    auto DSG0 = sim->nonSmoothDynamicalSystem()->topology()->dSG(0);
+    auto DSG0 = sim->nonSmoothDynamicalSystem()->dynamicalSystems();
 
     assert(ds1 != ds2);
     assert(DSG0->bundle(DSG0->descriptor(ds1)) == ds1);
@@ -488,7 +488,7 @@ void siconos::collision::native::SpaceFilter::_PlanCircularFilter(
   /* tolerance */
   double tol = r;
 
-  auto DSG0 = sim->nonSmoothDynamicalSystem()->topology()->dSG(0);
+  auto DSG0 = sim->nonSmoothDynamicalSystem()->dynamicalSystems();
 
   IsSameDiskPlanRVisitor_ isSameDiskPlanR{
       sim,     std::dynamic_pointer_cast<SpaceFilter>(shared_from_this()),
@@ -549,7 +549,7 @@ void siconos::collision::native::SpaceFilter::_MovingPlanCircularFilter(
   /* tolerance */
   double tol = r;
 
-  auto DSG0 = sim->nonSmoothDynamicalSystem()->topology()->dSG(0);
+  auto DSG0 = sim->nonSmoothDynamicalSystem()->dynamicalSystems();
 
   IsSameDiskMovingPlanRVisitor_ isSameDiskMovingPlanR{
       std::dynamic_pointer_cast<SpaceFilter>(shared_from_this()), (*_moving_plans)(i, 0),
@@ -613,7 +613,7 @@ void siconos::collision::native::SpaceFilter::_PlanSphereLDSFilter(
   /* tolerance */
   double tol = r;
 
-  auto DSG0 = sim->nonSmoothDynamicalSystem()->topology()->dSG(0);
+  auto DSG0 = sim->nonSmoothDynamicalSystem()->dynamicalSystems();
 
   IsSameSpherePlanRVisitor_ isSameSpherePlanR{
       std::dynamic_pointer_cast<SpaceFilter>(shared_from_this()), A, B, C, D, r};
@@ -667,7 +667,7 @@ void siconos::collision::native::SpaceFilter::_PlanSphereNEDSFilter(
   /* tolerance */
   double tol = r;
 
-  auto DSG0 = sim->nonSmoothDynamicalSystem()->topology()->dSG(0);
+  auto DSG0 = sim->nonSmoothDynamicalSystem()->dynamicalSystems();
 
   IsSameSpherePlanRVisitor_ isSameSpherePlanR{
       std::dynamic_pointer_cast<SpaceFilter>(shared_from_this()), A, B, C, D, r};
@@ -922,7 +922,7 @@ struct siconos::collision::native::SpaceFilter::FindInteractionsVisitor_
 void siconos::collision::native::SpaceFilter::updateInteractions(
     std::shared_ptr<siconos::simulation::Simulation> sim) {
   double time = sim->getTk();
-  auto DSG0 = sim->nonSmoothDynamicalSystem()->topology()->dSG(0);
+  auto DSG0 = sim->nonSmoothDynamicalSystem()->dynamicalSystems();
 
   BodyHashVisitor_ hasher{*sim, *this};
   FindInteractionsVisitor_ findInteractions{

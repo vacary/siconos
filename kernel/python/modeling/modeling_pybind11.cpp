@@ -19,6 +19,7 @@
 #include "NonSmoothDynamicalSystem.hpp"
 #include "NonSmoothLaw.hpp"
 #include "Relation.hpp"
+#include "SiconosException.hpp"
 #include "StorageTools.hpp"
 
 namespace py = pybind11;
@@ -96,8 +97,17 @@ PYBIND11_MODULE(modeling, m) {
            &siconos::modeling::NonSmoothDynamicalSystem::insertDynamicalSystem)
       .def("getNumberOfDS", &siconos::modeling::NonSmoothDynamicalSystem::getNumberOfDS,
            "get the number of DS contained in the NonSmoothDynamicalSystem")
-      .def("dynamicalSystem", &siconos::modeling::NonSmoothDynamicalSystem::dynamicalSystem,
-           "get the Ds number nb")
+      .def("dynamicalSystem",
+           py::overload_cast<size_t>(
+               &siconos::modeling::NonSmoothDynamicalSystem::dynamicalSystem, py::const_),
+           "get the Ds number nb", py::arg("nb"))
+      .def("dynamicalSystem",
+           py::overload_cast<const std::string&>(
+               &siconos::modeling::NonSmoothDynamicalSystem::dynamicalSystem, py::const_),
+           "get a Ds from its name (see setName), RuntimeError if it is not found",
+           py::arg("name"))
+      .def("hasDynamicalSystem",
+           &siconos::modeling::NonSmoothDynamicalSystem::hasDynamicalSystem, py::arg("ds"))
       .def("removeDynamicalSystem",
            &siconos::modeling::NonSmoothDynamicalSystem::removeDynamicalSystem, py::arg("ds"),
            "remove the Ds")
@@ -114,10 +124,36 @@ PYBIND11_MODULE(modeling, m) {
 
       .def("setTitle", &siconos::modeling::NonSmoothDynamicalSystem::setTitle)
 
-      .def("topology", &siconos::modeling::NonSmoothDynamicalSystem::topology,
-           "display the topology of the system")
-      .def("interaction", &siconos::modeling::NonSmoothDynamicalSystem::interaction,
+      .def(
+          "topology",
+          [](const siconos::modeling::NonSmoothDynamicalSystem&) {
+            THROW_EXCEPTION(
+                "nsds.topology() was removed. Model: nsds.dynamicalSystem(name), "
+                "nsds.interaction(name), nsds.numberOfConstraints(). Index sets: "
+                "simulation.indexSet(level), simulation.indexSetsSize(), "
+                "simulation.numberOfInvolvedDS(level).");
+          },
+          "removed (raises an error)")
+      .def("interaction",
+           py::overload_cast<size_t>(&siconos::modeling::NonSmoothDynamicalSystem::interaction,
+                                     py::const_),
            "get interaction by id", py::arg("inter_id"))
+      .def("interaction",
+           py::overload_cast<const std::string&>(
+               &siconos::modeling::NonSmoothDynamicalSystem::interaction, py::const_),
+           "get an interaction from its name (see setName), None if it is not found",
+           py::arg("name"))
+      .def("hasInteraction", &siconos::modeling::NonSmoothDynamicalSystem::hasInteraction,
+           py::arg("inter"))
+      .def("interactionsForDS",
+           &siconos::modeling::NonSmoothDynamicalSystem::interactionsForDS, py::arg("ds"),
+           "list of the interactions of a dynamical system")
+      .def("dynamicalSystemsForInteraction",
+           &siconos::modeling::NonSmoothDynamicalSystem::dynamicalSystemsForInteraction,
+           py::arg("inter"), "list of the dynamical systems linked by an interaction")
+      .def("numberOfConstraints",
+           &siconos::modeling::NonSmoothDynamicalSystem::numberOfConstraints,
+           "number of scalar constraints of all the interactions")
 
       .def("setName",
            py::overload_cast<std::shared_ptr<siconos::modeling::DynamicalSystem>,

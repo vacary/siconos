@@ -98,7 +98,7 @@ class FrictionContactTrace(FrictionContact):
 
         if self.getSizeOutput() != 0:
             #            M = BlockCSRMatrix()
-            # M.fillW(model.nonSmoothDynamicalSystem().topology().indexSet(1))
+            # M.fillW(self.simulation().indexSet(1))
             # M.convert()
 
             #            H = BlockCSRMatrix()
@@ -154,7 +154,7 @@ class FrictionContactTrace(FrictionContact):
                     attrs = fclib_file["fclib_local"]["info"].attrs
                     attrs.create(
                         "numberOfInvolvedDS",
-                        self._nsds.topology().numberOfInvolvedDS(1),
+                        self.simulation().numberOfInvolvedDS(1),
                     )
 
                 fclib_written = True

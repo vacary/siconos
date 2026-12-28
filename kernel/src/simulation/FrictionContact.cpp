@@ -75,7 +75,7 @@ void siconos::nonsmooth_formulations::FrictionContact::initialize(
   // has been called during OneStepNSProblem::initialize()
 
   // Fill vector of friction coefficients
-  auto sizeMu = simulation()->graphs().indexSet(0)->size();
+  auto sizeMu = simulation()->topology().indexSet(0)->size();
   _mu->reserve(sizeMu);
 
   // If the topology is TimeInvariant ie if M structure does not

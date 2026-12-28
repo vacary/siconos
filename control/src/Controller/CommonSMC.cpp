@@ -162,7 +162,7 @@ void siconos::control::CommonSMC::initialize(
   _nsdsSMC->setName(_DS_SMC, "plant_SMC");
   _nsdsSMC->link(_interactionSMC, _DS_SMC);
   _nsdsSMC->setControlProperty(_interactionSMC, true);
-  _nsdsSMC->topology()->setName(_interactionSMC, "Sgn_SMC");
+  _nsdsSMC->setName(_interactionSMC, "Sgn_SMC");
 
   _simulationSMC->setName("linear sliding mode controller simulation");
   _simulationSMC->insertIntegrator(_integratorSMC);

@@ -21,6 +21,7 @@
 #include "SiconosSerialization.hpp"
 #include "SiconosVector.hpp"
 #include "SimulationTypes.hpp"  // SICONOS_OSNSP_DEFAULT
+#include "Topology.hpp"
 
 namespace siconos::integrators {
 
@@ -83,6 +84,9 @@ class Simulation : public std::enable_shared_from_this<Simulation> {
   /** A pointer to the simulated nonsmooth dynamical system
    */
   std::shared_ptr<siconos::modeling::NonSmoothDynamicalSystem> _nsds;
+
+  /** topology of the simulation: index sets of level > 0, access to the graphs of the model */
+  Topology _topology;
 
   /** An interaction manager
    */
@@ -264,15 +268,31 @@ class Simulation : public std::enable_shared_from_this<Simulation> {
   void associate(std::shared_ptr<siconos::integrators::OneStepIntegrator> osi,
                  std::shared_ptr<siconos::modeling::DynamicalSystem> ds);
 
-  /** \return the graphs used by the simulation: dynamical systems, index sets, work data.
+  /** \return the topology of the simulation, i.e. the graphs it uses: dynamical systems, index
+   *  sets, work data.
    *
    *  Single access point of the simulation, the integrators and the one-step problems to the
-   *  graphs. They are still those of the model (NonSmoothDynamicalSystem::topology()); use
-   *  graphs() for the data of a simulation (index sets of level > 0, integrators, iteration
-   *  matrices, work vectors, hasChanged), nonSmoothDynamicalSystem()->topology() for those of
-   *  the model (names, links, control data). See docs/devel/KERNEL_MODEL_SIMULATION_SPLIT.md.
+   *  graphs. The index sets of level > 0, hasChanged and the symmetry option belong to the
+   *  simulation; the graph of the dynamical systems, I0 and their properties (integrators,
+   *  iteration matrices, work vectors) are still those of the model. Use
+   *  nonSmoothDynamicalSystem() for the data of the model (names, links, control data). See
+   * docs/devel/KERNEL_MODEL_SIMULATION_SPLIT.md.
    */
-  siconos::simulation::Topology& graphs() const;
+  Topology& topology() { return _topology; }
+
+  /** \return the topology of the simulation */
+  const Topology& topology() const { return _topology; }
+
+  /** \return the number of index sets, I0 (all the interactions) included: 1 before the first
+   *  initialization of the simulation */
+  Topology::size_type indexSetsSize() const { return _topology.indexSetsSize(); }
+
+  /** set symmetry in the computation of the interaction blocks, to be called before the
+   *  first initialization
+   *
+   *  \param val a bool
+   */
+  void setSymmetric(bool val) { _topology.setSymmetric(val); }
 
   /**
       get a pointer to indexSets[i]
@@ -324,13 +344,15 @@ class Simulation : public std::enable_shared_from_this<Simulation> {
   nonSmoothDynamicalSystem() const {
     return _nsds;
   }
-  /** set the NonSmoothDynamicalSystem of the Simulation
+  /** set the NonSmoothDynamicalSystem of the Simulation. The index sets of level > 0 are
+   *  removed: they are built again from the new model by initialize().
    *
    *  \param newPtr a pointer on NonSmoothDynamicalSystem
    */
   void setNonSmoothDynamicalSystemPtr(
       std::shared_ptr<siconos::modeling::NonSmoothDynamicalSystem> newPtr) {
     _nsds = newPtr;
+    _topology.setModel(_nsds);
     _nsdsChangeLogPosition = _nsds->changeLog().begin();
   }
 

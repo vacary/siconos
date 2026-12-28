@@ -62,7 +62,7 @@ void siconos::simulation::TimeSteppingDirectProjection::nextStep() {
 
   // Zeroing Lambda Muliplier of indexSet()
 
-  auto indexSet = graphs().indexSet(0);
+  auto indexSet = topology().indexSet(0);
   siconos::graphs::InteractionsGraph::VIterator ui, uiend;
   for (std::tie(ui, uiend) = indexSet->vertices(); ui != uiend; ++ui) {
     auto inter = indexSet->bundle(*ui);
@@ -100,7 +100,7 @@ void siconos::simulation::TimeSteppingDirectProjection::advanceToEvent() {
       "siconos::simulation::TimeSteppingDirectProjection::newtonSolve begin "
       "projection:\n");
   auto nsds = nonSmoothDynamicalSystem();
-  auto dsGraph = graphs().dSG(0);
+  auto dsGraph = topology().dSG(0);
 
 #ifdef TSPROJ_CORRECTIONVELOCITIES
   for (auto& vi : *dsGraph) {
@@ -131,11 +131,11 @@ void siconos::simulation::TimeSteppingDirectProjection::advanceToEvent() {
   //   if (criteria < -_constraintTol)
   //     runningNewton=true;
   // }
-  if (graphs().numberOfIndexSet() > _indexSetLevelForProjection)
+  if (topology().numberOfIndexSet() > _indexSetLevelForProjection)
     computeCriteria(&runningProjection);
   // Zeroing Lambda Muliplier of indexSet()
 
-  auto indexSet = graphs().indexSet(0);
+  auto indexSet = topology().indexSet(0);
   siconos::graphs::InteractionsGraph::VIterator ui, uiend;
   for (std::tie(ui, uiend) = indexSet->vertices(); ui != uiend; ++ui) {
     auto inter = indexSet->bundle(*ui);
@@ -148,9 +148,9 @@ void siconos::simulation::TimeSteppingDirectProjection::advanceToEvent() {
   // q_{j+1} = a + G(q_j)^T mu_j (see ProjectionUpdate).
   const bool fromOrigin = _projectionUpdate == ProjectionUpdate::from_origin;
   if (fromOrigin && runningProjection)
-    saveProjectionOrigin(*graphs().dSG(0), _projectionOrigin);
-  auto indexSetProj = (graphs().numberOfIndexSet() > _indexSetLevelForProjection)
-                          ? graphs().indexSet(_indexSetLevelForProjection)
+    saveProjectionOrigin(*topology().dSG(0), _projectionOrigin);
+  auto indexSetProj = (topology().numberOfIndexSet() > _indexSetLevelForProjection)
+                          ? topology().indexSet(_indexSetLevelForProjection)
                           : nullptr;  // no projection then (runningProjection is false)
 
   while (runningProjection && _nbProjectionIteration < _projectionMaxIteration) {
@@ -158,7 +158,7 @@ void siconos::simulation::TimeSteppingDirectProjection::advanceToEvent() {
     DEBUG_PRINTF("TimeSteppingDirectProjection projection step = %d\n",
                  _nbProjectionIteration);
 
-    auto indexSet = graphs().indexSet(0);
+    auto indexSet = topology().indexSet(0);
     siconos::graphs::InteractionsGraph::VIterator ui, uiend;
     for (std::tie(ui, uiend) = indexSet->vertices(); ui != uiend; ++ui) {
       auto inter = indexSet->bundle(*ui);
@@ -175,8 +175,8 @@ void siconos::simulation::TimeSteppingDirectProjection::advanceToEvent() {
 
     info = computeOneStepNSProblem(siconos::simulation::SICONOS_OSNSP_TS_POS);
 
-    DEBUG_PRINTF("IndexSet0->size() = %i\n", (int)graphs().indexSet(0)->size());
-    DEBUG_PRINTF("IndexSet1->size() = %i\n", (int)graphs().indexSet(1)->size());
+    DEBUG_PRINTF("IndexSet0->size() = %i\n", (int)topology().indexSet(0)->size());
+    DEBUG_PRINTF("IndexSet1->size() = %i\n", (int)topology().indexSet(1)->size());
     DEBUG_EXPR(oneStepNSProblem(siconos::simulation::SICONOS_OSNSP_TS_POS)->display());
 
     if (info && _newtonWarningOnNonConvergence) {
@@ -187,12 +187,12 @@ void siconos::simulation::TimeSteppingDirectProjection::advanceToEvent() {
     nsds->updateInput(nextTime(), 0);
 
     DEBUG_EXPR_WE(
-        std::cout << "After update input\n"; auto indexSet1 = graphs().indexSet(1);
+        std::cout << "After update input\n"; auto indexSet1 = topology().indexSet(1);
         std::cout << "lamda(1) in IndexSet1\n";
         for (std::tie(ui, uiend) = indexSet1->vertices(); ui != uiend; ++ui) {
           auto inter = indexSet1->bundle(*ui);
           siconos::algebra::print(*inter->lambda(1));
-        } auto indexSet0 = graphs().indexSet(0);
+        } auto indexSet0 = topology().indexSet(0);
         std::cout << "lamda(0) in indexSet0\n";
         for (std::tie(ui, uiend) = indexSet0->vertices(); ui != uiend; ++ui) {
           auto inter = indexSet0->bundle(*ui);
@@ -201,8 +201,8 @@ void siconos::simulation::TimeSteppingDirectProjection::advanceToEvent() {
 
     // Position update with p0 = G(q_j)^T lambda (updateInput(0) above):
     // q += p0 (incremental) or q = a + p0 (from_origin).
-    double dq =
-        updatePositionsAfterProjection(*graphs().dSG(0), _projectionOrigin, _projectionUpdate);
+    double dq = updatePositionsAfterProjection(*topology().dSG(0), _projectionOrigin,
+                                               _projectionUpdate);
 
     computeCriteria(&runningProjection);
     // from_origin: iterate until the fixed point q = a + G(q)^T mu has converged, not only
@@ -215,8 +215,8 @@ void siconos::simulation::TimeSteppingDirectProjection::advanceToEvent() {
                      "Number of iterations="
                   << _nbProjectionIteration << "\n";
         std::cout << "After update state in position\n";
-        std::cout << "lamda(1) in IndexSet1\n"; auto indexSet1 = graphs().indexSet(1);
-        auto indexSet0 = graphs().indexSet(0);
+        std::cout << "lamda(1) in IndexSet1\n"; auto indexSet1 = topology().indexSet(1);
+        auto indexSet0 = topology().indexSet(0);
 
         for (std::tie(ui, uiend) = indexSet1->vertices(); ui != uiend; ++ui) {
           auto inter = indexSet1->bundle(*ui);
@@ -410,7 +410,7 @@ void siconos::simulation::TimeSteppingDirectProjection::advanceToEvent() {
 
 void siconos::simulation::TimeSteppingDirectProjection::computeCriteria(
     bool* runningProjection) {
-  auto indexSet = graphs().indexSet(_indexSetLevelForProjection);
+  auto indexSet = topology().indexSet(_indexSetLevelForProjection);
   siconos::graphs::InteractionsGraph::VIterator aVi, viend;
 
   double maxViolationEquality = -1e24;
@@ -472,7 +472,7 @@ void siconos::simulation::TimeSteppingDirectProjection::newtonSolve(double crite
   int info = 0;
   auto nsds = nonSmoothDynamicalSystem();
   bool isLinear = nsds->isLinear();
-  auto indexSet = graphs().indexSet(0);
+  auto indexSet = topology().indexSet(0);
   initializeNewtonSolve();
 
   if ((_newtonOptions == TimeSteppingType::LINEAR ||

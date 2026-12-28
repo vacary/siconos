@@ -21,7 +21,7 @@
 // --- CONSTRUCTORS/DESTRUCTOR ---
 
 bool siconos::nonsmooth_formulations::OneStepNSProblem::hasInteractions() const {
-  return simulation()->graphs().indexSet(_indexSetLevel)->size() > 0;
+  return simulation()->topology().indexSet(_indexSetLevel)->size() > 0;
 }
 
 void siconos::nonsmooth_formulations::OneStepNSProblem::updateInteractionBlocks(
@@ -319,7 +319,7 @@ void siconos::nonsmooth_formulations::OneStepNSProblem::initialize(
   // LCP or Friction problems).  Set to the number of possible scalar
   // constraints declared in the topology.
   if (_maxSize == 0)  // if maxSize not set explicitely by user before
-    _maxSize = simulation()->nonSmoothDynamicalSystem()->topology()->numberOfConstraints();
+    _maxSize = simulation()->nonSmoothDynamicalSystem()->numberOfConstraints();
 }
 
 void siconos::nonsmooth_formulations::OneStepNSProblem::setSolverId(int solverId) {

@@ -32,6 +32,7 @@ siconos::simulation::Simulation::Simulation(
   if (!td) THROW_EXCEPTION("Simulation constructor - timeDiscretisation == nullptr.");
 
   assert(nsds);
+  _topology.setModel(nsds);
   _allOSI =
       std::make_shared<std::set<std::shared_ptr<siconos::integrators::OneStepIntegrator>>>();
   _allNSProblems = std::make_shared<
@@ -93,13 +94,9 @@ void siconos::simulation::Simulation::associate(
   _OSIDSmap[osi].push_back(ds);
 }
 
-siconos::simulation::Topology& siconos::simulation::Simulation::graphs() const {
-  return *_nsds->topology();
-}
-
 std::shared_ptr<siconos::graphs::InteractionsGraph> siconos::simulation::Simulation::indexSet(
     siconos::simulation::Topology::size_type i) {
-  return graphs().indexSet(i);
+  return topology().indexSet(i);
 }
 
 std::shared_ptr<siconos::nonsmooth_formulations::OneStepNSProblem>
@@ -116,7 +113,7 @@ siconos::simulation::Simulation::oneStepNSProblem(std::size_t Id) {
 void siconos::simulation::Simulation::updateIndexSets() {
   DEBUG_BEGIN("siconos::simulation::Simulation::updateIndexSets()\n");
   // update I0 indices
-  auto& topo = graphs();
+  auto& topo = topology();
   auto nindexsets = topo.indexSetsSize();
 
   DEBUG_PRINTF("  nindexsets = %d\n", nindexsets);
@@ -153,7 +150,7 @@ void siconos::simulation::Simulation::initializeOSIAssociations() {
   // 1-  OneStepIntegrators initialization ===
   // we set the simulation pointer and the graph of DS in osi for all
   // integrators declared in the set.
-  auto& topo = graphs();
+  auto& topo = topology();
 
   for (auto osi : *_allOSI) {
     if (!osi->isInitialized()) {
@@ -186,7 +183,7 @@ void siconos::simulation::Simulation::applyNSDSChangelogForDS() {
    * each step. */
   auto nsds = nonSmoothDynamicalSystem();
 
-  auto DSG = graphs().dSG(0);
+  auto DSG = topology().dSG(0);
 
   auto _nsdsChangeLogPosition_save = _nsdsChangeLogPosition;
 
@@ -210,7 +207,7 @@ void siconos::simulation::Simulation::applyNSDSChangelogForDS() {
           THROW_EXCEPTION("Simulation::initialize - there is no osi in this Simulation !!");
         DEBUG_PRINTF("_allOSI->size() = %lu\n", _allOSI->size());
         auto osi_default = *_allOSI->begin();
-        graphs().setOSI(ds, osi_default);
+        topology().setOSI(ds, osi_default);
         if (_allOSI->size() > 1) {
           std::cout << "Warning. The simulation has multiple OneStepIntegrators "
                        "(OSI) but the DS number "
@@ -254,7 +251,7 @@ void siconos::simulation::Simulation::applyNSDSChangelogForDS() {
   //   the
   //   // topology.hasChanged() flag, it must be specified explicitly.
   //   // Otherwise OneStepNSProblem may fail to update its matrices.
-  //   graphs().setHasChanged(true);
+  //   topology().setHasChanged(true);
   // }
 }
 
@@ -267,7 +264,7 @@ void siconos::simulation::Simulation::initializeNSDSChangelog() {
    * each step. */
   auto nsds = nonSmoothDynamicalSystem();
 
-  auto DSG = graphs().dSG(0);
+  auto DSG = topology().dSG(0);
   auto& itc = _nsdsChangeLogPosition;
 
   bool interactionInitialized = false;
@@ -290,7 +287,7 @@ void siconos::simulation::Simulation::initializeNSDSChangelog() {
     //       ("Simulation::initialize - there is no osi in this Simulation !!");
     //     DEBUG_PRINTF("_allOSI->size() = %lu\n", _allOSI->size());
     //     auto osi_default = *_allOSI->begin();
-    //     graphs().setOSI(ds, osi_default);
+    //     topology().setOSI(ds, osi_default);
     //     if(_allOSI->size() > 1)
     //     {
     //       std::cout << "Warning. The simulation has multiple
@@ -315,6 +312,11 @@ void siconos::simulation::Simulation::initializeNSDSChangelog() {
       // still have Interactions that refer to DSs that are not in graph
       interactionInitialized = true;
     }
+    // the model does not know the simulation: a system added, or a system or an interaction
+    // removed, is seen here
+    if (change.typeOfChange !=
+        siconos::modeling::NonSmoothDynamicalSystem::ChangeType::clearTopology)
+      topology().setHasChanged(true);
   }
   _nsdsChangeLogPosition = std::prev(nsds->changeLog().end());
 
@@ -330,13 +332,13 @@ void siconos::simulation::Simulation::initializeNSDSChangelog() {
     // Since updateIndexSets() call resets the
     // topology.hasChanged() flag, it must be specified explicitly.
     // Otherwise OneStepNSProblem may fail to update its matrices.
-    graphs().setHasChanged(true);
+    topology().setHasChanged(true);
   }
 }
 
 void siconos::simulation::Simulation::initializeIndexSets() {
   // 3 - we finalize the initialization of osi
-  auto& topo = graphs();
+  auto& topo = topology();
 
   // symmetry in indexSets Do we need it ?
   topo.setProperties();
@@ -402,7 +404,7 @@ void siconos::simulation::Simulation::initialize() {
 
   // 0 - edges of the interaction graphs, if a one-step problem uses them (built on demand:
   // quadratic in the number of interactions sharing a dynamical system)
-  auto& topo = graphs();
+  auto& topo = topology();
   if (!topo.hasInteractionEdges() && _allNSProblems) {
     for (auto& osnsp : *_allNSProblems)
       if (osnsp && osnsp->needsInteractionEdges()) {
@@ -445,11 +447,11 @@ void siconos::simulation::Simulation::initializeInteraction(
       "std::shared_ptr<siconos::modeling::Interaction> inter)\n");
   // Get the interaction properties from the topology for initialization.
 
-  auto indexSet0 = graphs().indexSet0();
+  auto indexSet0 = topology().indexSet0();
   auto ui = indexSet0->descriptor(inter);
 
   // This calls computeOutput() and initializes qMemory and q_k.
-  auto& DSG = *graphs().dSG(0);
+  auto& DSG = *topology().dSG(0);
 
   // auto osi = indexSet0->properties(ui).osi;
   std::shared_ptr<siconos::modeling::DynamicalSystem> ds1;
@@ -514,7 +516,7 @@ int siconos::simulation::Simulation::computeOneStepNSProblem(std::size_t Id) {
         std::to_string(Id));
 
   // Before compute, inform all OSNSs if topology has changed
-  if (graphs().hasChanged()) {
+  if (topology().hasChanged()) {
     for (auto osns : *_allNSProblems) {
       osns->setHasBeenUpdated(false);
     }
@@ -537,9 +539,9 @@ siconos::algebra::SiconosVector siconos::simulation::Simulation::y_output(
   DEBUG_PRINTF("with level = %i and coor = %i \n", level, coor);
 
   siconos::graphs::InteractionsGraph::VIterator ui, uiend;
-  auto indexSet0 = graphs().indexSet0();
+  auto indexSet0 = topology().indexSet0();
 
-  siconos::algebra::SiconosVector y{graphs().indexSet0()->size()};
+  siconos::algebra::SiconosVector y{topology().indexSet0()->size()};
 
   int i = 0;
   for (std::tie(ui, uiend) = indexSet0->vertices(); ui != uiend; ++ui) {
@@ -567,9 +569,9 @@ siconos::algebra::SiconosVector siconos::simulation::Simulation::lambda_input(
 
   siconos::graphs::InteractionsGraph::VIterator ui, uiend;
 
-  auto indexSet0 = graphs().indexSet0();
+  auto indexSet0 = topology().indexSet0();
 
-  siconos::algebra::SiconosVector lambda{graphs().indexSet0()->size()};
+  siconos::algebra::SiconosVector lambda{topology().indexSet0()->size()};
   int i = 0;
   for (std::tie(ui, uiend) = indexSet0->vertices(); ui != uiend; ++ui) {
     auto inter = indexSet0->bundle(*ui);

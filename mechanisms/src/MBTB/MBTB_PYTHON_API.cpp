@@ -616,7 +616,7 @@ void siconos::mechanisms::MBTB_initSimu(double hTS, int withProj) {
   }
 
   printf("====> COMPUTE H OF INTERATIONS: (just for display)\n");
-  auto indexSet0 = mbtb::data::myNsds->topology()->indexSet0();
+  auto indexSet0 = mbtb::data::myNsds->interactions();
   for (unsigned int numJ = 0; numJ < mbtb::data::sNbOfJoints; numJ++) {
     printf("-->compute h of %d \n", numJ);
     auto inter = mbtb::data::sJointRelations[numJ]->_interaction;

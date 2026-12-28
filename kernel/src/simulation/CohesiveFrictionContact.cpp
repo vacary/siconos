@@ -126,7 +126,7 @@ void CohesiveFrictionContact::initialize(
   }
 
   // Reserve vectors for cohesion intensities friction coefficients
-  auto size = simulation->graphs().indexSet(0)->size();
+  auto size = simulation->topology().indexSet(0)->size();
   _c_n->reserve(size);
   _c_t->reserve(size);
 
@@ -137,7 +137,7 @@ void CohesiveFrictionContact::initialize(
     switch (_numericsMatrixStorageType) {
       case NM_SPARSE: {
         if (!_H0) {
-          _H0 = std::make_shared<OSNSMatrix>(simulation->graphs().dSG(0)->size(),
+          _H0 = std::make_shared<OSNSMatrix>(simulation->topology().dSG(0)->size(),
                                              simulation->indexSet(_indexSetLevel)->size(),
                                              _numericsMatrixStorageType);
         }
@@ -309,7 +309,7 @@ void CohesiveFrictionContact::computeMatrices() {
   if (_assemblyType == LinearOSNSAssemblyType::REDUCED_DIRECT) {
     // siconos::graphs::InteractionsGraph& indexSet = *simulation()->indexSet(indexSetLevel());
     siconos::graphs::InteractionsGraph& indexSet0 = *simulation()->indexSet(0);
-    siconos::graphs::DynamicalSystemsGraph& DSG0 = *simulation()->graphs().dSG(0);
+    siconos::graphs::DynamicalSystemsGraph& DSG0 = *simulation()->topology().dSG(0);
 
     // fill _Winverse
     // _W_inverse->fillWinverse(DSG0); already done in computeM

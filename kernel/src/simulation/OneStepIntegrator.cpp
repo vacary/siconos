@@ -40,7 +40,7 @@ siconos::integrators::OneStepIntegrator::_initializeDSWorkVectors(
 void siconos::integrators::OneStepIntegrator::initialize() {
   if (_extraAdditionalTerms) {
     auto sim = simulation();
-    _extraAdditionalTerms->init(*sim->graphs().dSG(0), *sim->nonSmoothDynamicalSystem(),
+    _extraAdditionalTerms->init(*sim->topology().dSG(0), *sim->nonSmoothDynamicalSystem(),
                                 sim->eventsManager()->timeDiscretisation());
   }
 
@@ -50,7 +50,7 @@ void siconos::integrators::OneStepIntegrator::initialize() {
 
 void siconos::integrators::OneStepIntegrator::updateAndSwapAllOutput(double time) {
   siconos::graphs::InteractionsGraph::VIterator ui, uiend;
-  auto& indexSet0 = *simulation()->graphs().indexSet0();
+  auto& indexSet0 = *simulation()->topology().indexSet0();
   for (std::tie(ui, uiend) = indexSet0.vertices(); ui != uiend; ++ui) {
     if (!checkInteractionOSI(indexSet0, ui)) continue;
     auto& inter = *indexSet0.bundle(*ui);
@@ -245,7 +245,7 @@ siconos::algebra::SiconosVector& siconos::integrators::OneStepIntegrator::osnsp_
 
 void siconos::integrators::OneStepIntegrator::updateOutput(double time, unsigned int level) {
   siconos::graphs::InteractionsGraph::VIterator ui, uiend;
-  auto& indexSet0 = *simulation()->graphs().indexSet0();
+  auto& indexSet0 = *simulation()->topology().indexSet0();
   for (std::tie(ui, uiend) = indexSet0.vertices(); ui != uiend; ++ui) {
     if (!checkInteractionOSI(indexSet0, ui)) continue;
     auto& inter = *indexSet0.bundle(*ui);
@@ -273,7 +273,7 @@ void siconos::integrators::OneStepIntegrator::updateInput(double time, unsigned 
   // simulation()->>nonSmoothDynamicalSystem()->updateInput(time,level);
   // resetNonSmoothPart(level);
   siconos::graphs::InteractionsGraph::VIterator ui, uiend;
-  auto& indexSet0 = *simulation()->graphs().indexSet0();
+  auto& indexSet0 = *simulation()->topology().indexSet0();
   for (std::tie(ui, uiend) = indexSet0.vertices(); ui != uiend; ++ui) {
     if (!checkInteractionOSI(indexSet0, ui)) continue;
     auto& inter = *indexSet0.bundle(*ui);

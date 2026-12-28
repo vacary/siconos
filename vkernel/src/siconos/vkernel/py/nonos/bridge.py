@@ -278,9 +278,6 @@ class Topology(Stored):
     def __init__(self):
         self._handle = vkernel.disks.add_topology(self.data())
 
-    def indexSetsSize(self):
-        return 2
-
 
 class NonSmoothDynamicalSystem(Stored):
     def __init__(self, t0, T):
@@ -288,9 +285,6 @@ class NonSmoothDynamicalSystem(Stored):
         self._T = T
         self._topology = Topology()
         self._mapid = {}
-
-    def topology(self):
-        return self._topology
 
     def insertDynamicalSystem(self, body):
         self._mapid[int(body.number())] = body
@@ -355,6 +349,10 @@ class Simulation(Stored):
 
         self.handle().initialize()
         self.handle().one_step_integrator().set_theta(0.50001)
+
+    def indexSetsSize(self):
+        # as siconos.simulation: all the interactions, the active ones
+        return 2
 
     def insertIntegrator(self, osi):
         # the scheme of the vnative integrator: Moreau-Jean on the local
@@ -994,7 +992,7 @@ class MechanicsIO(Stored):
     def velocities(self, nsds):
         return self.handle().velocities(self._simulation.handle().current_step())
 
-    def contactPoints(self, nsds, output_contact_index_set):
+    def contactPoints(self, simulation, output_contact_index_set):
         points = self.handle().contact_points(self._simulation.handle().current_step())
         # the rolling columns only if a law resists rolling: the cf table of
         # the other runs is unchanged
@@ -1006,7 +1004,7 @@ class MechanicsIO(Stored):
         3-vectors, see io::contact_points)"""
         return 31 if NewtonImpactFrictionNSL.rolling_resistance else 25
 
-    def contactInfo(self, nsds, output_contact_index_set):
+    def contactInfo(self, simulation, output_contact_index_set):
         return self.handle().contact_info(self._simulation.handle().current_step())
 
     def mass_matrices(self, nsds):
@@ -1046,7 +1044,13 @@ class MechanicsIO(Stored):
         )
 
     def contactContactWork(
-        self, nsds, output_contact_index_set, omega, tol=1e-8, gap_law=False, h=0.0
+        self,
+        simulation,
+        output_contact_index_set,
+        omega,
+        tol=1e-8,
+        gap_law=False,
+        h=0.0,
     ):
         # omega: the theta of the run options, unused: the theta-weighted
         # works are those of the integrator's theta (theta_dem for DEM).

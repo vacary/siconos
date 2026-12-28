@@ -161,8 +161,8 @@ void siconos::control::ControlSimulation::initialize() {
 
   // Output
   _N = (size_t)ceil((_T - _t0) / _h) + 1;  // Number of time steps
-  auto& DSG0 = *_nsds->topology()->dSG(0);
-  auto& IG0 = *_nsds->topology()->indexSet0();
+  auto& DSG0 = *_nsds->dynamicalSystems();
+  auto& IG0 = *_nsds->interactions();
   res = siconos::control::internal::getNumberOfStates(DSG0, IG0);
   _nDim = res.first;
   _dataLegend += res.second;
@@ -171,8 +171,9 @@ void siconos::control::ControlSimulation::initialize() {
     const auto& allActuators = _CM->getActuators();
     for (auto it : allActuators) {
       if (it->getInternalNSDS()) {
-        auto& topo = *(it)->getInternalNSDS()->topology();
-        res = siconos::control::internal::getNumberOfStates(*topo.dSG(0), *topo.indexSet0());
+        const auto& nsds = *it->getInternalNSDS();
+        res = siconos::control::internal::getNumberOfStates(*nsds.dynamicalSystems(),
+                                                            *nsds.interactions());
         _nDim += res.first;
         _dataLegend += res.second;
       }
@@ -180,8 +181,9 @@ void siconos::control::ControlSimulation::initialize() {
     const auto& allObservers = _CM->getObservers();
     for (auto it : allObservers) {
       if (it->getInternalNSDS()) {
-        auto& topo = *(it)->getInternalNSDS()->topology();
-        res = siconos::control::internal::getNumberOfStates(*topo.dSG(0), *topo.indexSet0());
+        const auto& nsds = *it->getInternalNSDS();
+        res = siconos::control::internal::getNumberOfStates(*nsds.dynamicalSystems(),
+                                                            *nsds.interactions());
         _nDim += res.first;
         _dataLegend += res.second;
       }
@@ -247,17 +249,17 @@ void siconos::control::ControlSimulation::storeData(size_t indx) {
     const auto& allActuators = _CM->getActuators();
     for (auto it : allActuators) {
       if (it->getInternalNSDS()) {
-        auto& topo = *(it)->getInternalNSDS()->topology();
+        const auto& nsds = *it->getInternalNSDS();
         startingColumn = siconos::control::internal::storeAllStates(
-            indx, startingColumn, *topo.dSG(0), *topo.indexSet0(), *_dataM);
+            indx, startingColumn, *nsds.dynamicalSystems(), *nsds.interactions(), *_dataM);
       }
     }
     const auto& allObservers = _CM->getObservers();
     for (auto it : allObservers) {
       if (it->getInternalNSDS()) {
-        auto& topo = *(it)->getInternalNSDS()->topology();
+        const auto& nsds = *it->getInternalNSDS();
         startingColumn = siconos::control::internal::storeAllStates(
-            indx, startingColumn, *topo.dSG(0), *topo.indexSet0(), *_dataM);
+            indx, startingColumn, *nsds.dynamicalSystems(), *nsds.interactions(), *_dataM);
       }
     }
   }

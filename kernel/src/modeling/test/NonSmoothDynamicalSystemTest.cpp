@@ -60,7 +60,7 @@ void NonSmoothDynamicalSystemTest::testinsertDynamicalSystem() {
   CPPUNIT_ASSERT_EQUAL_MESSAGE(
       " testinsertDynamicalSystemC: ", nsds->dynamicalSystem(23)->number() == 23, true);
   CPPUNIT_ASSERT_EQUAL_MESSAGE(
-      " testinsertDynamicalSystemD: ", nsds->topology()->hasDynamicalSystem(ds) == true, true);
+      " testinsertDynamicalSystemD: ", nsds->hasDynamicalSystem(ds) == true, true);
 
   // Try again : must be ignored
   nsds->insertDynamicalSystem(ds);
@@ -203,32 +203,43 @@ void NonSmoothDynamicalSystemTest::testremoveInteraction() {
 
   // the numbers of constraints and of involved ds follow the links and the removals
   using siconos::algebra::Index;
-  auto& topology = *nsds->topology();
   auto inter2 = std::make_shared<siconos::modeling::Interaction>(
       nsl, std::make_shared<siconos::modeling::LagrangianLinearTIR>(Cmat));
   nsds->link(inter2, ds);
+  nsds->setName(inter2, "second");
+  CPPUNIT_ASSERT(nsds->name(inter).empty() && nsds->name(ds).empty());
+  nsds->setName(ds, "the_ds");
+  CPPUNIT_ASSERT(nsds->name(ds) == "the_ds");
+  CPPUNIT_ASSERT(nsds->hasInteraction(inter2) && nsds->interaction("second") == inter2);
+  CPPUNIT_ASSERT(!nsds->interaction("unknown"));
+  CPPUNIT_ASSERT(nsds->dynamicalSystem("the_ds") == ds);
+  CPPUNIT_ASSERT_THROW(nsds->dynamicalSystem("unknown"), siconos::exception);
+  CPPUNIT_ASSERT(nsds->dynamicalSystemsForInteraction(inter2).size() == 1);
   nsds->link(inter, ds);  // already linked: replaced
-  CPPUNIT_ASSERT_EQUAL(Index(2), topology.numberOfConstraints());
-  CPPUNIT_ASSERT_EQUAL(size_t(1), topology.numberOfInvolvedDS(0));
+  CPPUNIT_ASSERT_EQUAL(Index(2), nsds->numberOfConstraints());
+  CPPUNIT_ASSERT_EQUAL(
+      size_t(1), siconos::simulation::Topology::numberOfInvolvedDS(*nsds->interactions()));
   nsds->removeInteraction(inter2);
-  CPPUNIT_ASSERT_EQUAL(Index(1), topology.numberOfConstraints());
+  CPPUNIT_ASSERT_EQUAL(Index(1), nsds->numberOfConstraints());
 
   nsds->removeInteraction(inter);
 
   CPPUNIT_ASSERT_EQUAL_MESSAGE(
       " testremoveInteractionE: ", nsds->getNumberOfInteractions() == 0, true);
-  CPPUNIT_ASSERT_EQUAL(Index(0), topology.numberOfConstraints());
-  CPPUNIT_ASSERT_EQUAL(size_t(0), topology.numberOfInvolvedDS(0));
+  CPPUNIT_ASSERT_EQUAL(Index(0), nsds->numberOfConstraints());
+  CPPUNIT_ASSERT_EQUAL(
+      size_t(0), siconos::simulation::Topology::numberOfInvolvedDS(*nsds->interactions()));
 
   std::cout << "------- test removeInteraction ok -------" << std::endl;
 }
 
-// edges of the interaction graph built on demand (Topology::buildInteractionEdges): same
-// edges, in the same order, as when link() builds them
+// edges of the interaction graph built on demand
+// (NonSmoothDynamicalSystem::buildInteractionEdges): same edges, in the same order, as when
+// link() builds them
 void NonSmoothDynamicalSystemTest::testInteractionEdges() {
   auto build = [](bool edges_first) {
     auto nsds = std::make_shared<siconos::modeling::NonSmoothDynamicalSystem>(0., 10.);
-    if (edges_first) nsds->topology()->buildInteractionEdges();
+    if (edges_first) nsds->buildInteractionEdges();
     siconos::algebra::SiconosVector3 q0, v0;
     std::vector<std::shared_ptr<siconos::modeling::LagrangianDS>> ds;
     for (int i = 0; i < 3; i++) {
@@ -259,7 +270,7 @@ void NonSmoothDynamicalSystemTest::testInteractionEdges() {
   };
   // edge list: (source rank, target rank, ds number) in the order of the graph
   auto edges = [](siconos::modeling::NonSmoothDynamicalSystem& nsds) {
-    auto& IG = *nsds.topology()->indexSet0();
+    auto& IG = *nsds.interactions();
     std::map<const siconos::modeling::Interaction*, int> rank;
     siconos::graphs::InteractionsGraph::VIterator vi, viend;
     for (std::tie(vi, viend) = IG.vertices(); vi != viend; ++vi)
@@ -276,16 +287,15 @@ void NonSmoothDynamicalSystemTest::testInteractionEdges() {
 
   auto eager = build(true);
   auto lazy = build(false);
-  CPPUNIT_ASSERT_MESSAGE("no edges before buildInteractionEdges",
-                         !lazy->topology()->hasInteractionEdges() &&
-                             lazy->topology()->indexSet0()->edges_number() == 0);
-  lazy->topology()->buildInteractionEdges();
+  CPPUNIT_ASSERT_MESSAGE(
+      "no edges before buildInteractionEdges",
+      !lazy->hasInteractionEdges() && lazy->interactions()->edges_number() == 0);
+  lazy->buildInteractionEdges();
   // one edge per shared ds: (0,1), (0,3) on ds0, (1,3) on ds0 and ds1, (1,2), (1,5), (2,3),
   // (2,5), (3,5) on ds1, (2,4) on ds2: 10 edges
   CPPUNIT_ASSERT_EQUAL_MESSAGE("number of edges", (size_t)10,
-                               (size_t)eager->topology()->indexSet0()->edges_number());
-  CPPUNIT_ASSERT_EQUAL_MESSAGE("same number of edges",
-                               eager->topology()->indexSet0()->edges_number(),
-                               lazy->topology()->indexSet0()->edges_number());
+                               (size_t)eager->interactions()->edges_number());
+  CPPUNIT_ASSERT_EQUAL_MESSAGE("same number of edges", eager->interactions()->edges_number(),
+                               lazy->interactions()->edges_number());
   CPPUNIT_ASSERT_MESSAGE("same edges in the same order", edges(*eager) == edges(*lazy));
 }

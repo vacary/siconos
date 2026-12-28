@@ -26,8 +26,8 @@ siconos::control::ControlCvodeSimulation::ControlCvodeSimulation(double t0, doub
   std::static_pointer_cast<siconos::integrators::CvodeOSI>(_processIntegrator)
       ->setExtraAdditionalTerms(std::make_shared<ControlLinearAdditionalTermsED>());
 
-  _DSG0 = _nsds->topology()->dSG(0);
-  _IG0 = _nsds->topology()->indexSet0();
+  _DSG0 = _nsds->dynamicalSystems();
+  _IG0 = _nsds->interactions();
 
   // Control part
   _CM = std::make_shared<ControlManager>(_processSimulation);

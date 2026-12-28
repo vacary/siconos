@@ -1,6 +1,6 @@
 # Kernel: separating the model graph from the simulation graphs
 
-**Status: stages 0 and 1 of step 3 done, the next ones not started** (2026-12-27); steps 1 and 2 of the
+**Status: stages 0, 1 and 2 of step 3 done, stages 3 and 4 not started** (2026-12-28); steps 1 and 2 of the
 [roadmap](#roadmap) are done on the branch `feature/kernel_split_adaptive_hybrid` (see
 [TIME_STEPPING_SCHEMES.md](TIME_STEPPING_SCHEMES.md#operators)). Written from a reading of the sources at
 `e82e6cfcf` (branch `features/FEM_contact_python`); line numbers refer to that commit. The
@@ -9,7 +9,7 @@ memory and time figures are measured (see [Cost](#cost)); everything marked *est
 The kernel is designed around a separation of modeling (`kernel/src/modeling`) and simulation
 (`kernel/src/simulation`). This page reviews how far the code follows it, then details one step
 of the clean-up: splitting `Topology`, so that the `NonSmoothDynamicalSystem` (NSDS) owns only
-the graph of the model and each `Simulation` owns its graphs and work data.
+the graph of the model and each `Simulation` owns its topology: graphs and work data.
 
 Contents:
 
@@ -88,25 +88,19 @@ blocks, work vectors). Consequences:
 ```cpp
 namespace siconos::modeling {
 
-/* what the model knows of a link */
-struct InteractionLink {
-  std::shared_ptr<DynamicalSystem> source, target;  // target == source: one DS
-  Index source_pos{0}, target_pos{0};
-  bool forControl{false};
-};
-
-class ModelGraph {  // owned by NonSmoothDynamicalSystem
+class NonSmoothDynamicalSystem {  // owns the graph of the model directly, no Topology
+  std::shared_ptr<DynamicalSystemsGraph> _dsGraph;  // vertices: DSs, edges: interactions
   // insertDynamicalSystem, removeDynamicalSystem, link, removeInteraction
   // names, groupId, search by name or number
   // interactionsForDS, interactionsForPairOfDS, dynamicalSystemsForInteraction
   // control data: B, L, u, eVector, pluginB, pluginL, pluginU, pluginJacgx
-  // NO edges between interactions, NO index set of level > 0, NO OSI, NO matrix
+  // NO edges between interactions, NO index set, NO OSI, NO matrix
 };
 }  // namespace siconos::modeling
 
 namespace siconos::simulation {
 
-class SimulationGraphs {  // owned by Simulation, one per simulation
+class Topology {  // owned by Simulation, one per simulation
   std::shared_ptr<DynamicalSystemsGraph> _dsg;           // same type as today
   std::vector<std::shared_ptr<InteractionsGraph>> _ig;   // I0, I1, ...
   bool _hasChanged{true}, _symmetric{false}, _interactionEdges{false};
@@ -118,8 +112,12 @@ class SimulationGraphs {  // owned by Simulation, one per simulation
 }  // namespace siconos::simulation
 ```
 
-`SimulationGraphs` is also the name of the existing header, which defines the graph types: put
-the class in a new header or rename one of them.
+The model is one graph: the DSs and the interactions that link them. What depends on a
+simulation is its topology: I0 is the line graph of the graph of the model, so it goes to the
+simulation as well (stage 3). An edge of `_dsGraph` must then carry what only the vertices of I0
+know today: which DS is the source, which one the target, and their positions
+(`source`, `target`, `source_pos`, `target_pos`); and `sync` must give I0 the insertion order of
+the interactions, otherwise the results change in the last digits.
 
 Where the content of `Topology` and of the graph properties goes:
 
@@ -212,34 +210,57 @@ Each stage can be merged alone, with the [validation](#validation) passing.
 
 ### Stage 1: access point, no change of behaviour (done)
 
-`Simulation::graphs()` returns a reference to the `Topology` of the model. The simulations, the
-integrators, the one-step problems, `ProjectionOnConstraintsTools`, `OccTimeStepping` and
-`MBTB_internalTool.cpp` go through it, including where they used
-`nonSmoothDynamicalSystem()->dynamicalSystems()`. Still on `topology()`, on purpose: the collision
-managers and the control component (model data), `numberOfConstraints` (model), and `MechanicsIO`
-and `mechanics_run.py`, which have no access to the simulation (signatures changed in stage 2).
-Checked: the 73 trajectories of `TimeSteppingSchemesTest` and two Bullet runs (boxes and spheres,
-births and deaths, `MoreauJeanOSI` and `MoreauJeanGOSI`) are bitwise unchanged.
+The simulations, the integrators, the one-step problems, `ProjectionOnConstraintsTools`,
+`OccTimeStepping` and `MBTB_internalTool.cpp` get the graphs from one accessor of the simulation
+(`Simulation::graphs()` at this stage, `Simulation::topology()` since stage 2), including where
+they used `nonSmoothDynamicalSystem()->dynamicalSystems()`. The collision managers and the control
+component use the model, on purpose. Checked: the 73 trajectories of `TimeSteppingSchemesTest` and
+two Bullet runs (boxes and spheres, births and deaths, `MoreauJeanOSI` and `MoreauJeanGOSI`) are
+bitwise unchanged.
 
-
-- Add `Simulation::graphs()`, forwarding to `nsds->topology()`.
-- Replace the uses of `topology()` in `kernel/src/simulation` (about 120 lines), then in
-  mechanics, control and mechanisms where they need simulation data.
 - Classify each use outside the kernel as *model* or *simulation* (table [below](#call-sites)).
 - Remove `Simulation`-side accesses through the NSDS, so that stage 2 only changes the accessor.
 
-### Stage 2: index sets and flags in the simulation
+<a name="stage2"></a>
+### Stage 2: index sets and flags in the simulation (done)
 
-- `SimulationGraphs` owns the index sets of level > 0, `hasChanged`, `symmetric`,
-  `_interactionEdges`; level 0 and the DS graph are still those of the model.
-- `NonSmoothDynamicalSystem::setSymmetric` moves to the simulation (deprecated forwarding is not
-  possible: the NSDS does not know its simulations).
-- `MechanicsIO::contactPoints`, `contactInfo`, `contactContactWork`, `contactInternalVariables`
-  and `domains` (all read an index set of level 1) take the `Simulation` (or the index set)
-  instead of the NSDS; `positions` and `velocities` keep the NSDS.
-- `mechanics_run.py`: `self._nsds.topology().indexSetsSize() > 1` becomes a query on the
-  simulation (7 places) and the contact outputs pass the simulation.
-- **API break**, see [decisions](#decisions).
+`Topology` belongs to the simulation (`Simulation::topology()`). It stores the index sets of
+level > 0, `hasChanged` and `symmetric`, assigns the integrators (`setOSI`), and gives access to the
+graphs of the model. The NSDS has no `Topology` any more: its two graphs, `dynamicalSystems()` and
+`interactions()` (I0), are attributes, and the functions of the former `Topology` on the model
+(names, searches, `numberOfConstraints`, edges between interactions) are functions of the NSDS.
+
+- `hasInteractionEdges()` and `buildInteractionEdges()` stay in the NSDS until stage 3: `link` needs
+  them to maintain the edges of I0. `Topology::buildInteractionEdges` checks that the sets of
+  level > 0 of the simulation are empty, then calls the function of the NSDS.
+- The model no longer sets `hasChanged` when a system or an interaction is added or removed:
+  `Simulation::initializeNSDSChangelog` does it when it reads the change in the changelog.
+- A new simulation of a model starts with I0 only, and `setNonSmoothDynamicalSystemPtr` removes
+  the sets of the former model. Two simulations of the same model have their own index sets, but
+  still share the integrators and the iteration matrices, properties of the model graphs.
+- `MechanicsIO::domains` has a python binding (it was missing: the option `output_domains` of
+  `mechanics_run.py` could not work).
+
+**API break**, for the user code (C++ with `->`, python with `.`):
+
+| Before | After |
+|---|---|
+| `nsds->topology()->dSG(0)` | `nsds->dynamicalSystems()` |
+| `nsds->topology()->indexSet0()`, `indexSet(0)` | `nsds->interactions()` |
+| `nsds.topology().getDynamicalSystem(name)`, `getInteraction(name)` | `nsds.dynamicalSystem(name)`, `nsds.interaction(name)` |
+| `nsds->topology()->numberOfConstraints()`, `setName`, `interactionsForDS`... | same functions of the NSDS |
+| `nsds.topology().indexSet(i)`, i > 0 | `simulation.indexSet(i)` |
+| `nsds.topology().indexSetsSize()`, `numberOfIndexSet()` | `simulation.indexSetsSize()` |
+| `nsds.topology().numberOfInvolvedDS(i)` | C++ `simulation->topology().numberOfInvolvedDS(i)`, python `simulation.numberOfInvolvedDS(i)` |
+| `nsds->topology()->hasChanged()` | `simulation->topology().hasChanged()` |
+| `nsds->setSymmetric(b)` | `simulation->setSymmetric(b)`, before the first initialization |
+| `MechanicsIO`: `contactPoints(nsds, i)`, `contactInfo`, `contactContactWork`, `contactInternalVariables`, `domains` | same functions with the simulation as first argument |
+
+`nsds->topology()` does not compile any more; in python it raises an error that names the
+replacements.
+
+Checked: the trajectories of `TimeSteppingSchemesTest` and the two Bullet runs of stage 1 are
+bitwise unchanged; tests `indexSetsOfTheSimulation` and `NonSmoothDynamicalSystemTest`.
 
 *Useful stopping point*: the index sets are out of the model; only the OSI, W and the work data
 remain on the model graph.
@@ -247,7 +268,9 @@ remain on the model graph.
 ### Stage 3: the simulation has its own level 0
 
 - Changelog: `ds1`/`ds2` in `Change`, revision number, rebuild from the graph.
-- `SimulationGraphs::sync`, the two lists of objects to initialize, new `Simulation::initialize`.
+- `Topology` stores its own I0 and DS graph, and `_interactionEdges`; the NSDS keeps the graph of the
+  DSs only, with `source`, `target` and their positions on its edges.
+- `Topology::sync`, the two lists of objects to initialize, new `Simulation::initialize`.
 - The OSIs receive the DS graph of the simulation (`setDynamicalSystemsGraph`).
 - `EventDriven::_DSG0` points to the simulation graph.
 - `ControlSimulation::_DSG0`/`_IG0` point to the model graph (names, `u`, `eVector`).
@@ -261,7 +284,6 @@ remain on the model graph.
 - `Ad`, `AdInt`, `Ld`, `Bd` in `ZeroOrderHoldOSI`.
 - No simulation include in `modeling/`; a test target compiling `modeling/` without
   `simulation/` in its include path keeps it so.
-- Remove `Topology`, or keep the name for the model graph (deprecated alias).
 - Serialization: the headers of io are already out of date and not built; nothing to preserve.
 
 <a name="call-sites"></a>
@@ -328,6 +350,8 @@ Found by reading.
 - `friction_contact_trace.py` calls `topology().numberOfInvolvedDS`, and a code string of
   `mechanics_run.py:746` calls `numberOfConstraints`: neither was in the pybind11 bindings of
   `Topology`. **Fixed**.
+- The searches by name threw `map::at: key not found` as soon as one DS or interaction had no
+  name, and so did `name()` for an object without name. **Fixed** in stage 2.
 - No use found for `DynamicalSystem::DSWorkVectorId`, no caller for
   `NonSmoothLaw::isActiveAtLevel`.
 
@@ -394,13 +418,9 @@ the model objects (step 4 of the [roadmap](#roadmap)).
 <a name="decisions"></a>
 ## Open decisions
 
-1. **API break at stage 2.** `nsds.topology().indexSet(1)` cannot be kept: the model does not know
-   the simulation. Proposal: break at a release; `topology()` stays as a deprecated accessor to the
-   model graph, and its index-set methods raise an error naming `simulation.indexSet(i)`.
-2. **How far to go**: stop after stage 2, or continue to stages 3 and 4.
+1. **API break at stage 2**: accepted (2026-12-28), see [stage 2](#stage2).
+2. **How far to go**: stop here, or continue to stages 3 and 4.
 3. **Control data** (`B`, `L`, `u`, `eVector`): on the model graph (proposal), or owned by the
    control component.
-4. **Interactions in the model graph**: keep the pair of graphs (DSs and interactions, fewer
-   changes) or only the DS graph and an ordered list of interactions (less memory).
-
-Suggested start: stage 0, then stage 1.
+4. **Interactions in the model graph**: only the DS graph, whose edges are the interactions
+   (decided 2026-12-28); I0 moves to the `Topology` of the simulation in stage 3.

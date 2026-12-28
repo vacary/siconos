@@ -13,7 +13,6 @@
 #include "D1MinusLinearOSI.hpp"
 #include "EventsManager.hpp"
 #include "OneStepIntegrator.hpp"
-// #include "Topology.hpp"
 //  #define DEBUG_NOCOLOR
 //  #define DEBUG_STDOUT
 //  #define DEBUG_MESSAGES
@@ -59,7 +58,7 @@ void siconos::simulation::TimeSteppingD1Minus::updateIndexSet(
   auto nsds = nonSmoothDynamicalSystem();
   assert(nsds);
 
-  auto& topo = graphs();
+  auto& topo = topology();
 
   assert(i < topo.indexSetsSize() &&
          "siconos::simulation::TimeSteppingD1Minus::updateIndexSet(i), "
@@ -78,7 +77,7 @@ void siconos::simulation::TimeSteppingD1Minus::updateIndexSet(
   auto indexSetCurrent = topo.indexSet(i);  // ACTIVE Interactions for IMPACTS
   assert(indexSet0);
   assert(indexSetCurrent);
-  auto& DSG0 = *graphs().dSG(0);
+  auto& DSG0 = *topology().dSG(0);
   topo.setHasChanged(false);  // only with changed topology, OSNS will be
                               // forced to update themselves
 
@@ -157,7 +156,7 @@ void siconos::simulation::TimeSteppingD1Minus::advanceToEvent() {
   // * indexset (I_{k+1}^+)
 
   // Initialize lambdas of all interactions.
-  auto indexSet0 = graphs().indexSet(0);
+  auto indexSet0 = topology().indexSet(0);
   siconos::graphs::InteractionsGraph::VIterator ui, uiend, vnext;
   std::tie(ui, uiend) = indexSet0->vertices();
   for (vnext = ui; ui != uiend; ui = vnext) {
@@ -188,10 +187,10 @@ void siconos::simulation::TimeSteppingD1Minus::advanceToEvent() {
   // this should be done in updateIndexSet(i) for all integrators only
   // if a graph has changed
   // updateIndexSet(1);
-  // graphs().indexSet(1)->update_vertices_indices();
-  // graphs().indexSet(1)->update_edges_indices();
+  // topology().indexSet(1)->update_vertices_indices();
+  // topology().indexSet(1)->update_edges_indices();
 
-  // if(graphs().hasChanged())
+  // if(topology().hasChanged())
   //{
   //   for(auto osns: *_allNSProblems)
   //   {
@@ -209,7 +208,7 @@ void siconos::simulation::TimeSteppingD1Minus::advanceToEvent() {
   if (!_allNSProblems->empty() && solveImpact)
     computeOneStepNSProblem(siconos::simulation::SICONOS_OSNSP_TS_VELOCITY);
 
-  DEBUG_EXPR(if (graphs().indexSet(1)->size() > 0) siconos::algebra::print(
+  DEBUG_EXPR(if (topology().indexSet(1)->size() > 0) siconos::algebra::print(
                  *((*_allNSProblems)[siconos::simulation::SICONOS_OSNSP_TS_VELOCITY]));)
 
   // update on impulse level

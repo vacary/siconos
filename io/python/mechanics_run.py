@@ -743,7 +743,7 @@ class MechanicsHdf5Runner_run_options(dict):
             """  estimation of the maximum number of dynamical systems taken into account.
                       Useful for memory pre-allocations and optimisation.
                       if equal to 0, it will be set to
-                      simulation().nonSmoothDynamicalSystem().topology().numberOfConstraints() """,
+                      simulation().nonSmoothDynamicalSystem().numberOfConstraints() """,
         )
         create_option(
             d,
@@ -1967,18 +1967,17 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
             return body, "dynamic"
 
     def make_coupler_jointr(self, ds1_name, ds2_name, coupled, references):
-        topo = self._nsds.topology()
         dof1, dof2, ratio = coupled[0, :]
         refds_name = None
         if len(references) > 0:
             joint1_name = references[0]
-            joint1 = topo.getInteraction(str(joint1_name)).relation()
+            joint1 = self._nsds.interaction(str(joint1_name)).relation()
             joint2 = joint1
             joint1_ds1 = self.joints()[joint1_name].attrs["object1"]
             joint1_ds2 = self.joints()[joint1_name].attrs.get("object2", None)
         if len(references) > 1:
             joint2_name = references[1]
-            joint2 = topo.getInteraction(str(joint2_name)).relation()
+            joint2 = self._nsds.interaction(str(joint2_name)).relation()
             joint2_ds1 = self.joints()[joint2_name].attrs["object1"]
             joint2_ds2 = self.joints()[joint2_name].attrs.get("object2", None)
 
@@ -1994,7 +1993,7 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
                 refds_name = diff[0]
 
         if refds_name:
-            refds = topo.getDynamicalSystem(str(refds_name))
+            refds = self._nsds.dynamicalSystem(str(refds_name))
 
             # Determine reference indexes:
             # Assert if neither ds in reference joints is the
@@ -2054,8 +2053,6 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
             return
 
         nsds = self._nsds
-        topo = nsds.topology()
-
         # Read hdf file: ["data"]["joints"][name]
         joint_type = self.joints()[name].attrs["type"]
         joint_class = getattr(siconos.mechanics.joints, joint_type)
@@ -2079,12 +2076,12 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
         siconos.io.mechanics_hdf5.check_points_axes(name, joint_class, points, axes)
 
         ds1_name = self.joints()[name].attrs["object1"]
-        ds1 = topo.getDynamicalSystem(ds1_name)
+        ds1 = self._nsds.dynamicalSystem(ds1_name)
         ds2 = None
 
         if "object2" in self.joints()[name].attrs:
             ds2_name = self.joints()[name].attrs["object2"]
-            ds2 = topo.getDynamicalSystem(ds2_name)
+            ds2 = self._nsds.dynamicalSystem(ds2_name)
 
         if joint_class == siconos.mechanics.joints.CouplerJointR:
             # This case is a little different, handle it specially
@@ -2191,13 +2188,11 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
 
     def import_boundary_conditions(self, name):
         if self._interman is not None:
-            topo = self._nsds.topology()
-
             bc_type = self.boundary_conditions()[name].attrs["type"]
             bc_class = getattr(sm, bc_type)
 
             ds1_name = self.boundary_conditions()[name].attrs["object1"]
-            ds1 = topo.getDynamicalSystem(ds1_name)
+            ds1 = self._nsds.dynamicalSystem(ds1_name)
 
             if bc_type == "HarmonicBC":
                 bc = bc_class(
@@ -2235,18 +2230,17 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
             and "input" in self._data
             and self.permanent_interactions() is not None
         ):
-            topo = self._nsds.topology()  # can't work for the moment
             pinter = self.permanent_interactions()[name]
             body1_name = pinter.attrs["body1_name"]
             body2_name = pinter.attrs["body2_name"]
 
             try:
-                ds1 = topo.getDynamicalSystem(body1_name)
+                ds1 = self._nsds.dynamicalSystem(body1_name)
             except (IndexError, RuntimeError):  # static object: not a ds
                 ds1 = None
 
             try:
-                ds2 = topo.getDynamicalSystem(body2_name)
+                ds2 = self._nsds.dynamicalSystem(body2_name)
             except (IndexError, RuntimeError):  # static object: not a ds
                 ds2 = None
 
@@ -3806,9 +3800,9 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
         bodies, velocities = siconos.io.vtkhdf.siconos_rows(time, points, point_data)
         columns = self._contact_points_columns()
         contacts = np.zeros((0, columns))
-        if not self._initializing and self._nsds.topology().indexSetsSize() > 1:
+        if not self._initializing and self._simulation.indexSetsSize() > 1:
             contacts = self._io.contactPoints(
-                self._nsds, self._output_contact_index_set
+                self._simulation, self._output_contact_index_set
             )
         # the FEM displacements in spatial order, as output_displacements
         fem = {}
@@ -3913,14 +3907,14 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
         _output_contact_index_set default value is 1.
         """
         rows = np.zeros((0, 1 + self._contact_points_columns()))
-        if self._nsds.topology().indexSetsSize() > 1:
+        if self._simulation.indexSetsSize() > 1:
             time = self.current_time()
 
             if self.config.backend == "native_fem":
                 contact_points = self.native_fem_contact_points()
             else:
                 contact_points = self._io.contactPoints(
-                    self._nsds, self._output_contact_index_set
+                    self._simulation, self._output_contact_index_set
                 )
 
             if contact_points.shape[0] > 0:
@@ -3991,10 +3985,10 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
         Outputs contact infos
         _output_contact_index_set default value is 1.
         """
-        if self._nsds.topology().indexSetsSize() > 1:
+        if self._simulation.indexSetsSize() > 1:
             time = self.current_time()
             contact_info = self._io.contactInfo(
-                self._nsds, self._output_contact_index_set
+                self._simulation, self._output_contact_index_set
             )
 
             if contact_info is not None:
@@ -4015,7 +4009,7 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
             return 0
         return 0
 
-    def _contact_contact_work(self, nsds, index_set, omega, gap_law=False, h=0.0):
+    def _contact_contact_work(self, index_set, omega, gap_law=False, h=0.0):
         """contactContactWork of the io of the backend.
 
         gap_law and h are only known by the io of the vkernel (vnative
@@ -4024,9 +4018,9 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
         """
         if self.config.backend == "vnative":
             return self._io.contactContactWork(
-                nsds, index_set, omega=omega, gap_law=gap_law, h=h
+                self._simulation, index_set, omega=omega, gap_law=gap_law, h=h
             )
-        return self._io.contactContactWork(nsds, index_set, omega=omega)
+        return self._io.contactContactWork(self._simulation, index_set, omega=omega)
 
     def output_contact_work(self):
         """
@@ -4035,10 +4029,9 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
         """
         if self.config.backend == "native_fem":
             return 0  # the C++ visitors of MechanicsIO do not know the finite element relations
-        if self._nsds.topology().indexSetsSize() > 1:
+        if self._simulation.indexSetsSize() > 1:
             time = self.current_time()
             contact_work = self._contact_contact_work(
-                self._nsds,
                 self._output_contact_index_set,
                 omega=self._run_options.get("theta"),
                 gap_law=type(getattr(self, "_osi", None)).__name__
@@ -4073,13 +4066,13 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
         """
         if self.config.backend == "native_fem":
             return 0  # the C++ visitors of MechanicsIO do not know the finite element relations
-        if self._nsds.topology().indexSetsSize() > 1:
+        if self._simulation.indexSetsSize() > 1:
             time = self.current_time()
 
             contact_internal_variables = None
             try:
                 contact_internal_variables = self._io.contactInternalVariables(
-                    self._nsds, 0
+                    self._simulation, 0
                 )
             except AttributeError:
                 self.print_verbose(
@@ -4114,7 +4107,7 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
         """
         if self.config.backend == "native_fem":
             return 0  # the C++ visitors of MechanicsIO do not know the finite element relations
-        if self._nsds.topology().indexSetsSize() > 1:
+        if self._simulation.indexSetsSize() > 1:
             time = self.current_time()
 
             kinetic_sum = 0.0
@@ -4146,7 +4139,6 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
                     external_forces_work_sum = np.sum(work_forces[:, 1])
 
             cf_work = self._contact_contact_work(
-                self._nsds,
                 self._output_contact_index_set,
                 omega=self._run_options.get("theta"),
                 gap_law=type(getattr(self, "_osi", None)).__name__
@@ -4216,11 +4208,12 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
         """
         if self.config.backend == "native_fem":
             return 0  # the C++ visitors of MechanicsIO do not know the finite element relations
-        if self._nsds.topology().indexSetsSize() > 1:
+        if self._simulation.indexSetsSize() > 1:
             time = self.current_time()
-            domains = self.get_io_array(self._io.domains(self._nsds))
+            # one row per contact: not transposed, unlike the positions
+            domains = self._io.domains(self._simulation)
 
-            if domains is not None:
+            if domains.shape[0] > 0:
                 current_line = self._format_adaptor["domain"].shape[0]
                 self._format_adaptor["domain"].resize(
                     current_line + domains.shape[0], 0
@@ -4518,15 +4511,13 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
         return getattr(module, plugin_function_name)
 
     def import_external_functions(self):
-        topo = self._nsds.topology()
-
         for name in self._format_adaptor["external_functions"]:
             ext_fun = self._format_adaptor["external_functions"][name]
             plugin_name = ext_fun.attrs["plugin_name"]
             plugin_function_name = ext_fun.attrs["plugin_function_name"]
             body_name = ext_fun.attrs["body_name"]
 
-            ds = topo.getDynamicalSystem(body_name)
+            ds = self._nsds.dynamicalSystem(body_name)
 
             if "function_name" in ext_fun.attrs:
                 function_name = ext_fun.attrs["function_name"]

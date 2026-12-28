@@ -62,6 +62,7 @@
 #include "SiconosJoints.hpp"
 #include "SiconosMatrix.hpp"
 #include "SiconosVector.hpp"
+#include "Simulation.hpp"
 #include "SimulationGraphs.hpp"
 #include "StaticBody.hpp"
 #include "Topology.hpp"
@@ -521,11 +522,11 @@ void siconos::io::ContactPointDomainVisitor::operator()(
 }
 
 siconos::algebra::SiconosMatrix siconos::io::MechanicsIO::domains(
-    const siconos::modeling::NonSmoothDynamicalSystem& nsds) const {
-  if (nsds.topology()->numberOfIndexSet() < 1)
+    const siconos::simulation::Simulation& simulation) const {
+  if (simulation.indexSetsSize() <= 1)
     return siconos::algebra::SiconosMatrix{};  // empty matrix
 
-  auto& graph = *nsds.topology()->indexSet(1);
+  auto& graph = *simulation.topology().indexSet(1);
   siconos::algebra::SiconosMatrix result = siconos::algebra::SiconosMatrix::Zero(
       static_cast<Eigen::Index>(graph.vertices_number()), 2);
   siconos::graphs::InteractionsGraph::VIterator vi, viend;
@@ -601,7 +602,7 @@ siconos::algebra::SiconosMatrix siconos::io::MechanicsIO::positions(
                                  siconos::modeling::NewtonEulerDS>,
       GetPosition>::Make;
 
-  return visitAllVerticesForVector<Getter>(*(nsds.topology()->dSG(0)));
+  return visitAllVerticesForVector<Getter>(*(nsds.dynamicalSystems()));
 };
 
 siconos::algebra::SiconosMatrix siconos::io::MechanicsIO::velocities(
@@ -612,17 +613,16 @@ siconos::algebra::SiconosMatrix siconos::io::MechanicsIO::velocities(
                                  siconos::modeling::NewtonEulerDS>,
       GetVelocity>::Make;
 
-  return visitAllVerticesForVector<Getter>(*nsds.topology()->dSG(0));
+  return visitAllVerticesForVector<Getter>(*nsds.dynamicalSystems());
 }
 
 siconos::algebra::SiconosMatrix siconos::io::MechanicsIO::contactPoints(
-    const siconos::modeling::NonSmoothDynamicalSystem& nsds, unsigned int index_set) const {
+    const siconos::simulation::Simulation& simulation, unsigned int index_set) const {
   siconos::graphs::InteractionsGraph::VIterator vi, viend;
-  if (nsds.topology()->numberOfIndexSet() < 1)
+  if (simulation.indexSetsSize() <= index_set)
     return siconos::algebra::SiconosMatrix{};  // RVO, 0-sized matrix
 
-  // if (nsds.topology()->numberOfIndexSet() > 0) {
-  auto& graph = *nsds.topology()->indexSet(index_set);
+  auto& graph = *simulation.topology().indexSet(index_set);
   siconos::algebra::Index current_row;
   siconos::algebra::SiconosMatrix result = siconos::algebra::SiconosMatrix::Zero(
       static_cast<Eigen::Index>(graph.vertices_number()), 25);
@@ -759,14 +759,14 @@ void ContactInfoVisitor::operator()(const siconos::collision::Contact2d3DR& rel)
 }
 
 std::optional<siconos::algebra::SiconosMatrix> siconos::io::MechanicsIO::contactInfo(
-    const siconos::modeling::NonSmoothDynamicalSystem& nsds, unsigned int index_set) const {
+    const siconos::simulation::Simulation& simulation, unsigned int index_set) const {
   DEBUG_BEGIN("MechanicsIO::contactInfo");
 
   siconos::graphs::InteractionsGraph::VIterator vi, viend;
 
-  if (!(nsds.topology()->numberOfIndexSet() > 0)) return std::nullopt;
+  if (simulation.indexSetsSize() <= index_set) return std::nullopt;
 
-  auto& graph = *nsds.topology()->indexSet(index_set);
+  auto& graph = *simulation.topology().indexSet(index_set);
   siconos::algebra::Index current_row;
   siconos::algebra::SiconosMatrix result = siconos::algebra::SiconosMatrix::Zero(
       static_cast<Eigen::Index>(graph.vertices_number()), 4);
@@ -1088,15 +1088,15 @@ void siconos::io::ContactContactWorkVisitor::operator()(
 }
 
 siconos::algebra::SiconosMatrix siconos::io::MechanicsIO::contactContactWork(
-    const siconos::modeling::NonSmoothDynamicalSystem& nsds, unsigned int index_set,
-    double omega, double tol) const {
+    const siconos::simulation::Simulation& simulation, unsigned int index_set, double omega,
+    double tol) const {
   DEBUG_BEGIN("SiconosMatrix MechanicsIO::contactContactWork");
 
   siconos::graphs::InteractionsGraph::VIterator vi, viend;
 
-  if (nsds.topology()->numberOfIndexSet() < 1) return siconos::algebra::SiconosMatrix{};
+  if (simulation.indexSetsSize() <= index_set) return siconos::algebra::SiconosMatrix{};
 
-  auto& graph = *nsds.topology()->indexSet(index_set);
+  auto& graph = *simulation.topology().indexSet(index_set);
 
   siconos::algebra::Index current_row;
   siconos::algebra::SiconosMatrix result = siconos::algebra::SiconosMatrix::Zero(
@@ -1239,15 +1239,14 @@ void siconos::io::ContactInternalVariableVisitor::operator()(
 }
 
 siconos::algebra::SiconosMatrix siconos::io::MechanicsIO::contactInternalVariables(
-    const siconos::modeling::NonSmoothDynamicalSystem& nsds, unsigned int index_set) const {
+    const siconos::simulation::Simulation& simulation, unsigned int index_set) const {
   DEBUG_BEGIN("siconos::io::MechanicsIO::contactInternalVariable");
 
   siconos::graphs::InteractionsGraph::VIterator vi, viend;
-  if (nsds.topology()->numberOfIndexSet() < 1)
+  if (simulation.indexSetsSize() <= index_set)
     return siconos::algebra::SiconosMatrix{};  // RVO, 0-sized matrix
 
-  // if (nsds.topology()->numberOfIndexSet() > 0) {
-  auto& graph = *nsds.topology()->indexSet(index_set);
+  auto& graph = *simulation.topology().indexSet(index_set);
   siconos::algebra::Index current_row;
   siconos::algebra::SiconosMatrix result = siconos::algebra::SiconosMatrix::Zero(
       static_cast<Eigen::Index>(graph.vertices_number()), 25);

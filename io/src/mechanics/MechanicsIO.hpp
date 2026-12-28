@@ -19,6 +19,11 @@ namespace siconos::modeling {
 class NonSmoothDynamicalSystem;
 }
 
+namespace siconos::simulation {
+
+class Simulation;
+}
+
 namespace siconos::io {
 
 struct GetPosition;
@@ -72,31 +77,30 @@ class MechanicsIO {
    *     ds1, ds2: the rolling velocity [3] and the rolling reaction [3] (rows 3, 4 and 5 of
    *     y[1] and lambda[1]; the third components are the spin, zero for an interaction of
    *     size 5), 31 columns ("cf" in io/python/format_v1.json).
-   *   Empty (shape (0,0)) matrix when there are no contacts.
-   *  \param nsds current nonsmooth dynamical system
+   *   Empty (shape (0,0)) matrix when there are no contacts or no such index set (before the
+   *   first initialization of the simulation).
+   *  \param simulation the simulation, which owns the index sets
    *  \param index_set id of the index set of interest
    */
   siconos::algebra::SiconosMatrix contactPoints(
-      const siconos::modeling::NonSmoothDynamicalSystem& nsds,
-      unsigned int index_set = 1) const;
+      const siconos::simulation::Simulation& simulation, unsigned int index_set = 1) const;
 
   /** get the contact information that is the ds linked by the interaction
-   *  \param nsds current nonsmooth dynamical system
+   *  \param simulation the simulation, which owns the index sets
    *  \param index_set the index set number.
    *  \return a matrix where the columns are interaction id, ds1 number, ds2 number, static
    *   object number (if possible)
    */
 
   std::optional<siconos::algebra::SiconosMatrix> contactInfo(
-      const siconos::modeling::NonSmoothDynamicalSystem& nsds,
-      unsigned int index_set = 1) const;
+      const siconos::simulation::Simulation& simulation, unsigned int index_set = 1) const;
 
   /** \return the dissipation values  of all contact points as a matrix where:
        - each row corresponds to a contact.
        - row[i] = id, normal contact work, tangent contact work, friction dissipation, contact
      status
 
-      \param nsds current nonsmooth dynamical system
+      \param simulation the simulation, which owns the index sets
       \param index_set the index set number.
       \param omega the value of the weigth for the weight in the computaion of the contact work
       by default omega =1/2 and the contact work corresponds to the theoretical formula
@@ -105,22 +109,21 @@ class MechanicsIO {
       \param tol double for the computation of contact status
   */
   siconos::algebra::SiconosMatrix contactContactWork(
-      const siconos::modeling::NonSmoothDynamicalSystem& nsds, unsigned int index_set = 1,
+      const siconos::simulation::Simulation& simulation, unsigned int index_set = 1,
       double omega = 0.5, double tol = 1e-08) const;
 
   /** \return the internal variables  of all contact points
       \return a matrix
   */
   siconos::algebra::SiconosMatrix contactInternalVariables(
-      const siconos::modeling::NonSmoothDynamicalSystem& nsds,
-      unsigned int index_set = 1) const;
+      const siconos::simulation::Simulation& simulation, unsigned int index_set = 1) const;
 
   /** get the domain of each contact point
-   *  \param nsds current nonsmooth dynamical system
+   *  \param simulation the simulation, which owns the index sets
    *  \return a matrix where the columns are domain, id
    */
   siconos::algebra::SiconosMatrix domains(
-      const siconos::modeling::NonSmoothDynamicalSystem& nsds) const;
+      const siconos::simulation::Simulation& simulation) const;
 };
 
 }  // namespace siconos::io

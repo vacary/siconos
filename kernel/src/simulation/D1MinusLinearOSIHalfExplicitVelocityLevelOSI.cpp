@@ -124,7 +124,7 @@ double siconos::integrators::D1MinusLinearOSI::computeResiduHalfExplicitVelocity
   double told = sim->startingTime();        // beginning of the time step
   double h = sim->timeStep();               // time step length
   auto allOSNS = sim->oneStepNSProblems();  // all OSNSP
-  auto& topo = sim->graphs();
+  auto& topo = sim->topology();
   auto indexSet1 = topo.indexSet(1);
 
   /******************************************************************************************
@@ -204,7 +204,7 @@ double siconos::integrators::D1MinusLinearOSI::computeResiduHalfExplicitVelocity
         inter->relation()->computeJacg(told, *inter);
       }
 
-      if (sim->graphs().hasChanged()) {
+      if (sim->topology().hasChanged()) {
         for (auto osns : *allOSNS) {
           osns->setHasBeenUpdated(false);
         }
@@ -335,7 +335,7 @@ double siconos::integrators::D1MinusLinearOSI::computeResiduHalfExplicitVelocity
     }
     sim->updateIndexSets();
 
-    auto& topo = sim->graphs();
+    auto& topo = sim->topology();
     auto indexSet2 = topo.indexSet(2);
 
     if (indexSet2->size() > 0) {
@@ -489,7 +489,7 @@ double siconos::integrators::D1MinusLinearOSI::computeResiduHalfExplicitVelocity
 
       sim->nonSmoothDynamicalSystem()->computeInteractionJacobians(t, *indexSet1);
 
-      if (sim->graphs().hasChanged()) {
+      if (sim->topology().hasChanged()) {
         for (auto osns : *allOSNS) {
           osns->setHasBeenUpdated(false);
         }

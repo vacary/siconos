@@ -25,7 +25,7 @@
 // }  // namespace siconos::mechanics::occ::internal
 
 void siconos::mechanics::occ::OccTimeStepping::updateWorldFromDS() {
-  auto& dsg = *graphs().dSG(0);
+  auto& dsg = *topology().dSG(0);
   siconos::graphs::DynamicalSystemsGraph::VIterator dsi, dsiend;
   std::tie(dsi, dsiend) = dsg.vertices();
 

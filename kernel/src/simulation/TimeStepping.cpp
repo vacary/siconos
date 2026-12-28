@@ -108,7 +108,7 @@ void siconos::simulation::TimeStepping::updateIndexSet(
   auto nsds = nonSmoothDynamicalSystem();
   assert(nsds);
 
-  auto& topo = graphs();
+  auto& topo = topology();
 
   assert(i < topo.indexSetsSize() &&
          "siconos::simulation::TimeStepping::updateIndexSet(i), indexSets[i] "
@@ -126,7 +126,7 @@ void siconos::simulation::TimeStepping::updateIndexSet(
   auto indexSet1 = topo.indexSet(1);
   assert(indexSet0);
   assert(indexSet1);
-  auto& DSG0 = *graphs().dSG(0);
+  auto& DSG0 = *topology().dSG(0);
   topo.setHasChanged(false);
 
   DEBUG_PRINTF(
@@ -283,7 +283,7 @@ void siconos::simulation::TimeStepping::initializeOneStepNSProblem() {
   // Interactions
   std::shared_ptr<siconos::integrators::OneStepIntegrator> osi;
 
-  auto& topo = graphs();
+  auto& topo = topology();
   auto indexSet0 = topo.indexSet(0);
 
   siconos::graphs::InteractionsGraph::VIterator ui, uiend;
@@ -319,7 +319,7 @@ void siconos::simulation::TimeStepping::initializeOneStepNSProblem() {
   // Since initializeOneStepNSProblem calls updateIndexSets() which resets the
   // topology.hasChanged() flag, it must be specified explicitly.
   // Otherwise OneStepNSProblem may fail to update its matrices.
-  graphs().setHasChanged(true);
+  topology().setHasChanged(true);
 }
 
 void siconos::simulation::TimeStepping::nextStep() {
@@ -361,7 +361,7 @@ void siconos::simulation::TimeStepping::run() {
 void siconos::simulation::TimeStepping::resetLambdas() {
   if (_resetAllLambda) {
     // Initialize lambdas of all interactions.
-    auto indexSet0 = graphs().indexSet(0);
+    auto indexSet0 = topology().indexSet(0);
     siconos::graphs::InteractionsGraph::VIterator ui, uiend, vnext;
     std::tie(ui, uiend) = indexSet0->vertices();
     for (vnext = ui; ui != uiend; ui = vnext) {
@@ -489,7 +489,7 @@ void siconos::simulation::TimeStepping::initializeNewtonSolve() {
   computeResidu();
 
   if (_computeResiduY) {
-    auto indexSet0 = graphs().indexSet0();
+    auto indexSet0 = topology().indexSet0();
     for (auto osi : *_allOSI) {
       osi->computeResiduOutput(tkp1, indexSet0);
     }
@@ -559,7 +559,7 @@ void siconos::simulation::TimeStepping::newtonSolve(double criterion, unsigned i
 
       // if((*_allNSProblems)[SICONOS_OSNSP_TS_VELOCITY]->simulation())
       // is also relevant here.
-      // InteractionsGraph& indexSet0 = *graphs().indexSet0();
+      // InteractionsGraph& indexSet0 = *topology().indexSet0();
       // bool hasNSProblems = (!_allNSProblems->empty() &&   indexSet0.size() >
       // 0) ? true : false;
 
@@ -649,7 +649,7 @@ bool siconos::simulation::TimeStepping::newtonCheckConvergence(double criterion)
     _newtonResiduYMax = 0.0;
     residu = 0.0;
 
-    auto indexSet0 = graphs().indexSet0();
+    auto indexSet0 = topology().indexSet0();
     for (auto it : *_allOSI) {
       residu = std::max(residu, it->computeResiduOutput(getTkp1(), indexSet0));
     }
@@ -671,7 +671,7 @@ bool siconos::simulation::TimeStepping::newtonCheckConvergence(double criterion)
     // check residur.
     _newtonResiduRMax = 0.0;
     residu = 0.0;
-    auto indexSet0 = graphs().indexSet0();
+    auto indexSet0 = topology().indexSet0();
 
     for (auto it : *_allOSI) {
       residu = std::max(residu, it->computeResiduInput(getTkp1(), indexSet0));

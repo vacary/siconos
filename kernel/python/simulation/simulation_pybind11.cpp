@@ -24,7 +24,6 @@
 #include "TimeDiscretisation.hpp"
 #include "TimeStepping.hpp"
 #include "TimeSteppingDirectProjection.hpp"
-#include "Topology.hpp"
 
 namespace py = pybind11;
 
@@ -42,18 +41,6 @@ PYBIND11_MODULE(simulation, m) {
   py::class_<siconos::simulation::TimeDiscretisation, py::smart_holder>(m,
                                                                         "TimeDiscretisation")
       .def(py::init<double, double>());
-
-  py::class_<siconos::simulation::Topology, py::smart_holder>(m, "Topology")
-      .def("indexSetsSize", &siconos::simulation::Topology::indexSetsSize)
-      .def("numberOfIndexSet", &siconos::simulation::Topology::numberOfIndexSet)
-      .def("numberOfConstraints", &siconos::simulation::Topology::numberOfConstraints)
-      .def("numberOfInvolvedDS", &siconos::simulation::Topology::numberOfInvolvedDS,
-           py::arg("inumber"))
-      .def("getDynamicalSystem",
-           py::overload_cast<std::string>(&siconos::simulation::Topology::getDynamicalSystem,
-                                          py::const_))
-      .def("getInteraction", py::overload_cast<std::string>(
-                                 &siconos::simulation::Topology::getInteraction, py::const_));
 
   // --- events (event-driven simulations, control toolbox) ---
   py::enum_<siconos::simulation::EventType>(m, "EventType", "type of an event")
@@ -143,6 +130,18 @@ PYBIND11_MODULE(simulation, m) {
       .def("lambda_input", &siconos::simulation::Simulation::lambda_input,
            py::return_value_policy::move)
       .def("indexSet", &siconos::simulation::Simulation::indexSet)
+      .def("indexSetsSize", &siconos::simulation::Simulation::indexSetsSize,
+           "number of index sets, the one of all the interactions included (1 before the "
+           "first initialization)")
+      .def(
+          "numberOfInvolvedDS",
+          [](const siconos::simulation::Simulation& self, std::size_t level) {
+            return self.topology().numberOfInvolvedDS(level);
+          },
+          py::arg("level"), "number of dynamical systems involved in an index set")
+      .def("setSymmetric", &siconos::simulation::Simulation::setSymmetric, py::arg("val"),
+           "symmetry in the computation of the interaction blocks, before the first "
+           "initialization")
       .def_property_readonly("numberOfOSNSProblems",
                              &siconos::simulation::Simulation::numberOfOSNSProblems);
 

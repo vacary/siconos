@@ -40,7 +40,7 @@ void siconos::control::SlidingReducedOrderObserver::initialize(
     Observer::initialize(nsds, s);
   }
   bool isDSinDSG0 = true;
-  auto& originalDSG0 = *nsds.topology()->dSG(0);
+  auto& originalDSG0 = *nsds.dynamicalSystems();
   siconos::graphs::DynamicalSystemsGraph::VDescriptor originaldsgVD;
   if (!_DS)  // No DynamicalSystem was given
   {
@@ -88,7 +88,7 @@ void siconos::control::SlidingReducedOrderObserver::initialize(
   _nsds->insertDynamicalSystem(_DS);
 
   // Add the necessary properties
-  auto& DSG0 = *_nsds->topology()->dSG(0);
+  auto& DSG0 = *_nsds->dynamicalSystems();
   auto dsgVD = DSG0.descriptor(_DS);
   // Observer part
   DSG0.L[dsgVD] = _L;

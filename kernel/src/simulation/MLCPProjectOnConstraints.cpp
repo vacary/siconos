@@ -373,7 +373,7 @@ void siconos::nonsmooth_formulations::MLCPProjectOnConstraints::
   pos2 = indexSet->properties(vd).target_pos;
 
   // We assume that all ds in vertex_inter have the same osi.
-  auto& DSG0 = *simulation()->graphs().dSG(0);
+  auto& DSG0 = *simulation()->topology().dSG(0);
 
   auto osi1 = DSG0.properties(DSG0.descriptor(ds1)).osi();
   // OneStepIntegrator& osi2 = *DSG0.properties(DSG0.descriptor(ds2)).
@@ -603,7 +603,7 @@ void siconos::nonsmooth_formulations::MLCPProjectOnConstraints::computeInteracti
   auto ds = indexSet->bundle(ed);
   auto inter1 = indexSet->bundle(indexSet->source(ed));
   auto inter2 = indexSet->bundle(indexSet->target(ed));
-  auto& DSG0 = *simulation()->graphs().dSG(0);
+  auto& DSG0 = *simulation()->topology().dSG(0);
   auto Osi = DSG0.properties(DSG0.descriptor(ds)).osi();
   // For the edge 'ds', we need to find relative position of this ds
   // in inter1 and inter2 relation matrices (--> pos1 and pos2 below)

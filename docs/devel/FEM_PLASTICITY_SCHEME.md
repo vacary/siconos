@@ -395,7 +395,7 @@ on the running process, `MallocStackLogging=lite`). At 2 900 T3 the heap was 3.4
 of interaction-graph edges, 0.6 GB of dense C; 85 % of the time was the CSparse `cs_lu` of
 the NSN (left-looking, the symbolic analysis `cs_sqr` < 1 %, so reusing it gains nothing),
 10–14 % the dense C products of `StressLinearTIR`. Three changes:
-- interaction-graph edges built on demand (`Topology::buildInteractionEdges`), only for
+- interaction-graph edges built on demand (`NonSmoothDynamicalSystem::buildInteractionEdges`), only for
   `REDUCED_BLOCK` assemblies (`OneStepNSProblem::needsInteractionEdges`): `Plasticity` is
   a `GlobalFrictionContact` (assembly `GLOBAL`) and builds none (3.8 GB → 1.1 GB);
 - `StressLinearTIR::element(solid, e)` stores C as (offset, 3 × 3 D) instead of a dense

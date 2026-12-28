@@ -19,7 +19,7 @@
 
 #include "DynamicalSystemVisitor.hpp"
 #include "SiconosSerialization.hpp"
-#include "Topology.hpp"
+#include "SimulationGraphs.hpp"
 
 namespace siconos::graphs {
 
@@ -34,7 +34,7 @@ class Interaction;
 
 /**
     the NonSmoothDynamicalSystem consists in Dynamical Systems and Interactions
-    structured into a graph defined in a Topology.
+    structured into a graph.
     In the DynamicalSystem graph, DynamicalSystem objects are nodes and Interaction objects
     are edges.
 
@@ -106,12 +106,30 @@ class NonSmoothDynamicalSystem {
   /** log list of the modifications of the nsds */
   std::list<Change> _changeLog = {};
 
-  /** the topology of the system */
-  std::shared_ptr<siconos::simulation::Topology> _topology{nullptr};
+  /** graph of the model: the vertices are the dynamical systems, the edges the interactions */
+  std::shared_ptr<siconos::graphs::DynamicalSystemsGraph> _dsGraph{nullptr};
+
+  /** all the interactions of the model (vertices), line graph of _dsGraph. It is the index set
+      I0 of the simulations. */
+  std::shared_ptr<siconos::graphs::InteractionsGraph> _interactionsGraph{nullptr};
+
+  /** true when the edges of _interactionsGraph are built (see buildInteractionEdges) */
+  bool _hasInteractionEdges{false};
 
   /** False is one of the interaction is non-linear.
    */
   bool _mIsLinear = true;
+
+  /** insert an interaction in the graphs and connect it to the variables of its ds */
+  void _insertInteraction(std::shared_ptr<Interaction> inter,
+                          std::shared_ptr<DynamicalSystem> ds1,
+                          std::shared_ptr<DynamicalSystem> ds2);
+
+  /** remove an interaction from the graphs */
+  void _removeInteractionFromGraphs(std::shared_ptr<Interaction> inter);
+
+  /** remove a dynamical system and its interactions from the graphs */
+  void _removeDynamicalSystemFromGraphs(std::shared_ptr<DynamicalSystem> ds);
 
   // Rule of five
   NonSmoothDynamicalSystem() = delete;
@@ -275,6 +293,21 @@ class NonSmoothDynamicalSystem {
    */
   std::shared_ptr<siconos::modeling::DynamicalSystem> dynamicalSystem(size_t nb) const;
 
+  /** get a dynamical system from its name, exception if it is not found
+   *  \warning O(n) complexity
+   *
+   *  \param name the name of the dynamical system, see setName()
+   *  \return a pointer on DynamicalSystem
+   */
+  std::shared_ptr<siconos::modeling::DynamicalSystem> dynamicalSystem(
+      const std::string& name) const;
+
+  /** \return true if ds is in the model
+   *  \param ds the dynamical system to test
+   */
+  bool hasDynamicalSystem(std::shared_ptr<siconos::modeling::DynamicalSystem> ds) const;
+
+  /** list and display all dynamical systems */
   void displayDynamicalSystems() const;
 
   /** remove a dynamical system
@@ -309,6 +342,44 @@ class NonSmoothDynamicalSystem {
    *  \return a pointer to an Interaction
    */
   std::shared_ptr<siconos::modeling::Interaction> interaction(size_t nb) const;
+
+  /** get an interaction from its name
+   *  \warning O(n) complexity
+   *
+   *  \param name the name of the interaction, see setName()
+   *  \return a pointer to an Interaction, null if it is not found
+   */
+  std::shared_ptr<siconos::modeling::Interaction> interaction(const std::string& name) const;
+
+  /** \return true if inter is in the model
+   *  \param inter the interaction to test
+   */
+  bool hasInteraction(std::shared_ptr<siconos::modeling::Interaction> inter) const;
+
+  /** \return the interactions of a dynamical system
+   *  \param ds the dynamical system
+   */
+  std::vector<std::shared_ptr<siconos::modeling::Interaction>> interactionsForDS(
+      std::shared_ptr<siconos::modeling::DynamicalSystem> ds) const;
+
+  /** \return the interactions between two dynamical systems
+   *  \param ds1 first dynamical system
+   *  \param ds2 second dynamical system (optional)
+   */
+  std::vector<std::shared_ptr<siconos::modeling::Interaction>> interactionsForPairOfDS(
+      std::shared_ptr<siconos::modeling::DynamicalSystem> ds1,
+      std::shared_ptr<siconos::modeling::DynamicalSystem> ds2 =
+          std::shared_ptr<siconos::modeling::DynamicalSystem>()) const;
+
+  /** \return the dynamical systems (one or two) linked by an interaction
+   *  \param inter the interaction
+   */
+  std::vector<std::shared_ptr<siconos::modeling::DynamicalSystem>>
+  dynamicalSystemsForInteraction(std::shared_ptr<siconos::modeling::Interaction> inter) const;
+
+  /** \return the number of scalar constraints of the interactions of the model: sum of the
+   *  sizes of their nonsmooth laws. Computed at each call. */
+  siconos::algebra::Index numberOfConstraints() const;
 
   /** get all the interactions declared in the NonSmoothDynamicalSystem.
    *  into a std::vector<std::shared_ptr<Interaction>>
@@ -368,11 +439,34 @@ class NonSmoothDynamicalSystem {
   void setControlProperty(std::shared_ptr<siconos::modeling::Interaction> inter,
                           const bool isControlInteraction);
 
-  /** get the topology of the system
+  // === edges between the interactions ===
+
+  /** edges of the graph of the interactions
    *
-   *  \return a pointer on Topology
+   *  interactions() is the line graph of dynamicalSystems(): an edge (labelled by the
+   *  dynamical system) between two interactions that share a dynamical system. These edges
+   *  carry the extra-diagonal blocks of the reduced (Delassus) assembly
+   *  (LinearOSNSAssemblyType::REDUCED_BLOCK, OSNSMatrix::fillM) and are used by the
+   *  projection schemes. For n interactions on the same dynamical system (the elements of a
+   *  finite element solid) there are n(n - 1)/2 of them, in this graph and again in the index
+   *  sets of the simulation, quadratic in memory and in time.
+   *
+   *  They are therefore built on demand: link() inserts only the vertex while
+   *  hasInteractionEdges() is false; Simulation::initialize() calls buildInteractionEdges()
+   *  if one of its one-step problems needs them (OneStepNSProblem::needsInteractionEdges()),
+   *  after which link() maintains them. The edges are built in the order link() would have
+   *  built them.
+   *
+   *  \return true if the edges between the interactions are built
    */
-  inline std::shared_ptr<siconos::simulation::Topology> topology() const { return _topology; }
+  bool hasInteractionEdges() const { return _hasInteractionEdges; }
+
+  /** build the edges between the interactions (nothing if they are already built). A
+   * simulation calls Topology::buildInteractionEdges(), which checks its index sets first. */
+  void buildInteractionEdges();
+
+  /** number the vertices and the edges of the graphs */
+  void updateGraphIndices();
 
   /** display the data of the Non Smooth Dynamical System
    */
@@ -386,12 +480,6 @@ class NonSmoothDynamicalSystem {
   inline bool isLinear() const { return _mIsLinear; };
 
   void clear();
-
-  /** set symmetry in the blocks computation
-   *
-   *  \param val a bool
-   */
-  void setSymmetric(bool val);
 
   /** Set all DS non-smooth part to zero for a given level.
    *

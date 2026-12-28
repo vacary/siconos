@@ -588,7 +588,7 @@ void siconos::collision::bullet::SiconosBulletCollisionManager::updateInteractio
 
     if (_with_equality_constraints && pairA->ds && pairB->ds) {
       siconos::graphs::InteractionsGraph::VIterator ui, uiend;
-      auto indexSet0 = simulation->nonSmoothDynamicalSystem()->topology()->indexSet0();
+      auto indexSet0 = simulation->nonSmoothDynamicalSystem()->interactions();
       bool match = false;
       for (std::tie(ui, uiend) = indexSet0->vertices(); ui != uiend; ++ui) {
         auto inter = indexSet0->bundle(*ui);

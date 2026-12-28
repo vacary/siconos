@@ -130,7 +130,7 @@ void siconos::mechanisms::mbtb::internal::MBTB_DRAW_STEP() {
   // if (mbtb::data::sDrawMode & MBTBConstant::ArtefactReaction) {
   if (mbtb::draw::ArtefactReaction) {
     // printf("MBTB_DRAW_STEP REACTION\n");
-    auto& topo = mbtb::data::sSimu->graphs();
+    auto& topo = mbtb::data::sSimu->topology();
     double h = mbtb::data::sSimu->timeStep();
     auto indexSet1 = topo.indexSet(1);
 
@@ -325,7 +325,7 @@ void siconos::mechanisms::mbtb::internal::MBTB_displayStep() {
       printf("Moments of contact forces in contact  %i in absolute frame \n", numC);
       std::cout << vaux << "\n";
 
-      auto indexSet1 = siconos::mechanisms::mbtb::data::sSimu->graphs().indexSet(1);
+      auto indexSet1 = siconos::mechanisms::mbtb::data::sSimu->topology().indexSet(1);
       siconos::graphs::InteractionsGraph::VIterator ui1, ui1end, v1next;
       boost::tie(ui1, ui1end) = indexSet1->vertices();
       // Remove interactions from the indexSet1
@@ -418,7 +418,7 @@ void siconos::mechanisms::mbtb::internal::MBTB_printStep(std::ofstream& myfile) 
   }
 
   for (numC = 0; numC < numref; numC++) {
-    auto indexSet1 = siconos::mechanisms::mbtb::data::sSimu->graphs().indexSet(0);
+    auto indexSet1 = siconos::mechanisms::mbtb::data::sSimu->topology().indexSet(0);
     siconos::graphs::InteractionsGraph::VIterator ui1, ui1end, v1next;
     boost::tie(ui1, ui1end) = indexSet1->vertices();
     // Remove interactions from the indexSet1
