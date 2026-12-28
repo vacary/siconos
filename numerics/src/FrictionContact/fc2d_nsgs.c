@@ -345,8 +345,10 @@ void fc2d_nsgs(FrictionContactProblem* problem, double* reaction, double* veloci
       /* Loop over the rows of blocks in blmat */
       /* contact: current row (of blocks) number */
       int number_of_freezed_contact = 0;
-      double tmp_criteria1 = tolerance * tolerance / (nc * nc * 1000);
-      double tmp_criteria2 = *norm_r * *norm_r / (nc * nc * 1000);
+      /* in double: nc * nc * 1000 overflows an int from 1466 contacts */
+      const double criteria_scale = 1000.0 * nc * nc;
+      double tmp_criteria1 = tolerance * tolerance / criteria_scale;
+      double tmp_criteria2 = *norm_r * *norm_r / criteria_scale;
 
       if (iparam[SICONOS_FRICTION_3D_NSGS_FREEZING_CONTACT] > 0) {
         for (int i = 0; i < nc; ++i) {

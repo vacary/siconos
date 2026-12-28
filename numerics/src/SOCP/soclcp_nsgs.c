@@ -231,7 +231,7 @@ void soclcp_nsgs(SecondOrderConeLinearComplementarityProblem* problem, double* r
                            "options[0].numberOfInternalSolvers should be >1");
     return;
   }
-  assert(&options[1]);
+  assert(options->internalSolvers[0]);
 
   SolverOptions* localsolver_options = options->internalSolvers[0];
 
