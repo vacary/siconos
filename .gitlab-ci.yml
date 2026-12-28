@@ -237,9 +237,9 @@ ubuntu26.04-asan:
       optional: true
 
 # ------ ubuntu 26.04 with the vkernel component (C++23, GCC >= 14) -------
-# allowed to fail: 6 vkernel tests differ from their references or from each other with GCC 15
-# (2d_sphere_recirculation, fixed_disk, rolling_friction, bench_fem_disks_gosi, polytope_on_fem
-# and its sets_oracle variant). Remove allow_failure once they are fixed.
+# allowed to fail: 4 vkernel tests differ from their references on this image
+# (vkernel_python_{2d_sphere_recirculation,fixed_disk,rolling_friction,bench_fem_disks_gosi}).
+# Remove allow_failure once they are fixed.
 ubuntu26.04-vkernel:
   variables:
     IMAGE_NAME: $SICONOS_REGISTRY/sources/ubuntu26.04

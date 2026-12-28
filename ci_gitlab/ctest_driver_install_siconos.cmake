@@ -161,8 +161,20 @@ if(${CTEST_MODE} STREQUAL "build" OR ${CTEST_MODE} STREQUAL "all")
   if(CCACHE_PROGRAM)
     execute_process(COMMAND ${CCACHE_PROGRAM} --zero-stats OUTPUT_QUIET)
   endif()
+  # Output of each target in one piece (GNU make >= 4): the messages of two compilers mixed in
+  # one line may match the error patterns of ctest, and the build is then reported as failed.
+  set(_build_flags "-j${NP}")
+  if(CTEST_CMAKE_GENERATOR MATCHES "Makefiles")
+    find_program(_make_program NAMES gmake make)
+    if(_make_program)
+      execute_process(COMMAND ${_make_program} --version OUTPUT_VARIABLE _make_version ERROR_QUIET)
+      if(_make_version MATCHES "GNU Make ([0-9]+)" AND CMAKE_MATCH_1 GREATER_EQUAL 4)
+        string(APPEND _build_flags " --output-sync=target")
+      endif()
+    endif()
+  endif()
   ctest_build(
-    FLAGS -j${NP}
+    FLAGS "${_build_flags}"
     CAPTURE_CMAKE_ERROR _STATUS
     RETURN_VALUE _RESULT
   )
