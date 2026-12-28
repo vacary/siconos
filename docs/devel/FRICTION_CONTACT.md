@@ -464,9 +464,14 @@ of `projection_rolling_cone.h`) or 3 (2D).
 - Freezing of contacts (default off, now also in 2D): a contact is skipped for
   iparam[FREEZING_CONTACT] sweeps when its squared increment is below
   tol² / (1000 nc²) × |r_c|², or |r_c|² below |r|² / (1000 nc²), tol the working tolerance.
-  This is the threshold of 5238f2619, computed in double. **fc3d_nsgs.c has 1000 tol² / nc²**
-  since dc402044b (int cleanup: `tmp = nc*nc/1000.; tol²/tmp`), 10⁶ times looser: not
-  changed here (it changes FC3D results), to be decided.
+  This is the threshold of 5238f2619, computed in double. fc3d_nsgs.c had 1000 tol² / nc²
+  since dc402044b (int cleanup: `tmp = nc*nc/1000.; tol²/tmp`), 10⁶ times looser: fixed
+  2026-12-28. The freezing collection of FC3D (`test_nsgs_freeze_1.c`) did not test it any more:
+  with the default acceleration AUTO (Nesterov in `fc3d_nsgs`, 2b702729d) freezing is ignored;
+  its entries now set ACCELERATION_NONE. Capsules problems at 1e-5, freezing 10 sweeps, NSGS
+  sweeps with the inverted / fixed threshold: i100-1090 4878 / 4680, i100-889 4226 / 3400,
+  i101-404 3424 / 2976, i103-990 7209 / 4978 (errors equal or smaller); i122-1617 fails with
+  both (≈ 4e-5 after 10000).
 - Results: identical sweeps on the rockfall collection (24/30 at 1e-3, ~1300 at 1e-5) and on
   the 9 configurations of `test_rfc2d_nsgs`; the shuffled order (each sweep, seed 1) needs
   67/42 sweeps at 1e-3, the 2D freezing (10 sweeps) converges on all the random chains.
@@ -476,18 +481,45 @@ Nesterov / Anderson steps of `fc3d_nsgs_acceleration.c` take the block size and 
 operations of the problem (`NSGS_AccelerationOps`: full error, projection of a block onto
 its cone; `nsgs_acceleration_init/step/finish/free`); the `fc3d_nsgs_acceleration_*`
 functions are these with dim 3, `computeError` and `soc_projection_3d` (same operations, FC3D
-results unchanged). RFC3D_NSGS, default local solver, rockfall problems (sweeps):
+results unchanged). RFC3D_NSGS, default local solver, error per block as in the tests
+(sweeps; the test problems regenerated on 2026-12-29, see [test data](#rfc3d-test-data)):
 
 | tol | data | plain | Nesterov | Anderson (m = 5) |
 |---|---|---|---|---|
-| 1e-3 | rockfall_14_25792 | 24 | 12 | |
-| 1e-3 | rockfall_21_54029 | 30 | 10 | |
-| 1e-5 | rockfall_14_25792 | 1299 | 194 | 1178 |
-| 1e-5 | rockfall_21_54029 | 1293 | stalls at 7.7e-5 (6000) | 1247 |
+| 1e-3 | rockfall_14_9756 | 18 | 14 | 17 |
+| 1e-3 | rockfall_21_26008 | 21 | 10 | 8 |
+| 1e-3 | spheres_pile_42_1720 | 17 | 1 | 1 |
+| 1e-5 | rockfall_14_9756 | 390 | 151 | 332 |
+| 1e-5 | rockfall_21_26008 | 526 | 174 | 426 |
+| 1e-5 | spheres_pile_42_1720 | 317 | 8 | 10 |
 
-The default is NONE for RFC3D_NSGS (AUTO, i.e. Nesterov in the local NSGS, for FC3D_NSGS):
-the stall on rockfall_21 at 1e-5 despite the fallback window (200 sweeps) would make it a
-regression. Open: why the plain-sweep fallback does not rescue rockfall_21.
+The default is NONE for RFC3D_NSGS (AUTO, i.e. Nesterov in the local NSGS, for FC3D_NSGS).
+It was chosen on the problems used before 2026-12-29, generated with the wrong contact
+Jacobian: Nesterov stalled at 7.7e-5 (6000 sweeps) on rockfall_21_54029 at 1e-5 (plain 1293,
+Anderson 1247; rockfall_14_25792: 1299 / 194 / 1178). On the regenerated problems Nesterov
+converges everywhere: whether AUTO becomes the default is to be decided.
+
+### Test data {#rfc3d-test-data}
+
+The problems of `numerics/src/RollingFrictionContact/test/data` were regenerated on
+2026-12-29 with the fixed NewtonEulerVelocityAngularVelocityR (4d1784f1d: Jacobian of the
+second body) and the body/terrain contact fix, by the tutorials (siconos-tutorials
+`examples/mechanics/`) run against a numerics library with the problem dump enabled
+(`FILE_OUTPUT` in `rolling_friction_3d_driver.c`, `FCLIB_OUTPUT` in
+`global_rolling_friction_3d_driver.c`), sizes chosen to test the code, not the performance:
+
+| file | generator | contacts | |
+|---|---|---|---|
+| rockfall_14_9756, rockfall_21_26008 | RockFall/simu_rockfall_biplan.py (seeded) | 14, 21 | block-terrain, non-symmetric W (gyroscopic term) |
+| spheres_pile_42_1720 | RollingFriction/spheres_pile.py (250 spheres, `random.seed(0)`, 3 s) | 42 | sphere-sphere and sphere-ground |
+| RFC3D_sphere_1, RFC3D_sphere_2 | RollingFriction/sphere.py, sphere_transverse.py | 1 | sphere-ground |
+| RFC3D_cube_1 | RollingFriction/cube.py | 2 | cube-ground |
+| GRFC3D_spheres_pile-ndof-60-nc-12-575 (.dat and FCLIB .hdf5) | RollingFriction/spheres_pile_MoreauJeanGOSI.py (128 spheres, `random.seed(0)`) | 12 | 10 spheres, sphere-sphere and sphere-ground |
+
+They replace rockfall_14_25792, rockfall_21_54029, spheres_pile_270_8290 and the Chute
+problem GRFC3D_Chute-ndof-768-nc-4-3 (FCLIB library). `rfc3d_sphere_from_grfc3d*.dat`, not
+used by the collections, were not regenerated. The file name is
+`<example>_<contacts>_<solver call>.dat`.
 
 ### Local solvers
 

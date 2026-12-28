@@ -681,7 +681,7 @@ these problems), the other cases within a few sweeps; expected failures updated 
 `GenericMechanical/test/test_solvers_1.c`.
 
 `global_rolling_friction_3d_compute_error` (new argument `options`, no caller in numerics)
-follows `gfc3d_compute_error`. Check on GRFC3D_Chute-ndof-768-nc-4-3 solved by the global
+follows `gfc3d_compute_error`. Check on GRFC3D_Chute-ndof-768-nc-4-3 (test problem until 2026-12-29) solved by the global
 rolling IPM (tol 1e-10, back to the original variables): primal residual 8e-16; error of
 the rolling problem, global / reduced (`rolling_friction_3d_compute_error` of
 `globalRollingFrictionContact_reformulation_RollingFrictionContact`): 7.41e-4 / 7.49e-4
