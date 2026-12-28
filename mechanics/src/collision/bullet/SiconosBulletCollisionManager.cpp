@@ -41,6 +41,7 @@
 #include "Bullet2d3DR.hpp"
 #include "Bullet2dR.hpp"
 #include "BulletR.hpp"
+#include "BulletSiconosCommon.hpp"  // for toBtVector3
 #include "BulletVelocityAngularVelocityR.hpp"
 #include "CohesiveZoneModelNIFNSL.hpp"
 #include "FremondImpactFrictionNSL.hpp"
@@ -511,7 +512,7 @@ void siconos::collision::bullet::SiconosBulletCollisionManager::updateInteractio
   gContactAddedCallback = this->bulletContactAddedCallback;
 
   // Important parameter controlling contact point making and breaking
-  gContactBreakingThreshold = _options->contactBreakingThreshold;
+  gContactBreakingThreshold = btScalar(_options->contactBreakingThreshold);
 
   // 1. perform bullet collision detection
   _impl->_collisionWorld->performDiscreteCollisionDetection();
@@ -949,8 +950,8 @@ siconos::collision::bullet::SiconosBulletCollisionManager::lineIntersectionQuery
     bool closestOnly, bool sorted) {
   std::vector<std::shared_ptr<siconos::collision::SiconosCollisionQueryResult>> result_list;
 
-  btVector3 btstart(start(0), start(1), start(2));
-  btVector3 btend(end(0), end(1), end(2));
+  const btVector3 btstart = toBtVector3(start(0), start(1), start(2));
+  const btVector3 btend = toBtVector3(end(0), end(1), end(2));
 
   // Return at most one object
   if (closestOnly) {

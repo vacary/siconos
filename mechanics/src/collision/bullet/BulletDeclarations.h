@@ -9,6 +9,7 @@
 #define BULLET_DECL_H
 
 class btVector3;
+class btQuaternion;
 class btCollisionObject;
 class btCollisionShape;
 class btPersistentManifold;

@@ -31,15 +31,15 @@ void siconos::collision::bullet::BulletR::updateContactPointsFromManifoldPoint(
     std::shared_ptr<siconos::modeling::NewtonEulerDS> ds2) {
   if (flip) {
     siconos::collision::bullet::copyBtVector3(-1.0 * point.m_normalWorldOnB, nc_);
-    siconos::collision::bullet::copyBtVector3(point.getPositionWorldOnA() / scaling,
+    siconos::collision::bullet::copyBtVector3(point.getPositionWorldOnA() / btScalar(scaling),
                                               contactPoint2_);
-    siconos::collision::bullet::copyBtVector3(point.getPositionWorldOnB() / scaling,
+    siconos::collision::bullet::copyBtVector3(point.getPositionWorldOnB() / btScalar(scaling),
                                               contactPoint1_);
   } else {
     siconos::collision::bullet::copyBtVector3(point.m_normalWorldOnB, nc_);
-    siconos::collision::bullet::copyBtVector3(point.getPositionWorldOnA() / scaling,
+    siconos::collision::bullet::copyBtVector3(point.getPositionWorldOnA() / btScalar(scaling),
                                               contactPoint1_);
-    siconos::collision::bullet::copyBtVector3(point.getPositionWorldOnB() / scaling,
+    siconos::collision::bullet::copyBtVector3(point.getPositionWorldOnB() / btScalar(scaling),
                                               contactPoint2_);
   }
   DEBUG_PRINTF("position on A : %g,%g,%g\n", contactPoint1_(0), contactPoint1_(1),
@@ -69,11 +69,13 @@ void siconos::collision::bullet::BulletR::updateRelativeContactPointsFromManifol
   ::boost::math::quaternion<double> rq1, rq2, posa;
   ::boost::math::quaternion<double> pq1, pq2, posb;
   siconos::geometry::extractPositionToQuaternion(*ds1->q(), pq1);
-  siconos::collision::bullet::copyQuatPos(point.getPositionWorldOnA() / scaling, posa);
+  siconos::collision::bullet::copyQuatPos(point.getPositionWorldOnA() / btScalar(scaling),
+                                          posa);
   siconos::geometry::extractRotationQuaternion(*ds1->q(), rq1);
   if (ds2) {
     siconos::geometry::extractPositionToQuaternion(*ds2->q(), pq2);
-    siconos::collision::bullet::copyQuatPos(point.getPositionWorldOnB() / scaling, posb);
+    siconos::collision::bullet::copyQuatPos(point.getPositionWorldOnB() / btScalar(scaling),
+                                            posb);
     siconos::geometry::extractRotationQuaternion(*ds2->q(), rq2);
   }
 
@@ -90,7 +92,8 @@ void siconos::collision::bullet::BulletR::updateRelativeContactPointsFromManifol
       siconos::geometry::extractVectorFromQuaternion((1.0 / rq2) * (posa - pq2) * rq2, vb);
     else {
       // If no body2, position is relative to 0,0,0
-      siconos::collision::bullet::copyBtVector3(point.getPositionWorldOnA() / scaling, vb);
+      siconos::collision::bullet::copyBtVector3(
+          point.getPositionWorldOnA() / btScalar(scaling), vb);
     }
   } else {
     siconos::geometry::extractVectorFromQuaternion((1.0 / rq1) * (posa - pq1) * rq1, va);
@@ -98,7 +101,8 @@ void siconos::collision::bullet::BulletR::updateRelativeContactPointsFromManifol
       siconos::geometry::extractVectorFromQuaternion((1.0 / rq2) * (posb - pq2) * rq2, vb);
     else {
       // If no body2, position is relative to 0,0,0
-      siconos::collision::bullet::copyBtVector3(point.getPositionWorldOnB() / scaling, vb);
+      siconos::collision::bullet::copyBtVector3(
+          point.getPositionWorldOnB() / btScalar(scaling), vb);
     }
   }
 

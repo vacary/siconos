@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "BodyBulletShapeRecord.hpp"
+#include "BulletSiconosCommon.hpp"  // for toBtVector3
 #include "RigidBody2dDS.hpp"
 #include "RigidBodyDS.hpp"
 #include "SecondOrderDS.hpp"
@@ -53,7 +54,7 @@ void initPolyhedralFeatures(btCollisionShape& btshape) {}
 int find_index_closest_point_btConvexHullShape(btVector3& pointA, btConvexHullShape& btch) {
   int numPoints = btch.getNumPoints();
   const btVector3* points = btch.getPoints();
-  btScalar min_dist = 1e30;
+  auto min_dist = btScalar(1e30);
   int p_idx = -1;
   for (int p = 0; p < numPoints; p++) {
     btScalar l2 = (points[p] - pointA).length2();
@@ -86,9 +87,9 @@ std::pair<std::shared_ptr<btTriangleIndexVertexArray>, btScalar*> make_bt_vertex
   auto numVertices = mesh->vertices()->cols();
   btScalar* vertices = new btScalar[numVertices * 3];
   for (siconos::algebra::Index i = 0; i < numVertices; i++) {
-    vertices[i * 3 + 0] = (*mesh->vertices())(0, i);
-    vertices[i * 3 + 1] = (*mesh->vertices())(1, i);
-    vertices[i * 3 + 2] = (*mesh->vertices())(2, i);
+    vertices[i * 3 + 0] = btScalar((*mesh->vertices())(0, i));
+    vertices[i * 3 + 1] = btScalar((*mesh->vertices())(1, i));
+    vertices[i * 3 + 2] = btScalar((*mesh->vertices())(2, i));
   }
   auto bttris = std::make_shared<btTriangleIndexVertexArray>(
       numIndices / 3, (int*)mesh->indexes()->data(), sizeof(int) * 3, numVertices, vertices,
@@ -137,7 +138,7 @@ std::shared_ptr<btCollisionObject> siconos::collision::bullet::internal::
   auto btobject = std::make_shared<btCollisionObject>();
 
   // default parameters
-  btobject->setContactProcessingThreshold(_options->contactProcessingThreshold);
+  btobject->setContactProcessingThreshold(btScalar(_options->contactProcessingThreshold));
 
   // associate the shape with the object
   btobject->setCollisionShape(&*btshape);
@@ -209,14 +210,15 @@ void siconos::collision::bullet::internal::SiconosBulletCollisionManager_impl::
                           const std::shared_ptr<siconos::collision::StaticBody> staticBody) {
   // create the initial plane with default parameters
 #ifdef USE_BOX_FOR_PLANE
-  btScalar h = (1000 + plane->outsideMargin()) * _options->worldScale;
+  auto h = btScalar((1000 + plane->outsideMargin()) * _options->worldScale);
   auto btplane = std::make_shared<btBoxShape>(btVector3(h, h, h));
 
   // Internal margin
-  btplane->setMargin((plane->insideMargin() + plane->outsideMargin()) * _options->worldScale);
+  btplane->setMargin(
+      btScalar((plane->insideMargin() + plane->outsideMargin()) * _options->worldScale));
 #else
 #ifdef USE_CONVEXHULL_FOR_PLANE
-  btScalar h = 1000 * _options->worldScale;
+  auto h = btScalar(1000 * _options->worldScale);
   const btScalar pts[] = {
       h, h, 0, h, -h, 0, -h, -h, 0, -h, h, 0,
   };
@@ -226,10 +228,11 @@ void siconos::collision::bullet::internal::SiconosBulletCollisionManager_impl::
   plane->setInsideMargin(1000 * _options->worldScale);
 
   // External margin
-  btplane->setMargin((plane->insideMargin() + plane->outsideMargin()) * _options->worldScale);
+  btplane->setMargin(
+      btScalar((plane->insideMargin() + plane->outsideMargin()) * _options->worldScale));
 #else
   auto btplane = std::make_shared<btStaticPlaneShape>(btVector3(0, 0, 1), 0.0);
-  btplane->setMargin(plane->outsideMargin() * _options->worldScale);
+  btplane->setMargin(btScalar(plane->outsideMargin() * _options->worldScale));
 #endif
 #endif
 
@@ -259,7 +262,7 @@ void siconos::collision::bullet::internal::SiconosBulletCollisionManager_impl::u
 
   // Note, we do not use generic updateShapePosition for plane
   auto t = offsetTransform(*record->base, o);
-  t.setOrigin(t.getOrigin() * _options->worldScale);
+  t.setOrigin(t.getOrigin() * btScalar(_options->worldScale));
   record->btobject->setWorldTransform(t);
 }
 
@@ -302,12 +305,12 @@ void siconos::collision::bullet::internal::SiconosBulletCollisionManager_impl::u
 
     // Update shape parameters
 #ifdef USE_CONVEXHULL_FOR_SPHERE
-    btsphere->setMargin(r);
+    btsphere->setMargin(btScalar(r));
 #else
-    btsphere->setLocalScaling(btVector3(r, r, r));
+    btsphere->setLocalScaling(toBtVector3(r, r, r));
 
     // btSphereShape has an internal margin
-    btsphere->setMargin(sphere->insideMargin() * _options->worldScale);
+    btsphere->setMargin(btScalar(sphere->insideMargin() * _options->worldScale));
 #endif
     if (auto rbds = std::dynamic_pointer_cast<RigidBodyDS>(record->ds)) {
       if (rbds->useContactorInertia()) {
@@ -344,12 +347,12 @@ void siconos::collision::bullet::internal::SiconosBulletCollisionManager_impl::
   auto btbox = std::make_shared<btConvexHullShape>(pts, 8, sizeof(pts[0]) * 3);
 
   // External margin
-  btbox->setMargin(box->outsideMargin());
+  btbox->setMargin(btScalar(box->outsideMargin()));
 #else
   auto btbox = std::make_shared<btBoxShape>(btVector3(half, half, half));
 
   // btBoxShape has an internal margin
-  btbox->setMargin(box->insideMargin() * _options->worldScale);
+  btbox->setMargin(btScalar(box->insideMargin() * _options->worldScale));
 #endif
 
   // initialization
@@ -377,8 +380,9 @@ void siconos::collision::bullet::internal::SiconosBulletCollisionManager_impl::u
 
     assert(sx > 0 && sy > 0 && sz > 0);
 
-    btbox->setLocalScaling(btVector3(sx, sy, sz));
-    btbox->setMargin((box->insideMargin() + box->outsideMargin()) * _options->worldScale);
+    btbox->setLocalScaling(toBtVector3(sx, sy, sz));
+    btbox->setMargin(
+        btScalar((box->insideMargin() + box->outsideMargin()) * _options->worldScale));
 
     if (auto rbds = std::dynamic_pointer_cast<RigidBodyDS>(record->ds)) {
       if (rbds->useContactorInertia()) updateContactorInertia(rbds, btbox);
@@ -427,8 +431,9 @@ void siconos::collision::bullet::internal::SiconosBulletCollisionManager_impl::u
 
     assert(radius > 0 && length > 0);
 
-    btcyl->setLocalScaling(btVector3(radius, length, radius));
-    btcyl->setMargin((cyl->insideMargin() + cyl->outsideMargin()) * _options->worldScale);
+    btcyl->setLocalScaling(toBtVector3(radius, length, radius));
+    btcyl->setMargin(
+        btScalar((cyl->insideMargin() + cyl->outsideMargin()) * _options->worldScale));
 
     if (auto rbds = std::dynamic_pointer_cast<RigidBodyDS>(record->ds)) {
       if (rbds->useContactorInertia()) updateContactorInertia(rbds, btcyl);
@@ -477,8 +482,9 @@ void siconos::collision::bullet::internal::SiconosBulletCollisionManager_impl::u
 
     assert(radius > 0 && length > 0);
 
-    btcone->setLocalScaling(btVector3(radius, length, radius));
-    btcone->setMargin((cone->insideMargin() + cone->outsideMargin()) * _options->worldScale);
+    btcone->setLocalScaling(toBtVector3(radius, length, radius));
+    btcone->setMargin(
+        btScalar((cone->insideMargin() + cone->outsideMargin()) * _options->worldScale));
     if (auto rbds = std::dynamic_pointer_cast<RigidBodyDS>(record->ds)) {
       if (rbds->useContactorInertia()) updateContactorInertia(rbds, btcone);
     }
@@ -525,9 +531,9 @@ void siconos::collision::bullet::internal::SiconosBulletCollisionManager_impl::u
 
     assert(radius > 0 && length > 0);
 
-    btcapsule->setLocalScaling(btVector3(radius, length, radius));
-    btcapsule->setMargin((capsule->insideMargin() + capsule->outsideMargin()) *
-                         _options->worldScale);
+    btcapsule->setLocalScaling(toBtVector3(radius, length, radius));
+    btcapsule->setMargin(
+        btScalar((capsule->insideMargin() + capsule->outsideMargin()) * _options->worldScale));
     if (auto rbds = std::dynamic_pointer_cast<RigidBodyDS>(record->ds)) {
       if (rbds->useContactorInertia()) updateContactorInertia(rbds, btcapsule);
     }
@@ -561,9 +567,9 @@ void siconos::collision::bullet::internal::SiconosBulletCollisionManager_impl::
   std::vector<btScalar> pts;
   pts.resize(rows * 3);
   for (int r = 0; r < rows; r++) {
-    pts[r * 3 + 0] = (*ch->vertices())(r, 0) * _options->worldScale;
-    pts[r * 3 + 1] = (*ch->vertices())(r, 1) * _options->worldScale;
-    pts[r * 3 + 2] = (*ch->vertices())(r, 2) * _options->worldScale;
+    pts[r * 3 + 0] = btScalar((*ch->vertices())(r, 0) * _options->worldScale);
+    pts[r * 3 + 1] = btScalar((*ch->vertices())(r, 1) * _options->worldScale);
+    pts[r * 3 + 2] = btScalar((*ch->vertices())(r, 2) * _options->worldScale);
   }
 
   std::shared_ptr<btConvexHullShape> btch{nullptr};
@@ -575,8 +581,9 @@ void siconos::collision::bullet::internal::SiconosBulletCollisionManager_impl::
     // Internal margin implemented by shrinking the hull
     // TODO: Do we need the shrink clamp? (last parameter)
     btConvexHullComputer shrinkCH;
-    btScalar shrunkBy = shrinkCH.compute(&pts[0], sizeof(btScalar) * 3, rows,
-                                         ch->insideMargin() * _options->worldScale, 0);
+    btScalar shrunkBy =
+        shrinkCH.compute(&pts[0], sizeof(btScalar) * 3, rows,
+                         btScalar(ch->insideMargin() * _options->worldScale), 0);
     if (shrunkBy < 0) {
       // TODO: Warning
       // "insideMargin is too large, convex hull would be too small.";
@@ -597,7 +604,7 @@ void siconos::collision::bullet::internal::SiconosBulletCollisionManager_impl::
   }
 
   // Add external margin and recalc bounding box
-  btch->setMargin((ch->insideMargin() + ch->outsideMargin()) * _options->worldScale);
+  btch->setMargin(btScalar((ch->insideMargin() + ch->outsideMargin()) * _options->worldScale));
   btch->recalcLocalAabb();
 
   // initialization
@@ -615,7 +622,8 @@ void siconos::collision::bullet::internal::SiconosBulletCollisionManager_impl::u
   if (ch->version() != record->shape_version) {
     // TODO
     // btbox->setLocalScaling(btVector3(sx, sy, sz));
-    btch->setMargin((ch->insideMargin() + ch->outsideMargin()) * _options->worldScale);
+    btch->setMargin(
+        btScalar((ch->insideMargin() + ch->outsideMargin()) * _options->worldScale));
     if (auto rbds = std::dynamic_pointer_cast<RigidBodyDS>(record->ds)) {
       if (rbds->useContactorInertia()) updateContactorInertia(rbds, btch);
     }
@@ -681,7 +689,7 @@ void siconos::collision::bullet::internal::SiconosBulletCollisionManager_impl::u
   if (mesh->version() != record->shape_version) {
     // btBvhTriangleMeshShape supports only outsideMargin.
     // TODO: support insideMargin, scale the points by their normals.
-    btmesh->setMargin(mesh->outsideMargin() * _options->worldScale);
+    btmesh->setMargin(btScalar(mesh->outsideMargin() * _options->worldScale));
     btmesh->postUpdate();
 
     // TODO: Calculate inertia from a mesh.  For now we leave it at
@@ -731,7 +739,7 @@ void siconos::collision::bullet::internal::SiconosBulletCollisionManager_impl::
   for (siconos::algebra::Index i = 0; i < data->rows(); i++) {
     for (siconos::algebra::Index j = 0; j < data->cols(); j++) {
       double v = (*data)(i, j);
-      (*heightfield)[j * data->rows() + i] = v;
+      (*heightfield)[j * data->rows() + i] = btScalar(v);
       if (v > vmax) vmax = v;
       if (v < vmin) vmin = v;
     }
@@ -739,7 +747,7 @@ void siconos::collision::bullet::internal::SiconosBulletCollisionManager_impl::
 
   // Create Bullet height object
   auto btheight = std::make_shared<siconos::collision::bullet::internal::SiconosHeightData>(
-      data->rows(), heightfield, vmin, vmax);
+      data->rows(), heightfield, btScalar(vmin), btScalar(vmax));
 
   // initialization
   auto btobject =
@@ -764,13 +772,13 @@ void siconos::collision::bullet::internal::SiconosBulletCollisionManager_impl::u
   if (height->version() != record->shape_version) {
     // btBvhTriangleHeightShape supports only outsideMargin.
     // TODO: support insideMargin, scale the points by their normals.
-    btheight->setMargin((height->insideMargin() + height->outsideMargin()) *
-                        _options->worldScale);
+    btheight->setMargin(
+        btScalar((height->insideMargin() + height->outsideMargin()) * _options->worldScale));
 
     // The local scaling determines the extents of the base of the heightmap
     btheight->setLocalScaling(
-        btVector3(height->length_x() / (height->height_data()->rows() - 1),
-                  height->length_y() / (height->height_data()->cols() - 1), 1));
+        toBtVector3(height->length_x() / (height->height_data()->rows() - 1),
+                    height->length_y() / (height->height_data()->cols() - 1), 1));
 
     // TODO vertical position offset to compensate for Bullet's centering
     //  TODO: Calculate the local Aabb
@@ -829,7 +837,7 @@ void siconos::collision::bullet::internal::SiconosBulletCollisionManager_impl::u
   // DEBUG_PRINTF("updating shape position: %p(%ld) - %f, %f, %f\n",
   //              &*box,box.use_count(), q(0), q(1), q(2));
 
-  t.setOrigin(t.getOrigin() * _options->worldScale);
+  t.setOrigin(t.getOrigin() * btScalar(_options->worldScale));
   record->btobject->setWorldTransform(t);
 }
 
@@ -906,9 +914,9 @@ void siconos::collision::bullet::internal::SiconosBulletCollisionManager_impl::u
     DEBUG_PRINTF("outside margin=%f \n", m);
     DEBUG_PRINTF("radius=%f \n", radius);
     DEBUG_PRINTF("_options->worldScale=%f \n", _options->worldScale);
-    btconvex2d->setLocalScaling(btVector3(radius, radius, radius / 25.0));
-    btconvex2d->setMargin((disk->insideMargin() + disk->outsideMargin()) *
-                          _options->worldScale);
+    btconvex2d->setLocalScaling(toBtVector3(radius, radius, radius / 25.0));
+    btconvex2d->setMargin(
+        btScalar((disk->insideMargin() + disk->outsideMargin()) * _options->worldScale));
 
     if (auto rbds = std::dynamic_pointer_cast<RigidBody2dDS>(record->ds)) {
       if (rbds->useContactorInertia()) update2DContactorInertia(rbds, btconvex2d);
@@ -997,10 +1005,10 @@ void siconos::collision::bullet::internal::SiconosBulletCollisionManager_impl::u
     DEBUG_PRINTF("height=%f \n", height);
 
     DEBUG_PRINTF("_options->worldScale=%f \n", _options->worldScale);
-    btconvex2d->setLocalScaling(
-        btVector3(width / 2.0, height / 2.0, _options->Depth2D * _options->worldScale / 2.0));
-    btconvex2d->setMargin((box2d->insideMargin() + box2d->outsideMargin()) *
-                          _options->worldScale);
+    btconvex2d->setLocalScaling(toBtVector3(width / 2.0, height / 2.0,
+                                            _options->Depth2D * _options->worldScale / 2.0));
+    btconvex2d->setMargin(
+        btScalar((box2d->insideMargin() + box2d->outsideMargin()) * _options->worldScale));
 
     if (auto rbds = std::dynamic_pointer_cast<RigidBody2dDS>(record->ds)) {
       if (rbds->useContactorInertia()) update2DContactorInertia(rbds, btconvex2d);
@@ -1066,14 +1074,14 @@ void siconos::collision::bullet::internal::SiconosBulletCollisionManager_impl::
   std::vector<btScalar> pts;
   pts.resize(rows * 3);
   for (int r = 0; r < rows2d; r++) {
-    pts[r * 3 + 0] = (*ch2d->vertices())(r, 0) * _options->worldScale;
-    pts[r * 3 + 1] = (*ch2d->vertices())(r, 1) * _options->worldScale;
-    pts[r * 3 + 2] = _options->Depth2D * _options->worldScale / 2.0;
+    pts[r * 3 + 0] = btScalar((*ch2d->vertices())(r, 0) * _options->worldScale);
+    pts[r * 3 + 1] = btScalar((*ch2d->vertices())(r, 1) * _options->worldScale);
+    pts[r * 3 + 2] = btScalar(_options->Depth2D * _options->worldScale / 2.0);
   }
   for (int r = rows2d; r < rows; r++) {
-    pts[r * 3 + 0] = (*ch2d->vertices())(r - rows2d, 0) * _options->worldScale;
-    pts[r * 3 + 1] = (*ch2d->vertices())(r - rows2d, 1) * _options->worldScale;
-    pts[r * 3 + 2] = -_options->Depth2D * _options->worldScale / 2.0;
+    pts[r * 3 + 0] = btScalar((*ch2d->vertices())(r - rows2d, 0) * _options->worldScale);
+    pts[r * 3 + 1] = btScalar((*ch2d->vertices())(r - rows2d, 1) * _options->worldScale);
+    pts[r * 3 + 2] = btScalar(-_options->Depth2D * _options->worldScale / 2.0);
   }
 
   DEBUG_EXPR_WE(for (int r = 0; r < rows; r++)
@@ -1111,7 +1119,7 @@ void siconos::collision::bullet::internal::SiconosBulletCollisionManager_impl::
     DEBUG_PRINTF("Internal margin implemented by shrinking the hull of %e\n",
                  ch2d->insideMargin() * _options->worldScale);
     shrunkBy = shrinkCH.compute(&pts[0], sizeof(btScalar) * 3, rows,
-                                ch2d->insideMargin() * _options->worldScale, 0);
+                                btScalar(ch2d->insideMargin() * _options->worldScale), 0);
     if (shrunkBy < 0) {
       // TODO: Warning
       // "insideMargin is too large, convex hull would be too small.";
@@ -1154,7 +1162,8 @@ void siconos::collision::bullet::internal::SiconosBulletCollisionManager_impl::
   //  child shape btConvexHullShape
   DEBUG_PRINTF("ch2d->insideMargin() = %8.4e\t, ch2d->outsideMargin() = %8.4e\n",
                ch2d->insideMargin(), ch2d->outsideMargin());
-  btconvex2d->setMargin((ch2d->insideMargin() + ch2d->outsideMargin()) * _options->worldScale);
+  btconvex2d->setMargin(
+      btScalar((ch2d->insideMargin() + ch2d->outsideMargin()) * _options->worldScale));
 
   // initialization
   auto btobject =
@@ -1206,9 +1215,9 @@ void siconos::collision::bullet::internal::SiconosBulletCollisionManager_impl::u
     DEBUG_PRINT("We update the shape parameters");
     // TODO
     // btbox->setLocalScaling(btVector3(sx, sy, sz));
-    btconvex2d->setMargin((ch2d->insideMargin() + ch2d->outsideMargin()) *
-                          _options->worldScale);
-    // btconvex2d->setMargin((ch2d->outsideMargin()) * _options->worldScale);
+    btconvex2d->setMargin(
+        btScalar((ch2d->insideMargin() + ch2d->outsideMargin()) * _options->worldScale));
+    // btconvex2d->setMargin(btScalar((ch2d->outsideMargin()) * _options->worldScale));
 
     if (auto rbds = std::dynamic_pointer_cast<RigidBody2dDS>(record->ds)) {
       if (rbds->useContactorInertia()) {
@@ -1275,7 +1284,7 @@ void siconos::collision::bullet::internal::SiconosBulletCollisionManager_impl::
 
   auto t = offsetTransform(q, record->contactor->offset());
 
-  t.setOrigin(t.getOrigin() * _options->worldScale);
+  t.setOrigin(t.getOrigin() * btScalar(_options->worldScale));
   DEBUG_PRINTF("transformation = %f,%f,%f\n", float(t.getOrigin().getX()),
                float(t.getOrigin().getY()), float(t.getOrigin().getZ()));
   DEBUG_PRINTF("Rotation axis = %f,%f,%f\n", float(t.getRotation().getAxis().getX()),
@@ -1382,25 +1391,27 @@ siconos::collision::bullet::internal::SiconosBulletCollisionManager_impl::offset
     const siconos::algebra::SiconosVector& position,
     const siconos::algebra::SiconosVector& offset) {
   /* Adjust offset position according to current rotation */
-  btQuaternion rbase(position(4), position(5), position(6), position(3));
-  btVector3 rboffset = quatRotate(rbase, btVector3(offset(0), offset(1), offset(2)));
+  const btQuaternion rbase =
+      toBtQuaternion(position(4), position(5), position(6), position(3));
+  btVector3 rboffset = quatRotate(rbase, toBtVector3(offset(0), offset(1), offset(2)));
 
   /* Calculate total orientation */
-  btQuaternion roffset(offset(4), offset(5), offset(6), offset(3));
+  const btQuaternion roffset = toBtQuaternion(offset(4), offset(5), offset(6), offset(3));
 
   /* Set the absolute shape position */
   return btTransform(rbase * roffset,
-                     btVector3(position(0), position(1), position(2)) + rboffset);
+                     toBtVector3(position(0), position(1), position(2)) + rboffset);
 }
 
 btTransform
 siconos::collision::bullet::internal::SiconosBulletCollisionManager_impl::offsetTransform(
     const siconos::algebra::SiconosVector& position) {
   /* Adjust offset position according to current rotation */
-  btQuaternion rbase(position(4), position(5), position(6), position(3));
+  const btQuaternion rbase =
+      toBtQuaternion(position(4), position(5), position(6), position(3));
 
   /* Set the absolute shape position */
-  return btTransform(rbase, btVector3(position(0), position(1), position(2)));
+  return btTransform(rbase, toBtVector3(position(0), position(1), position(2)));
 }
 
 void siconos::collision::bullet::internal::SiconosBulletCollisionManager_impl::
@@ -1409,14 +1420,14 @@ void siconos::collision::bullet::internal::SiconosBulletCollisionManager_impl::
   btVector3 localinertia;
   double scale_factor;
   scale_factor = 1. / (_options->worldScale * _options->worldScale);
-  localinertia[0] = std::numeric_limits<double>::signaling_NaN();
-  localinertia[1] = std::numeric_limits<double>::signaling_NaN();
-  localinertia[2] = std::numeric_limits<double>::signaling_NaN();
-  btshape->calculateLocalInertia(ds->scalarMass(), localinertia);
+  localinertia[0] = std::numeric_limits<btScalar>::signaling_NaN();
+  localinertia[1] = std::numeric_limits<btScalar>::signaling_NaN();
+  localinertia[2] = std::numeric_limits<btScalar>::signaling_NaN();
+  btshape->calculateLocalInertia(btScalar(ds->scalarMass()), localinertia);
 
-  localinertia[0] *= scale_factor;
-  localinertia[1] *= scale_factor;
-  localinertia[2] *= scale_factor;
+  localinertia[0] = btScalar(localinertia[0] * scale_factor);
+  localinertia[1] = btScalar(localinertia[1] * scale_factor);
+  localinertia[2] = btScalar(localinertia[2] * scale_factor);
   assert(!((localinertia.x() == 0.0 && localinertia.y() == 0.0 && localinertia.z() == 0.0) ||
            std::isinf(localinertia.x()) || std::isinf(localinertia.y()) ||
            std::isinf(localinertia.z())) &&

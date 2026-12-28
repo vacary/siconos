@@ -126,8 +126,8 @@ void siconos::collision::bullet::Bullet2d3DR::updateContactPointsFromManifoldPoi
   // Contact2d3DR::updateContactPoints(va, vb, vn*(flip?-1:1));
   // DEBUG_END("siconos::collision::bullet::Bullet2d3DR::updateContactPointsFromManifoldPoint(...)\n");
 
-  const auto& pt_A = point.getPositionWorldOnA() / scaling;
-  const auto& pt_B = point.getPositionWorldOnB() / scaling;
+  const auto& pt_A = point.getPositionWorldOnA() / btScalar(scaling);
+  const auto& pt_B = point.getPositionWorldOnB() / btScalar(scaling);
 
   if (flip) {
     contactPoint1_(0) = pt_B.x();

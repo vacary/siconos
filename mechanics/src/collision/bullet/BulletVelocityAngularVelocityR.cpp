@@ -19,15 +19,15 @@ void siconos::collision::bullet::BulletVelocityAngularVelocityR::
         std::shared_ptr<siconos::modeling::NewtonEulerDS> ds2) {
   if (flip) {
     siconos::collision::bullet::copyBtVector3(-1.0 * point.m_normalWorldOnB, nc_);
-    siconos::collision::bullet::copyBtVector3(point.getPositionWorldOnA() / scaling,
+    siconos::collision::bullet::copyBtVector3(point.getPositionWorldOnA() / btScalar(scaling),
                                               contactPoint2_);
-    siconos::collision::bullet::copyBtVector3(point.getPositionWorldOnB() / scaling,
+    siconos::collision::bullet::copyBtVector3(point.getPositionWorldOnB() / btScalar(scaling),
                                               contactPoint1_);
   } else {
     siconos::collision::bullet::copyBtVector3(point.m_normalWorldOnB, nc_);
-    siconos::collision::bullet::copyBtVector3(point.getPositionWorldOnA() / scaling,
+    siconos::collision::bullet::copyBtVector3(point.getPositionWorldOnA() / btScalar(scaling),
                                               contactPoint1_);
-    siconos::collision::bullet::copyBtVector3(point.getPositionWorldOnB() / scaling,
+    siconos::collision::bullet::copyBtVector3(point.getPositionWorldOnB() / btScalar(scaling),
                                               contactPoint2_);
   }
 }

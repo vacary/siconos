@@ -24,7 +24,7 @@ void siconos::collision::bullet::display_info_collision_object(
   printf("---- collision_object \n");
 
   const auto* collisionShape = collisionObject->getCollisionShape();
-  printf("collisionShape : %p\n", collisionShape);
+  printf("collisionShape : %p\n", static_cast<const void*>(collisionShape));
   printf("collisionShape->getShapeType(): %i\n", collisionShape->getShapeType());
   printf("collisionShape->getName(): %s\n", collisionShape->getName());
 
@@ -81,14 +81,14 @@ void siconos::collision::bullet::display_info_collision_object(
 }
 
 void siconos::collision::bullet::display_info_manifold(const btPersistentManifold& manifold) {
-  printf("-------- manifold : %p\n", &manifold);
+  printf("-------- manifold : %p\n", static_cast<const void*>(&manifold));
 
   const btCollisionObject* body0 = manifold.getBody0();
-  printf("-------- m_body0 : %p\n", body0);
+  printf("-------- m_body0 : %p\n", static_cast<const void*>(body0));
   display_info_collision_object(body0);
 
   const btCollisionObject* body1 = manifold.getBody1();
-  printf("-------- m_body1 : %p\n", body1);
+  printf("-------- m_body1 : %p\n", static_cast<const void*>(body1));
   display_info_collision_object(body1);
 
   printf("Number of contact points (m_cachedPoints) =%i \n", manifold.getNumContacts());
@@ -99,7 +99,7 @@ void siconos::collision::bullet::display_info_manifold(const btPersistentManifol
 }
 
 void siconos::collision::bullet::display_info_contact_point(const btManifoldPoint& cp) {
-  printf("   --------- contact point: %p \n", &cp);
+  printf("   --------- contact point: %p \n", static_cast<const void*>(&cp));
   printf("   m_partId0: %i  m_index0 : %i \n", cp.m_partId0, cp.m_index0);
 
   auto lpA = cp.m_localPointA;

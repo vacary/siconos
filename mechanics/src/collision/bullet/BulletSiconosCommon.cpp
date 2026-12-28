@@ -7,6 +7,8 @@
 
 #include "BulletSiconosCommon.hpp"
 
+#include <LinearMath/btQuaternion.h>
+#include <LinearMath/btScalar.h>
 #include <LinearMath/btVector3.h>
 
 #include <boost/math/quaternion.hpp>
@@ -34,4 +36,13 @@ void siconos::collision::bullet::copyBtVector32d(const btVector3& from,
                                                  siconos::algebra::SiconosVector2& to) {
   to(0) = from.x();
   to(1) = from.y();
+}
+
+btVector3 siconos::collision::bullet::toBtVector3(double x, double y, double z) {
+  return btVector3(btScalar(x), btScalar(y), btScalar(z));
+}
+
+btQuaternion siconos::collision::bullet::toBtQuaternion(double x, double y, double z,
+                                                        double w) {
+  return btQuaternion(btScalar(x), btScalar(y), btScalar(z), btScalar(w));
 }

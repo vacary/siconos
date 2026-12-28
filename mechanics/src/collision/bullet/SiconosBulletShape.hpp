@@ -41,8 +41,8 @@ class SiconosHeightData : public btHeightfieldTerrainShape {
  public:
   SiconosHeightData(int width, std::shared_ptr<std::vector<btScalar>> data,
                     btScalar min_height, btScalar max_height)
-      : btHeightfieldTerrainShape(width, data->size() / width, data->data(),
-                                  0,  // scale ignored for PHY_FLOAT
+      : btHeightfieldTerrainShape(width, static_cast<int>(data->size()) / width, data->data(),
+                                  0,  // scale ignored for PHY_FLOAT, which means btScalar here
                                   min_height, max_height, 2, PHY_FLOAT,
                                   false),  // up = z, flip = false
         _data(data),

@@ -139,8 +139,8 @@ void siconos::collision::bullet::Bullet2dR::updateContactPointsFromManifoldPoint
 
   // siconos::algebra::SiconosVector va(2), vb(2), vn(2);
 
-  const auto& pt_A = point.getPositionWorldOnA() / scaling;
-  const auto& pt_B = point.getPositionWorldOnB() / scaling;
+  const auto& pt_A = point.getPositionWorldOnA() / btScalar(scaling);
+  const auto& pt_B = point.getPositionWorldOnB() / btScalar(scaling);
 
   if (flip) {
     contactPoint1_(0) = pt_B.x();
