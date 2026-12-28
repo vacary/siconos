@@ -12,3 +12,4 @@ bullet
 setuptools
 trimesh
 numpy-stl
+meshio

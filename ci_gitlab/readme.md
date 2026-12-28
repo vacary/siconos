@@ -63,6 +63,10 @@ To check the complete pipeline, see https://gricad-gitlab.univ-grenoble-alpes.fr
   its end in the job log. Only `ubuntu26.04-release` and `with-mechanisms` keep the build tree
   (`.siconos-ci-install`), for `jupyterlab:install` and `mambalab:install`.
 
+* `ubuntu26.04-vkernel` builds and tests the vkernel component
+  (`config_samples/siconos_ci_vkernel.cmake`, C++23: GCC >= 14). It is allowed to fail as long as
+  some vkernel tests do not match their references with GCC 15 (list in `.gitlab-ci.yml`).
+
 * ccache: the images have ccache, the driver then configures with `WITH_CCACHE=ON`; GitLab cache
   per job and branch (`ccache-<job>-<branch>`, a new branch starts from the cache of main),
   statistics printed after the build. `CCACHE_SLOPPINESS=pch_defines,time_macros` is needed by
