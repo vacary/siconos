@@ -15,6 +15,7 @@ u = W r + q,      (u, r) satisfy Coulomb's law per contact,
 | `FC3D_APGD` (526) | accelerated projected gradient descent, three variants | [APGD](#apgd) |
 | `FC3D_NSGS` (500) + iparam ACCELERATION | Nesterov or Anderson acceleration of the sweeps | [NSGS acceleration](#nsgs-acc) |
 | `GFC3D_APGD` (622), `GFC3D_APGD_WR` (621) | APGD on the reduced global problem, without / with W | [global APGD](#apgd-global) |
+| `RFC3D_NSGS` (3000), `RFC2D_NSGS`, `GRFC3D_NSGS_WR`, `GRFC3D_IPM`, `RFC3D_ADMM` | rolling friction: the FrictionContact changes ported | [rolling friction](#rfc3d-nsgs) |
 
 The Nesterov sequence and its restarts are shared by APGD and the NSGS acceleration
 (`numerics/src/tools/nesterov_momentum.h`, [acceleration](#acceleration)).
@@ -437,3 +438,112 @@ previous iterate and scales the reference error by η, which the helper does not
   plain sweep on BoxesStack and Chute_1000; a light error between full checks would change
   the restart decisions (GFC3D_NSGS: [cost of a sweep](#gfc3d-nsgs-sweep-cost)).
 - Anderson: a safeguard that keeps the memory (restart less often) on the stacks.
+
+<a id="rfc3d-nsgs"></a>
+## Rolling friction: port of the FrictionContact changes (2026-12-28)
+
+`numerics/src/RollingFrictionContact/` received the changes made to FrictionContact since the
+`2026.rc1` tag (the natural-map errors, convex sets, `solverState` and int indices were
+already there). The block of a contact has size 5 (3D: r_N, r_T (2), r_R (2), the rolling cone
+of `projection_rolling_cone.h`) or 3 (2D).
+
+### RFC3D_NSGS and RFC2D_NSGS
+
+- One loop for all the options, as `fc3d_nsgs.c` (the special loop of the most common options
+  did the same operations), with the helpers of `nsgs_utils.h` (relaxation, light error,
+  freezing counters, iteration table `nsgs_print_iteration_stats` at verbose > 0).
+- Two errors: `incr_error`, the relative increment of the sweep, drives the tolerance of the
+  local solver (ADAPTIVE strategies); `full_error`, the error of the problem, is the residual
+  returned (the increment only with ERROR_EVALUATION_LIGHT). The tightening of the working
+  tolerance when the increment passes but the full error does not is
+  `tolerance_manager_check_convergence` (`utils/tolerance_manager.h`).
+  `INTERNAL_ERROR_STRATEGY_TOL_SQRT_N_CONTACT` (tol / sqrt(nc)) is accepted.
+- `*info = NUMERICS_ERR_MAX_ITER` when the iteration budget is exhausted.
+- Shuffled sweeps: the order was never allocated (SHUFFLE_TRUE dereferenced NULL); now an int
+  array, seeded by SHUFFLE_SEED.
+- Freezing of contacts (default off, now also in 2D): a contact is skipped for
+  iparam[FREEZING_CONTACT] sweeps when its squared increment is below
+  tol² / (1000 nc²) × |r_c|², or |r_c|² below |r|² / (1000 nc²), tol the working tolerance.
+  This is the threshold of 5238f2619, computed in double. **fc3d_nsgs.c has 1000 tol² / nc²**
+  since dc402044b (int cleanup: `tmp = nc*nc/1000.; tol²/tmp`), 10⁶ times looser: not
+  changed here (it changes FC3D results), to be decided.
+- Results: identical sweeps on the rockfall collection (24/30 at 1e-3, ~1300 at 1e-5) and on
+  the 9 configurations of `test_rfc2d_nsgs`; the shuffled order (each sweep, seed 1) needs
+  67/42 sweeps at 1e-3, the 2D freezing (10 sweeps) converges on all the random chains.
+
+Acceleration of the sweeps (iparam 21/22/28, as [FC3D_NSGS](#nsgs-acc)): the state and the
+Nesterov / Anderson steps of `fc3d_nsgs_acceleration.c` take the block size and the
+operations of the problem (`NSGS_AccelerationOps`: full error, projection of a block onto
+its cone; `nsgs_acceleration_init/step/finish/free`); the `fc3d_nsgs_acceleration_*`
+functions are these with dim 3, `computeError` and `soc_projection_3d` (same operations, FC3D
+results unchanged). RFC3D_NSGS, default local solver, rockfall problems (sweeps):
+
+| tol | data | plain | Nesterov | Anderson (m = 5) |
+|---|---|---|---|---|
+| 1e-3 | rockfall_14_25792 | 24 | 12 | |
+| 1e-3 | rockfall_21_54029 | 30 | 10 | |
+| 1e-5 | rockfall_14_25792 | 1299 | 194 | 1178 |
+| 1e-5 | rockfall_21_54029 | 1293 | stalls at 7.7e-5 (6000) | 1247 |
+
+The default is NONE for RFC3D_NSGS (AUTO, i.e. Nesterov in the local NSGS, for FC3D_NSGS):
+the stall on rockfall_21 at 1e-5 despite the fallback window (200 sweeps) would make it a
+regression. Open: why the plain-sweep fallback does not rescue rockfall_21.
+
+### Local solvers
+
+- ONECONTACT_NSN (3003): a singular Newton matrix (`solve_5x5_gepp_for_loop` ≠ 0) or a
+  non-finite residual stops the local solve with the previous reaction (before, dR = F was
+  added to r). Damped steps on option: iparam[NSN_LINESEARCH] = GOLDSTEINPRICE, Goldstein–Price
+  line search on |F|²/2 along the Newton direction (at most LINESEARCH_MAX_ITER trials), as
+  FC3D ONECONTACT_NSN_GP; default full steps. On the rockfall collection both converge like
+  the projection with local iterations (each local problem is solved to round-off).
+- Projection with local iterations: the FC3D `with_test` gate (no convergence test with at
+  most 2 local iterations, aca372fc4) is not ported: the rolling loop tests the
+  natural-map residual of the step it has just computed (no extra evaluation), and its
+  defaults (1000 / 100 local iterations) always test.
+
+### RFC3D_ADMM
+
+As `fc3d_admm.c` (ff1b1c332, 36a948e15): residual balancing of rho by default, plain ADMM
+restarts from (ξ, z), tolerance reduction max(r/s_p, s/s_d) tol / error, final error only after
+the last iteration without convergence, error on the user's M with SYMMETRIZE, the sparse copy
+of M freed, the asymmetric [M; I] triplet made the latest storage, m = 5 nc. rockfall_14
+converges at 1e-4 in 705 iterations (it failed with the constant rho); rockfall_21 is at
+1.2e-3 after 1000. rockfall_14 at 1e-3, 2000 iterations, before / after the port:
+
+| SYMMETRY | rho | acceleration | before | after |
+|---|---|---|---|---|
+| FORCED_ASYMMETRY | constant | none | 6.9e-2 | 5.8e-2 |
+| FORCED_ASYMMETRY | residual balancing | none / restart | 3.9e-2 | 3.9e-2 |
+| SYMMETRIZE | constant | none | 6.2e-2 | 4.3e-2 |
+| SYMMETRIZE | residual balancing | none | 818 it. | 412 it. |
+| SYMMETRIZE | residual balancing | restart | 433 it. | 431 it. |
+
+The asymmetric formulation (ADMM on [M; I]) does not converge on this problem in either
+version: open.
+
+### GRFC3D_NSGS_WR
+
+One factorization of M (`globalFrictionContact_reduce_to_FrictionContact_with_factors`,
+reused for v = M⁻¹(q + H r)); the reference H^T M⁻¹ q = q_W − b of the error is stored in the
+cache of the options (no new factorization); `dparam[RESIDU]` is the error of the global
+problem in the De Saxcé form (`global_rolling_friction_3d_compute_error(..., 1)`). Chute
+768/4: 2 sweeps, 4.3e-14 (the convex form gives 0.26 on the same solution).
+
+### GRFC3D_IPM
+
+- Refuses mu ≤ 0 or mu_r ≤ 0 (the change of variable P_mu divides by both,
+  `gfc3d_ipm_refuse_frictionless`); the user's M is kept (symmetrized copy); use-after-free of
+  M in the loop and leaks of H^T removed; the driver opens the natural-map error cache.
+- Stopping test on the original problem (as the
+  [GFC3D IPMs](GLOBAL_FRICTION_CONTACT.md#ipm-stopping)): when the IPM test (residuals of the
+  scaled problem ≤ ipm_tol) is met, the error of the original problem (reaction P_mu r,
+  u = H^T v + b, `global_rolling_friction_3d_compute_error` in the form solved: convex by
+  default, De Saxcé with UPDATE_S = 1) must be ≤ tol; otherwise ipm_tol /= 10 (down to
+  `GFC3D_IPM_MIN_INTERNAL_TOL`). Chute 768/4: the scaled test stopped at iteration 5 with an
+  error 4.2e-4 > tol = 1e-4; now iteration 6, 5.4e-5.
+- The reaction and the velocity are returned in the original variables (r = P_mu r̃,
+  u = H^T v + b; the scaled ones before); `dparam[RESIDU]` is the error of the original problem.
+- A failed linear solve (`NM_LDLT_solve`, `NM_LU_solve`) stops the iterations
+  (info 2), as a NaN Jacobian; the relative gap and the complementarity norm are `relGap` and
+  `complemResidualNorm` of `gfc3d_ipm_tools.h` (the step length keeps its safeguard).
