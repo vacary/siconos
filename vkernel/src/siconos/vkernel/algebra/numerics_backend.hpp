@@ -267,8 +267,8 @@ void setup(match::any_mat auto& m) { resize(m, 1, 1); }
 template <match::any_mat M, typename T>
 void set_value(M&& m, match::indice auto i, match::indice auto j, const T& value) {
   assert(i >= 0 && j >= 0);
-  assert(i * m.vnrows + m._offsets[0] < m._m->size0);
-  assert(j * m.vncols + m._offsets[1] < m._m->size1);
+  assert(i * m.vnrows + m._offsets[0] < static_cast<decltype(i)>(m._m->size0));
+  assert(j * m.vncols + m._offsets[1] < static_cast<decltype(j)>(m._m->size1));
 
   if constexpr (match::scalar<T>) {
     NM_zentry(m._m, i * m.vnrows + m._offsets[0], j * m.vncols + m._offsets[1], value,
@@ -276,15 +276,15 @@ void set_value(M&& m, match::indice auto i, match::indice auto j, const T& value
   }
   // diagonal block
   else if constexpr (match::diagonal_matrix<T>) {
-    for (decltype(i) k = 0; k < ncols(value); ++k) {
+    for (decltype(i) k = 0; k < static_cast<decltype(i)>(ncols(value)); ++k) {
       NM_zentry(m._m, i * m.vnrows + k + m._offsets[0], j * m.vncols + k + m._offsets[1],
                 value.diagonal()(k), zero_threshold);
     }
   }
   // full block
   else if constexpr (match::matrix<T>) {
-    for (decltype(i) k = 0; k < nrows(value); ++k) {
-      for (decltype(j) l = 0; l < ncols(value); ++l) {
+    for (decltype(i) k = 0; k < static_cast<decltype(i)>(nrows(value)); ++k) {
+      for (decltype(j) l = 0; l < static_cast<decltype(j)>(ncols(value)); ++l) {
         NM_zentry(m._m, i * m.vnrows + k + m._offsets[0], j * m.vncols + l + m._offsets[1],
                   value(k, l), zero_threshold);
       }
@@ -305,14 +305,14 @@ void set_value(M&& m, match::indice auto i, match::indice auto j, const T& value
 template <typename T>
 void set_value(match::vec auto&& m, match::indice auto i, const T& value) {
   assert(i >= 0);
-  assert(i * m.vnrows + m._offset < m._v->size0);
+  assert(i * m.vnrows + m._offset < static_cast<decltype(i)>(m._v->size0));
 
   if constexpr (match::scalar<T>) {
     NM_zentry(m._v, i * m.vnrows + m._offset, 0, value, zero_threshold);
   }
   // vector block
   else if constexpr (match::vector<T>) {
-    for (decltype(i) k = 0; k < nrows(value); ++k) {
+    for (decltype(i) k = 0; k < static_cast<decltype(i)>(nrows(value)); ++k) {
       NM_zentry(m._v, i * m.vnrows + k + m._offset, 0, value(k), zero_threshold);
     }
   }

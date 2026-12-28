@@ -82,6 +82,17 @@ constexpr bool is_sparse_set = storage::is_sparse_set_v<T>;
 }  // namespace registry_detail
 
 /**
+ * @brief Default value of a new item: V{}, set to zero for the Eigen types, whose default
+ * constructor leaves the coefficients uninitialized.
+ */
+template <typename V>
+V default_value() {
+  V v{};
+  if constexpr (requires { v.setZero(); }) v.setZero();
+  return v;
+}
+
+/**
  * @brief A typed column: the memory of one attribute (one storage per kept
  * step), or the sparse set of a dynamic property.
  *
@@ -111,11 +122,11 @@ struct column final : column_base {
       for (auto& storage : value) {
         using storage_t = std::decay_t<decltype(storage)>;
         if constexpr (match::push_back<storage_t>) {
-          storage.push_back(typename storage_t::value_type{});
+          storage.push_back(default_value<typename storage_t::value_type>());
           index = std::size(storage) - 1;
         } else {
           // std::array or similar: a single item
-          storage[0] = typename storage_t::value_type{};
+          storage[0] = default_value<typename storage_t::value_type>();
           index = 0;
         }
       }

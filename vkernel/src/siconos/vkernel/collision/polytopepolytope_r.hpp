@@ -97,7 +97,9 @@ struct polytopepolytope_r : item, model::relation2, model::any_lagrangian_relati
       if (ref.value() >= n_stage) return;  // unbound: standalone relation
       auto stage = storage::make_ref_handle(data, ref);
       const auto sig = stage.pair_checksum(ds1, ds2, step);
-      if (stage.cache_step() == step && storage::attr<"cache_pair_checksum">(*self()) == sig) {
+      using step_t = std::decay_t<decltype(stage.cache_step())>;
+      if (stage.cache_step() == static_cast<step_t>(step) &&
+          storage::attr<"cache_pair_checksum">(*self()) == sig) {
         return;  // pair unchanged: cached row valid, no world scan
       }
       stage.ensure(step);  // run stamps every relation's pair signature

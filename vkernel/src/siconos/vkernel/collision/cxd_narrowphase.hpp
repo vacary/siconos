@@ -1308,7 +1308,8 @@ struct cxd_narrowphase : item {
       storage::attr<"t_writeback">(*self()) = 0;
       rebind(step);
       const auto ck = checksum(step);
-      if (storage::attr<"cache_step">(*self()) == step &&
+      using step_t = std::decay_t<decltype(storage::attr<"cache_step">(*self()))>;
+      if (storage::attr<"cache_step">(*self()) == static_cast<step_t>(step) &&
           storage::attr<"cache_checksum">(*self()) == ck) {
         return;
       }

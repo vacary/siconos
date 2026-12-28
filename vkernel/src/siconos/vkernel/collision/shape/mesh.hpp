@@ -50,7 +50,7 @@ struct mesh : item {
 
       // segments.nodes().clear();
 
-      for (indice i = 0; i < algebra::rows(nodes); ++i) {
+      for (indice i = 0; i < static_cast<indice>(algebra::rows(nodes)); ++i) {
         segments.insert(nodes(i, 0), nodes(i, 1), nodes(i, 2));
       }
     }

@@ -24,6 +24,7 @@
 #include <format>
 #include <memory>
 #include <print>
+#include <utility>  // std::cmp_greater
 
 #include "siconos/vkernel/algebra/numerics_backend.hpp"
 #include "siconos/vkernel/simul/simul_head.hpp"
@@ -215,7 +216,8 @@ struct one_step_nonsmooth_problem : item {
           attr<"solver_duration_seconds">(*self()) = elapsed_seconds.count();
 
           // trace_params must be set!
-          if (options().iparam(SICONOS_IPARAM_ITER_DONE) > trace_params().maxiter()) {
+          if (std::cmp_greater(options().iparam(SICONOS_IPARAM_ITER_DONE),
+                               trace_params().maxiter())) {
             auto solver_maxiter = options().iparam(SICONOS_IPARAM_MAX_ITER);
             auto n_format_string = std::to_string(solver_maxiter).length();
 

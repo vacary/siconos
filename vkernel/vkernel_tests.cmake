@@ -232,14 +232,16 @@ if(WITH_TESTING)
       vkernel_nscd_cases
       vkernel_nscd_cases_dem
       vkernel_sort_interactions)
+  # C++ only: the tests also have a C source (cmake/tests/natural_map_error_scope.c)
+  separate_arguments(vkernel_cxx_flags UNIX_COMMAND "${flags}")
   foreach(t IN LISTS vkernel_ref_tests)
-    set_target_properties(${t} PROPERTIES COMPILE_FLAGS "${flags}")
+    target_compile_options(${t} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:${vkernel_cxx_flags}>")
   endforeach()
-  set_target_properties(vkernel_sort_interactions PROPERTIES COMPILE_FLAGS
-                                                             "${flags} -UNDEBUG")
+  target_compile_options(vkernel_sort_interactions PRIVATE -UNDEBUG)
 
-  set_target_properties(RtOsiTest PROPERTIES COMPILE_FLAGS "-Wall --std=c++23")
-  set_target_properties(t1 PROPERTIES COMPILE_FLAGS "-Wall --std=c++23")
+  foreach(t RtOsiTest t1)
+    target_compile_options(${t} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-Wall;--std=c++23>")
+  endforeach()
 
   # The python scripts of src/siconos/vkernel/tests, on the build tree: a nonos
   # package next to the build (the module and its python files), the siconos
