@@ -27,6 +27,9 @@ variables:
   PARALLEL_BUILD: 1
   # Default build path
   BUILD_DIR: $CI_PROJECT_DIR/build
+  # Extra arguments of the kaniko image builds (e.g. "--build-arg DEFAULT_IMAGE=sources/ubuntu26.04"
+  # to build the jupyterlab or siconoslab images on another base image)
+  DOCKER_BUILD_ARGS: ""
 
 
 
@@ -97,10 +100,14 @@ stages:
       --context $CI_PROJECT_DIR
       --dockerfile $DOCKERFILE_PATH/Dockerfile
       --target=$SICONOS_DOCKER_TARGET
+      $DOCKER_BUILD_ARGS
       --destination $RESULT_NAME:$CI_COMMIT_SHORT_SHA
       --destination $RESULT_NAME:latest
       --single-snapshot
 
+# Images built with "[docker-build]" in the commit message (all of them, on any branch) and for
+# tags; in addition, each docker-build job of .gitlab-ci.yml rebuilds its image on main when one
+# of its files changed since the previous push (rules: !reference [.docker-rules, rules] + changes).
 .docker-rules:
    rules:
     - if: $CI_COMMIT_MESSAGE =~ /\[docker-build\]/ # if commit message contains "[docker-build]"
@@ -140,9 +147,38 @@ workflow:
     - if: $CI_COMMIT_TAG   # If changes are pushed for a tag.
     - if: $CI_COMMIT_MESSAGE =~ /^\[all-jobs\]/
 
+# Configure/build/test/install jobs: always on main, for tags and with "[all-jobs]" in the commit
+# message; on other branches and merge requests, only when a file read by the build changed
+# compared to main (not for a change of the documentation sources, markdown files, GitHub
+# workflows...). The jobs that need one another must share these rules.
 .devel-rules:
   rules:
-    - when: on_success
+    - if: $CI_COMMIT_BRANCH == "main" || $CI_COMMIT_TAG || $CI_COMMIT_MESSAGE =~ /\[all-jobs\]/
+    - changes:
+        paths:
+          - externals/**/*
+          - numerics/**/*
+          - kernel/**/*
+          - control/**/*
+          - mechanics/**/*
+          - mechanisms/**/*
+          - io/**/*
+          - vkernel/**/*
+          - python/**/*
+          - scripts/**/*
+          - man/**/*
+          - cmake/**/*
+          - config_samples/**/*
+          - ci_gitlab/**/*
+          - docs/CMakeLists.txt
+          - docs/**/*.cmake
+          - CMakeLists.txt
+          - CTestConfig.cmake
+          - config.h.cmake
+          - siconos-config.cmake.in
+          - VERSION
+          - .gitlab-ci.yml
+        compare_to: refs/heads/main
 
 .manual-only:
   rules:
@@ -158,6 +194,9 @@ workflow:
 
 .siconos-ctest:
   image: $IMAGE_NAME
+  # cancelled when a newer pipeline starts on the same branch (auto-cancel redundant pipelines);
+  # the docker-build jobs are not, so that a "[docker-build]" image is always pushed
+  interruptible: true
   variables:
     BUILD_MODE: $CI_JOB_STAGE # stage name is used to set ctest behavior
   script:
@@ -165,47 +204,61 @@ workflow:
     - sh ci_gitlab/ctest_siconos.sh
   extends: .full-rules   # default behavior = full-rules
 
-# - Template to complete .siconos-ctest
-# Configure (cmake) step.
-# Keeps build directory for next stages (build/install/test)
-.siconos-configure:
-  stage: configure
+# -- Template of the configure/build/test jobs: one job per configuration --
+# - ctest_siconos.sh in mode "all" (configure, build, tests in parallel), output in
+#   build/siconos-ctest.log (artifact), its end printed in the job log;
+# - ccache (WITH_CCACHE, when ccache is in the image), cache per job and branch, starting from
+#   the cache of main for a new branch. SiconosConfig.h is a precompiled header (forced
+#   inclusion): ccache needs the sloppiness pch_defines,time_macros for it;
+# - artifacts: logs and test report only (.siconos-ci-install: the build tree too).
+.siconos-ci:
   extends: .siconos-ctest
-  artifacts:
-    paths:
-      - build
-    expire_in: 2 days
-
-# - Template to complete .siconos-ctest
-# build (make) step.
-# Gets artifacts from .siconos-configure and keep build dir. as artifact for next stages.
-.siconos-build:
   stage: build
-  extends: .siconos-ctest
+  timeout: 3h
+  variables:
+    BUILD_MODE: all
+    # tests run in parallel (ctest_driver_install_siconos.cmake: CTEST_PARALLEL_LEVEL or the
+    # number of cores): one thread per test
+    OPENBLAS_NUM_THREADS: 1
+    OMP_NUM_THREADS: 1
+    CCACHE_DIR: $CI_PROJECT_DIR/.ccache
+    CCACHE_BASEDIR: $CI_PROJECT_DIR
+    CCACHE_SLOPPINESS: pch_defines,time_macros,include_file_mtime,include_file_ctime
+    CCACHE_MAXSIZE: 2G
+  cache:
+    key: ccache-$CI_JOB_NAME_SLUG-$CI_COMMIT_REF_SLUG
+    fallback_keys:
+      - ccache-$CI_JOB_NAME_SLUG-main
+    paths:
+      - .ccache
+    when: always
+  script:
+    - mkdir -p $BUILD_DIR
+    - sh ci_gitlab/ctest_siconos.sh > $BUILD_DIR/siconos-ctest.log 2>&1 && status=0 || status=$?
+    - tail -n 300 $BUILD_DIR/siconos-ctest.log
+    - exit $status
   artifacts:
+    when: always
+    paths:
+      - build/siconos-ctest*.log
+      - build/Testing/Temporary/LastTest*.log
+    expire_in: 3 days
+    reports:
+      junit: $BUILD_DIR/test_results.xml
+
+# The same, keeping the build tree (without objects) for an install job (cmake --install).
+.siconos-ci-install:
+  extends: .siconos-ci
+  artifacts:
+    when: always
     paths:
       - build
-    expire_in: 2 days
-    exclude: # Try to reduce artifacts size ...
+    exclude:
       - build/**/*.dwo
-      - build/**/*.o    # idéalement, passer uniquement les binaires de test
-
-# - Template to complete .siconos-ctest
-# test step.
-# Gets artifacts from .siconos-build
-.siconos-test:
-  stage: test
-  extends: .siconos-ctest
-  variables:
-    OPENBLAS_NUM_THREADS: 1
-  script: # less verbosity for tests ...
-    - sh ci_gitlab/ctest_siconos.sh > $BUILD_DIR/siconos-ctest-test.log
-  artifacts:
-      paths:
-        - build/
-      expire_in: 3 days
-      reports:
-        junit: $BUILD_DIR/test_results.xml
+      - build/**/*.o
+    expire_in: 2 days
+    reports:
+      junit: $BUILD_DIR/test_results.xml
 
 # -- Template to execute a the full pipeline (configure/build/test)
 # Keeps build directory for next stage (install) as artifact.
@@ -218,20 +271,6 @@ workflow:
     paths:
       - build
     expire_in: 2 days
-
-.siconos-full-with-examples:
-  image: $IMAGE_NAME
-  variables:
-    ctest_mode: all
-  stage: configure
-  script:
-    - sh ci_gitlab/ctest_siconos.sh
-    - cd $HOME; git clone https://gricad-gitlab.univ-grenoble-alpes.fr/nonsmooth/siconos-tutorials.git
-  artifacts:
-    paths:
-      - build
-    expire_in: 2 days
-
 
 # A template to install siconos and generates a docker image with a full/uptodate install of siconos
 # It uses output (build from artifacts) from a previous job (e.g. debian:build or similar).
@@ -277,6 +316,7 @@ workflow:
       --build-arg BUILD_DIR=$BUILD_DIR
       --build-arg CI_PROJECT_DIR=$CI_PROJECT_DIR
       --build-arg EXAMPLES_BRANCH_NAME=$CI_COMMIT_REF_NAME
+      $DOCKER_BUILD_ARGS
       --context $CI_PROJECT_DIR
       --dockerfile  $DOCKERFILE_PATH/Dockerfile
       --target=$SICONOS_DOCKER_TARGET

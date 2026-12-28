@@ -37,6 +37,40 @@ built and saved during the current CI pipeline (named siconos-<branch-name> and 
 
 To check the complete pipeline, see https://gricad-gitlab.univ-grenoble-alpes.fr/nonsmooth/siconos/-/pipelines.
 
+* Ubuntu 26.04 is the default system: jobs `ubuntu26.04-{debug,release,asan}:{configure,build,test}`,
+  PETSc image (`ubuntu26.04-petsc`), documentation image (`image4doc`), jupyterlab and siconoslab
+  images (used by siconos-tutorials). Its image `sources/ubuntu26.04` has no Fortran compiler.
+  Ubuntu 24.04 (long-term support) keeps one release build (`ubuntu24.04-release:*`).
+  `ubuntu26.04:docker-build-manual` rebuilds that image without a "[docker-build]" commit (the jobs
+  of that pipeline do not wait for it).
+  `DOCKER_BUILD_ARGS` passes extra arguments to the kaniko builds (e.g. another base image of the
+  jupyterlab and siconoslab Dockerfiles: `--build-arg DEFAULT_IMAGE=sources/ubuntu24.04`).
+
+* Docker images: all rebuilt with "[docker-build]" in the commit message (any branch) and for tags;
+  on main, an image is also rebuilt when one of its files (its Dockerfile directory, the
+  requirements or conda environment file it copies, the base image files for jupyterlab,
+  image4doc and PETSc) changed since the previous push. On a branch, a new Dockerfile is used only
+  with "[docker-build]" (which overwrites the `latest` images used by all branches).
+
+* Configure/build/test/install jobs (`.devel-rules`) run on main, for tags and with "[all-jobs]" in
+  the commit message; on the other branches and merge requests, only when a file read by the build
+  changed compared to main (list in `ci_gitlab/gitlab-ci-siconos-templates.yml`): a change of the
+  documentation sources or of markdown files runs only pre-commit. They are interruptible: a newer
+  pipeline on the same branch cancels them (not the docker-build jobs).
+
+* One job per configuration (template `.siconos-ci`): configure, build and tests in a row
+  (`ctest_siconos.sh` in mode "all"); the full output is in the artifact `build/siconos-ctest.log`,
+  its end in the job log. Only `ubuntu26.04-release` and `with-mechanisms` keep the build tree
+  (`.siconos-ci-install`), for `jupyterlab:install` and `mambalab:install`.
+
+* ccache: the images have ccache, the driver then configures with `WITH_CCACHE=ON`; GitLab cache
+  per job and branch (`ccache-<job>-<branch>`, a new branch starts from the cache of main),
+  statistics printed after the build. `CCACHE_SLOPPINESS=pch_defines,time_macros` is needed by
+  the precompiled `SiconosConfig.h`.
+
+* Tests run in parallel: `CTEST_PARALLEL_LEVEL` (CI variable) or the number of cores, with
+  `OPENBLAS_NUM_THREADS = OMP_NUM_THREADS = 1`.
+
 
 
 ## CI configuration

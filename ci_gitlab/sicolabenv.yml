@@ -25,6 +25,7 @@ dependencies:
   - h5py
   - clang-format
   - cmake
+  - ccache
   - gmp
   - cppunit
   - suitesparse

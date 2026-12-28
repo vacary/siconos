@@ -7,6 +7,7 @@ ENV TZ=Europe/Paris
 ENV DEBIAN_FRONTEND=noninteractive
 RUN  apt update && apt upgrade -y && apt install --no-install-recommends -y -qq \
     cmake \
+    ccache \
     git-core \
     make \
 	g++ \
