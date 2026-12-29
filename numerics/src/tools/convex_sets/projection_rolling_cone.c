@@ -105,7 +105,23 @@ unsigned int rolling_cone_2d_projection(double* r, double mu, double mur) {
       return 20;
   }
 }
-unsigned rolling_cone_dual_projection(double* u, double mu, double mur) { return 0; }
+unsigned rolling_cone_dual_projection(double* u, double mu, double mur) {
+  /* Moreau's decomposition: the polar cone of K* is -K, so u = P_{K*}(u) + P_{-K}(u) and
+     P_{K*}(u) = u + P_K(-u). Before 2026-12-29 this function was an empty stub (u left
+     unchanged), used by the [M; I] version of RFC3D_ADMM. */
+  double v[5];
+  for (int i = 0; i < 5; i++) v[i] = -u[i];
+  unsigned status = rolling_cone_projection(v, mu, mur);
+  for (int i = 0; i < 5; i++) u[i] += v[i];
+  /* -u in the polar cone of K (P_K(-u) = 0): u in K*; -u in K: u in -K, the polar cone of K*
+   */
+  if (status == ROLLING_CONE_PROJECTION_POLAR) return ROLLING_CONE_PROJECTION_INSIDE;
+  if (status == ROLLING_CONE_PROJECTION_INSIDE) {
+    for (int i = 0; i < 5; i++) u[i] = 0.0; /* exact zero, not the round-off of u - u */
+    return ROLLING_CONE_PROJECTION_POLAR;
+  }
+  return status;
+}
 
 void rolling_cone_projection_status_display(unsigned int status) {
   // printf("status = %u\n", status);

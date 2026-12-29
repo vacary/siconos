@@ -55,8 +55,11 @@ int main (int argc, char *argv[])
   collection[5].will_fail = 1;
   collection[6].will_fail = 1;
   collection[8].will_fail = 1;
-  /* ADMM on [M; I] (FORCED_ASYMMETRY, 36): will_fail set in build_test_collection (also in
-     the FCLIB collection) */
+  /* ADMM on [M; I] (FORCED_ASYMMETRY, 36) on rockfall_21_26008: 1.7 after 1000 iterations,
+     0.19 after 5000 (SYMMETRIZE, 37: converges). Before 2026-12-29 the projection on the dual
+     rolling cone of this version was an empty stub: no convergence at all, on any problem
+     (on the FCLIB collection, RFC3D_sphere_2, it now converges in ~10 iterations). */
+  collection[36].will_fail = 1;
 #endif
 
 

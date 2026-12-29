@@ -52,14 +52,18 @@ unsigned int rolling_cone_projection(double* r, double mu, double mur);
 unsigned int rolling_cone_2d_projection(double* r, double mu, double mur);
 
 /**
-   rolling_cone_dual_projection Projection on the second Order Cone in \f$ R^3 \f$, \f$ K
-   \{ r, r_1 \geq 0, 0 mu \sqrt(u_2^2+u_3^2) \geq u_1, 0 \sqrt(r_3^2+r_4^2) \geq mu_r r_1  \}
-   \f$
+   rolling_cone_dual_projection: projection on the dual cone of the rolling cone,
+   \f$ K^* = \{ u, u_1 \geq \mu \sqrt{u_2^2+u_3^2} + \mu_r \sqrt{u_4^2+u_5^2} \} \f$
+   (the dual of the intersection of the two cones of rolling_cone_projection is the sum of
+   their duals), computed by Moreau's decomposition \f$ P_{K^*}(u) = u + P_K(-u) \f$.
 
    \param[in,out] u the vector to be projected
-   \param[in] mu the angle of the cone in reaction
-   \param[in] mu_r the angle of the cone in moment
-   \return the type of projection
+   \param[in] mu the coefficient of the friction cone
+   \param[in] mur the coefficient of the rolling cone
+   \return the status of the projection in ROLLING_CONE_PROJECTION_STATUS: INSIDE when u is
+   in \f$ K^* \f$, POLAR when u is in \f$ -K \f$ (result 0), otherwise the boundary
+   reached by the projection of -u on K (FRICTION: the term in \f$ \mu \f$ is active
+   for the dual, ...)
 */
 unsigned rolling_cone_dual_projection(double* u, double mu, double mur);
 

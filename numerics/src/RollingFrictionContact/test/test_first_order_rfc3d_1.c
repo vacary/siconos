@@ -150,10 +150,7 @@ TestCase* build_test_collection(int n_data, const char** data_collection,
     collection[current].options->iparam[SICONOS_IPARAM_MAX_ITER] = 1000;
     collection[current].options->iparam[SICONOS_FRICTION_3D_ADMM_IPARAM_SYMMETRY] =
         sym ? SICONOS_FRICTION_3D_ADMM_SYMMETRIZE : SICONOS_FRICTION_3D_ADMM_FORCED_ASYMMETRY;
-    /* on [M; I]: ~1.6e-2 after 1000 iterations on rockfall_21_26008 (no progress after
-       5000; rockfall_14_25792, used before 2026-12-29: ~4e-2, with the code before 2026-12-28
-       as well); SYMMETRIZE: ~430 iterations */
-    if (!sym) collection[current].will_fail = 1;
+    /* expected failures: rfc3d_test_collection.c.in */
     current++;
   }
 
