@@ -98,6 +98,15 @@ class TimeSteppingSchemesTest : public CppUnit::TestFixture {
   CPPUNIT_TEST(stackDirectProjection);
   CPPUNIT_TEST(stackMoreauJeanSymmetricGraph);
   CPPUNIT_TEST(springChainSchatzmanPaoli);
+  // variable time step
+  CPPUNIT_TEST(variableStepSecondOrder);
+  CPPUNIT_TEST(variableStepEulerMoreau);
+  CPPUNIT_TEST(variableStepSchatzmanPaoliThrows);
+  CPPUNIT_TEST(variableStepNewMarkAlpha);
+  // comparison with a dense linear system, or with an analytical solution
+  CPPUNIT_TEST(diagonalSystemsMoreauJean);
+  CPPUNIT_TEST(impactsNewMarkAlpha);
+  CPPUNIT_TEST(restingContactNewMarkAlpha);
 
   // Same trajectory from different descriptions of a system
   CPPUNIT_TEST(diagonalSystemMoreauJean);
@@ -170,6 +179,13 @@ class TimeSteppingSchemesTest : public CppUnit::TestFixture {
   void nonlinearSystemMoreauJeanGOSI();
   void gyroscopicBodyMoreauJeanGOSI();
   void compliantContactMoreauJean();
+  void variableStepSecondOrder();
+  void variableStepEulerMoreau();
+  void variableStepSchatzmanPaoliThrows();
+  void variableStepNewMarkAlpha();
+  void diagonalSystemsMoreauJean();
+  void impactsNewMarkAlpha();
+  void restingContactNewMarkAlpha();
 };
 
 #endif

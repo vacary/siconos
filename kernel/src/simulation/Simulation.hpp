@@ -233,6 +233,15 @@ class Simulation : public std::enable_shared_from_this<Simulation> {
    */
   inline double timeStep() const { return (nextTime() - startingTime()); };
 
+  /** Length of the current integration step, for the one-step problems.
+   *
+   *  It is the step k of the time discretisation (currentTimeStep()), unless an event of
+   *  another kind (sensor, actuator...) splits this step: timeStep() then.
+   *
+   *  \return a double.
+   */
+  double integrationTimeStep() const;
+
   /** true if a future event is to be treated or not (ie if some
       events remain in the eventsManager).
   */
@@ -604,6 +613,11 @@ class Simulation : public std::enable_shared_from_this<Simulation> {
 
   /** initialize index sets for OSIs */
   void initializeIndexSets();
+
+  /** Beginning of a step: the constant iteration matrices are computed again if the time step
+   *  has changed (OneStepIntegrator::updateForTimeStep), and the one-step problems are told.
+   */
+  void updateForTimeStep();
 
   /** Complete initialisation of the Simulation (OneStepIntegrators,
       siconos::nonsmooth_formulations::OneStepNSProblem, TImediscretisation).

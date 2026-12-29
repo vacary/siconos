@@ -105,6 +105,13 @@ namespace siconos::integrators {
  */
 class EulerMoreauOSI : public OneStepIntegrator {
  protected:
+  /** W of ds is constant for a constant step: time-invariant systems. The others are included:
+   * their W is not computed by prepareNewtonIteration() when the simulation has no Newton loop
+   */
+  bool hasConstantIterationMatrix(const siconos::modeling::DynamicalSystem& ds) const override;
+  void recomputeIterationMatrix(
+      double time, std::shared_ptr<siconos::modeling::DynamicalSystem> ds) override;
+
   ACCEPT_SERIALIZATION(EulerMoreauOSI);
 
   /** Stl map that associates a theta parameter for the integration

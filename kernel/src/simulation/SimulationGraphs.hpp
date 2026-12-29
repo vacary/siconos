@@ -131,7 +131,9 @@ struct DynamicalSystemProperties {
   std::shared_ptr<siconos::algebra::SiconosMatrix> iterationMatrixInverse{
       nullptr}; /**< Matrix for integration */
   std::shared_ptr<siconos::algebra::SiconosDenseLUMatrix> LUW{
-      nullptr};                                 /**< LU factorisation of W */
+      nullptr};                        /**< LU factorisation of W */
+  double iterationMatrixTimeStep{-1.}; /**< time step used to compute a constant W, < 0 if not
+                     set (see OneStepIntegrator::updateForTimeStep) */
   siconos::algebra::Index absolute_position{0}; /**< Absolute position of the ds variables in
                                      the unknown vector in osnsp*/
   //  std::shared_ptr<siconos::algebra::SiconosMemory> xMemory_            /**< old value of x,

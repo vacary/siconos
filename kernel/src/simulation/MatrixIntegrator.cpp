@@ -66,7 +66,8 @@ siconos::simulation::MatrixIntegrator::MatrixIntegrator(
   if (auto folds = dynamic_cast<const siconos::modeling::FirstOrderLinearDS*>(&ds)) {
     _DS = std::make_shared<siconos::modeling::FirstOrderLinearDS>(*folds);
     auto localds = std::dynamic_pointer_cast<siconos::modeling::FirstOrderLinearDS>(_DS);
-    if (folds->isbVectorPlugged()) localds->clearbVector();
+    // b, constant or not, is not part of the matrix ODE X' = A X + E
+    if (folds->hasbVector()) localds->clearbVector();
     _isConst = (_TD->hConst()) && (!folds->hasA() || folds->hasConstantA()) ? true : false;
   }
 
@@ -96,7 +97,8 @@ void siconos::simulation::MatrixIntegrator::integrate() {
   assert(fods && "MatrixIntegrator only available for first order DS.");
 
   auto p = _mat->cols();
-  siconos::algebra::SiconosVector x0 = fods->x0();
+  siconos::algebra::SiconosVector x0 =
+      siconos::algebra::SiconosVector::Zero(fods->dimension());
 
   std::shared_ptr<siconos::algebra::SiconosVector> Ecol;
   if (auto linear_ds =
@@ -113,7 +115,7 @@ void siconos::simulation::MatrixIntegrator::integrate() {
             });
       else
         x0(i) = 1.;
-      _DS->setX0(x0, siconos::algebra::alias_t);
+      _DS->setX0(x0, siconos::algebra::copy_t);  // x0 is local
       // Reset CvodeOSI
       //_OSI->setIsInitialized(false);
       _DS->resetToInitialState();
@@ -132,7 +134,7 @@ void siconos::simulation::MatrixIntegrator::integrate() {
       x0(i) = 1.;
       // Reset CvodeOSI
       //_OSI->setIsInitialized(false);
-      _DS->setX0(x0, siconos::algebra::alias_t);
+      _DS->setX0(x0, siconos::algebra::copy_t);  // x0 is local
       _DS->resetToInitialState();
       _sim->setIstate(1);
       _sim->advanceToEvent();

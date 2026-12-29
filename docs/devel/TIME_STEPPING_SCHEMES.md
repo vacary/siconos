@@ -8,6 +8,9 @@ Contents:
 - [operators: who owns what (DS, OSI, OSNS)](#operators)
 - [projected Moreau–Jean schemes](#projection)
 - [Schatzman–Paoli scheme](#schatzman-paoli)
+- [variable time step](#variable-step)
+- [event-driven scheme with the generalized-α integrator](#newmark-alpha)
+- [linear diagonal systems and constant forcing terms](#diagonal-constant-b)
 
 <a id="operators"></a>
 
@@ -716,3 +719,184 @@ Kernel refs: `beadsSchatzmanPaoli.ref` (regenerated), `springChainSchatzmanPaoli
 (new). Tutorials: `BouncingBallTS-SchatzmanPaoliOSI.ref` (regenerated).
 
 *(Formerly `docs/devel/SCHATZMAN_PAOLI_SCHEME.md`.)*
+
+<a id="variable-step"></a>
+
+## Variable time step
+
+The length of the step `h_k = t_{k+1} − t_k` changes in three cases:
+
+- the `TimeDiscretisation` is built from a vector of instants (it must contain two instants
+  after the last computed step: the events manager looks ahead);
+- an event of another kind (sensor, actuator) falls between two instants of the discretisation;
+- an impact is located inside a step (`EventDriven`): the step is split in two.
+
+The last two cases occur with a constant discretisation, so `TimeDiscretisation::hConst()` does
+not tell whether `h` is constant.
+
+### 1. What depends on h
+
+The iteration matrix `W` contains `h`: `M + hθC + h²θ²K` for the Moreau–Jean schemes, `M − hθA`
+for Euler–Moreau, `M (1−α_m)/(βh²) + …` for the generalized-α scheme. For a nonlinear system it is
+computed during each step. For a system with constant operators it is computed **once**, at the
+initialization of the system. Before December 2026 it was never computed again, and a change of
+`h` gave a wrong result without any message (`W` of the first step, residual with the new `h`).
+
+`OneStepIntegrator::updateForTimeStep()`, called by `Simulation::initialize()` at the beginning of
+each step, corrects this:
+
+1. the graph of the dynamical systems keeps the `h` used for `W`
+   (`DynamicalSystemProperties::iterationMatrixTimeStep`);
+2. if `|h − h_W| > 1e-10 h + 16 ε max(|t_k|, |t_{k+1}|)`, `W` and everything computed from it
+   (factorization, inverse, columns of the boundary conditions) are removed from the graph and
+   computed by the initialization function of the integrator (`recomputeIterationMatrix`);
+3. the one-step problems are told (`OneStepNSProblem::iterationMatricesChanged()`): what they keep
+   from one step to the next and depends on `W` is assembled again.
+
+The threshold is needed because `t_{k+1} − t_k` is only known up to the round-off on the times.
+With a constant step, `W` is never computed again: the results do not change by a single bit.
+With a change of `h` at each step, the cost is one assembly and one factorization of `W` per step
+and per linear system.
+
+| integrator | systems with a constant W | when h changes |
+|---|---|---|
+| `MoreauJeanOSI`, its projected variants, `MoreauJeanGOSI`, FEM versions | linear | recomputed |
+| `MoreauJeanBilbaoOSI` | all (linear, diagonal) | recomputed, with its coefficients |
+| `EulerMoreauOSI` | time-invariant (recomputed for all of them) | recomputed |
+| `NewMarkAlphaOSI` | linear | recomputed |
+| `SchatzmanPaoliOSI` | all | **exception**: the two-step formula is written for a constant step |
+| `ZeroOrderHoldOSI` | matrices of `MatrixIntegrator`, on its own copy of the discretisation | integrated at each step if the discretisation is not constant |
+| `D1MinusLinearOSI`, ODE integrators | none | nothing to do |
+
+A new integrator which keeps `W` must implement `hasConstantIterationMatrix(ds)` and
+`recomputeIterationMatrix(time, ds)`.
+
+`fem::nonsmooth_formulations::Plasticity` keeps the assembled problem (W, H, q, b) and its
+condensation: they are dropped when `W` changes. The warm start is kept.
+
+### 2. h in the one-step problems
+
+The one-step problems read `h` with `Simulation::integrationTimeStep()`: the step of the
+discretisation, unless an event has split the step. They used the step of the discretisation
+(`currentTimeStep()`) in all cases.
+
+### 3. Copy of a TimeDiscretisation
+
+`timeStep` and `getTk` are functions which refer to the attributes of their object. The copy
+constructor copied them: they referred to the original (possibly destroyed), and the copy of a
+variable discretisation was declared constant. They are now built for the copy. This is what
+gave wrong matrices to `ZeroOrderHoldOSI` with a variable step.
+
+### 4. Limitations
+
+- `ZeroOrderHoldOSI` follows the discretisation, not the events which split a step.
+- The controllers and observers (`PID`, `LuenbergerObserver`, `SlidingReducedOrderObserver`) use
+  the step of the discretisation of the simulation.
+
+### 5. Validation
+
+Trajectories with steps `h, 2h, h/2, h` (40 to 100 steps of each) are compared with a sequence of
+simulations with a constant step, each one started from the final state of the previous one
+(`TimeSteppingSchemesTest::variableStep*`). Differences relative to the largest component (q, v or
+x, gaps, multipliers):
+
+| case | before | now |
+|---|---|---|
+| `springChain` (K, C, 2 contacts), dense and sparse, `MoreauJeanOSI` | 2.3e-3 | 2.3e-15 |
+| same, first mass clamped | 2.5e-3 | 1.8e-15 |
+| same, not clamped, direct projection | 1.9e-3 | 1.8e-15 |
+| `frictionOscillator`, dense and sparse, `MoreauJeanOSI` and `MoreauJeanGOSI` | 8.1e-4 | 1.2e-15 |
+| `oscillators` (diagonal stiffness), `MoreauJeanBilbaoOSI` | 9.7e-4 | 8.1e-14 |
+| `circuitRLCD`, `EulerMoreauOSI` | 0.75 | 9.9e-14 |
+
+Comparisons with exact solutions:
+
+| case | before | now |
+|---|---|---|
+| plasticity, uniaxial tension, steps h, h/2, h, 2h (`testVonMisesTension`) | 0.2 | 2.0e-7 (same as with a constant step) |
+| `NewMarkAlphaOSI`, oscillator, steps 3h/2 and h/2 alternately (error 2.9e-3 with a constant step) | diverges | 4.2e-3 |
+| `ZeroOrderHoldOSI`, x' = −x (`ZOHTest::testVariableStep`) | abort (copy of the discretisation) | below 1e-10 |
+
+The Newton loop of `EventDriven` with `NewMarkAlphaOSI` iterates on the residual: a wrong `W`
+slowed it down, or made it diverge, but a converged step was correct.
+
+<a id="newmark-alpha"></a>
+
+## Event-driven scheme with the generalized-α integrator (`NewMarkAlphaOSI`)
+
+`EventDriven` with `NewMarkAlphaOSI` solves three nonsmooth problems, on the same `H` (contact
+matrix) but with different matrices and right-hand sides
+(`NewMarkAlphaOSI::computeFreeOutput`, `OneStepNSProblem::getOSIMatrix`):
+
+| problem | when | matrix | right-hand side |
+|---|---|---|---|
+| `SICONOS_OSNSP_ED_IMPACT` | nonsmooth event, contact closing | `H M⁻¹ Hᵀ` | `H v⁻ + e H v⁻` (`MultipleImpactNSL`: `H v⁻`) |
+| `SICONOS_OSNSP_ED_SMOOTH_ACC` | nonsmooth event, closed contacts; location of an opening | `H M⁻¹ Hᵀ` | `H M⁻¹ F(t, q, v) + Ḣ v` |
+| `SICONOS_OSNSP_ED_SMOOTH_POS` | each iteration of the Newton loop of a step | `H W⁻¹ Hᵀ` | `g + H Δq_free`, or `(h/γ') ġ + H Δq_free` with the constraints at the velocity level |
+
+with `Δq_free = −W⁻¹ (M q̈ − F)` and `γ' = γ/β`. The impulse of the impact problem is applied with the
+mass, `M (v⁺ − v⁻) = p`: its matrix must be built with `M`, not with `W`. The relations
+`LagrangianScleronomousR` and `LagrangianLinearTIR` (`Ḣ = 0`) are accepted; the others throw.
+
+An event inside a step is located on a polynomial of order 5 which interpolates `q, v, q̈` at both
+ends of the step (dense output).
+
+### Bugs fixed (December 2026)
+
+- Impact: the matrix was `H W⁻¹ Hᵀ` and the right-hand side `(h/γ') H v + H Δq_free`, without the
+  restitution. The velocity after an impact depended on `h` and not on `e`: 15.7 instead of 1.0 for
+  a unit mass with `h = 0.05`, `ρ∞ = 0.8`. The formula in `h/γ'` belongs to the position problem with
+  the constraints at the velocity level, where it was missing.
+- Acceleration level: the free acceleration was replaced by `Δq_free` of the last Newton iteration.
+- `LagrangianLinearTIR`: the right-hand side was not computed (no message).
+- Linear systems with a stiffness: the residual contained `q` instead of `K q`.
+- Dense output: `q̈` at the beginning of the step was the one of the initial time.
+
+### Remarks
+
+- `q̈` and the reactions are recovered from the positions through `1/(βh²)`: the gap left by the
+  location of an event (below `toleranceED`) is amplified by this factor. In
+  `restingContactNewMarkAlpha`, 3e-10 on the gap gives 6e-5 on the reaction (relative), damped by the scheme.
+- `prediction()` starts each step with the algorithmic acceleration `a_n = q̈_n`, instead of the
+  recursion of the generalized-α method (Chung and Hulbert, Arnold and Brüls). Not changed.
+- With impacts, the error on q is divided by about 1.9 when h is divided by 2 (order 1); the cause
+  has not been studied.
+
+### Validation
+
+`TimeSteppingSchemesTest`, exact solutions, both types of relation:
+
+| test | before | now |
+|---|---|---|
+| `impactsNewMarkAlpha`: oscillator with impacts, e = 1 and 0.5, 500 steps, error on q | 0.5 (e = 1), diverges with 1000 steps | 1.0e-3 (e = 1), 1.7e-4 (e = 0.5) |
+| `restingContactNewMarkAlpha`: falling mass, e = 0, then at rest; reaction at rest | 0 | m g, relative error 6e-5 (position level), 0 (velocity level) |
+
+<a id="diagonal-constant-b"></a>
+
+## Linear diagonal systems and constant forcing terms
+
+Three bugs fixed in December 2026.
+
+**`LagrangianLinearDiagonalDS` with `MoreauJeanOSI`.** The iteration matrix is diagonal, and the
+graph holds its **inverse** in `iterationMatrix` (as for `MoreauJeanBilbaoOSI`; the other systems
+hold `W` and its factorization). The scheme is the same as for `LagrangianLinearTIDS`:
+
+```
+v_free = v_k − W⁻¹ r_free,     v_{k+1} = v_free + W⁻¹ p
+```
+
+The code computed `v_k + r_free − W⁻¹ r_free`, and `v_free + W⁻¹ v_free`: the impulse was ignored.
+
+**Contact between two such systems** (`LinearOSNS::computeDiagonalInteractionBlock`, also with
+`MoreauJeanBilbaoOSI`). The block of the Delassus matrix is a sum over the two systems,
+`H₁W₁⁻¹H₁ᵀ + H₂W₂⁻¹H₂ᵀ`; only the second term was kept.
+
+`diagonalSystemsMoreauJean` compares two systems (mass, damping, stiffness, force, an obstacle and
+a contact between them) with the same model written with `LagrangianLinearTIDS`: no difference (900
+steps, 7 impacts).
+
+**`ZeroOrderHoldOSI` with a constant b.** `Ad = exp(A h)` is obtained by the integration of
+`X' = A X` (`MatrixIntegrator`), on a copy of the system. The copy lost `b(t)` when it was a function,
+but not when it was constant: the columns of `Ad` were integrated with `b`. `b` is now always removed;
+its contribution comes from `∫ exp(A s) ds b`. Test: `ZOHTest::testVariableStep`, x' = −x + b, error
+below 1e-10.

@@ -78,6 +78,13 @@ class SchatzmanPaoliOSI : public OneStepIntegrator {
   static constexpr unsigned int SCHATZMANPAOLISTEPSINMEMORY = 2;
 
  protected:
+  /** W of ds is constant for a constant step: all the systems. recomputeIterationMatrix
+   * throws: the two-step scheme is written for a constant step
+   */
+  bool hasConstantIterationMatrix(const siconos::modeling::DynamicalSystem& ds) const override;
+  void recomputeIterationMatrix(
+      double time, std::shared_ptr<siconos::modeling::DynamicalSystem> ds) override;
+
   ACCEPT_SERIALIZATION(SchatzmanPaoliOSI);
 
   /** Stl map that associates a theta parameter for the integration

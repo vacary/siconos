@@ -7,6 +7,10 @@
 
 #include "Simulation.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
 #include "DynamicalSystem.hpp"
 #include "EventsManager.hpp"
 #include "Interaction.hpp"
@@ -54,6 +58,14 @@ double siconos::simulation::Simulation::getTk() const { return _eventsManager->g
 double siconos::simulation::Simulation::getTkp1() const { return _eventsManager->getTkp1(); }
 
 double siconos::simulation::Simulation::getTkp2() const { return _eventsManager->getTkp2(); }
+
+double siconos::simulation::Simulation::integrationTimeStep() const {
+  const double h = timeStep(), h_td = currentTimeStep();
+  const double roundoff = 16 * std::numeric_limits<double>::epsilon() *
+                          std::max(std::abs(startingTime()), std::abs(nextTime()));
+  // the step of the discretisation is not affected by the round-off on the times
+  return std::abs(h - h_td) <= 1e-10 * h_td + roundoff ? h_td : h;
+}
 
 double siconos::simulation::Simulation::currentTimeStep() const {
   return _eventsManager->currentTimeStep();
@@ -305,6 +317,14 @@ void siconos::simulation::Simulation::firstInitialize() {
   }
 }
 
+void siconos::simulation::Simulation::updateForTimeStep() {
+  bool changed = false;
+  for (auto& osi : *_allOSI) changed = osi->updateForTimeStep() || changed;
+  if (changed && _allNSProblems)
+    for (auto& osnsp : *_allNSProblems)
+      if (osnsp) osnsp->iterationMatricesChanged();
+}
+
 void siconos::simulation::Simulation::initialize() {
   DEBUG_BEGIN("siconos::simulation::Simulation::initialize()");
   DEBUG_EXPR_WE(std::cout << "Simulation name :" << name() << std::endl;);
@@ -317,6 +337,9 @@ void siconos::simulation::Simulation::initialize() {
 
   // 3 - initialize new ds
   applyNSDSChangelogForDS();
+
+  // 3b - constant iteration matrices: computed again if the time step has changed
+  updateForTimeStep();
 
   // 4 - update the world from DS
   // for external contact detection library for instance

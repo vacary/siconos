@@ -254,6 +254,10 @@ class OneStepNSProblem {
    */
   void setHasBeenUpdated(bool v) { _hasBeenUpdated = v; }
 
+  /** Called when constant iteration matrices W have been computed again (change of the time
+   *  step): what is kept from one step to the next and depends on W must be computed again. */
+  virtual void iterationMatricesChanged() { _hasBeenUpdated = false; }
+
   /**
      initialize the problem (topology and so on)
 

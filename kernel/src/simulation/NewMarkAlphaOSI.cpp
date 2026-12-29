@@ -8,11 +8,10 @@
 #include "NewMarkAlphaOSI.hpp"
 
 #include "BlockVector.hpp"
-#include "FirstOrderR.hpp"
 #include "Interaction.hpp"
 #include "LagrangianLinearTIDS.hpp"
 #include "LagrangianScleronomousR.hpp"
-#include "NewtonEulerR.hpp"
+#include "NewtonImpactNSL.hpp"
 #include "NonSmoothLaw.hpp"  // IWYU pragma: keep
 #include "OneStepNSProblem.hpp"
 #include "SiconosAlgebraAddons.hpp"
@@ -136,7 +135,7 @@ double siconos::integrators::NewMarkAlphaOSI::computeResidu() {
         if (lltids->hasDampingMatrix())
           residuFree += lltids->dampingMatrix() * lltids->velocity_read();
         if (lltids->hasStiffnessMatrix())
-          residuFree += lltids->hasStiffnessMatrix() * lltids->q_read();
+          residuFree += lltids->stiffnessMatrix() * lltids->q_read();
 
       } else  // LagrangianDS
       {
@@ -205,6 +204,20 @@ void siconos::integrators::NewMarkAlphaOSI::computeFreeState() {
 }
 
 //+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+void siconos::integrators::NewMarkAlphaOSI::computeFreeAcceleration(
+    double time, std::shared_ptr<siconos::modeling::DynamicalSystem> ds) {
+  auto& d = static_cast<siconos::modeling::LagrangianDS&>(*ds);
+  auto& free = *(*_dynamicalSystemsGraph->properties(_dynamicalSystemsGraph->descriptor(ds))
+                      .workVectors)[siconos::integrators::NewMarkAlphaOSI::FREE];
+  d.computeTotalForces(d.velocity_read(), d.q_read(), time);
+  if (d.hasTotalForces())
+    free = d.totalForces();
+  else
+    free.setZero();
+  d.init_lu_mass();
+  if (d.LUMass()) free = d.LUMass()->solve(free);
+}
+
 void siconos::integrators::NewMarkAlphaOSI::computeFreeOutput(
     siconos::graphs::InteractionsGraph::VDescriptor& vertex_inter,
     siconos::nonsmooth_formulations::OneStepNSProblem* osnsp) {
@@ -212,114 +225,81 @@ void siconos::integrators::NewMarkAlphaOSI::computeFreeOutput(
       "siconos::integrators::NewMarkAlphaOSI::computeFreeOutput(siconos::graphs::"
       "InteractionsGraph::VDescriptor& vertex_inter, OneStepNSProblem* osnsp)\n");
   auto sim = simulation();
-  auto t = sim->nextTime();
+  const auto t = sim->nextTime();
   auto indexSet = osnsp->simulation()->indexSet(osnsp->indexSetLevel());
   auto inter = indexSet->bundle(vertex_inter);
-
-  auto& workBlockV = *indexSet->properties(vertex_inter).workBlockVectors;
-  // Get the type of relation
-  auto relationType = inter->relation()->getType();
-  auto relationSubType = inter->relation()->getSubType();
-  // Get the set of OSNSPs
-  auto allOSNS = sim->oneStepNSProblems();
-  // get the size of the interaction
-  auto sizeY = inter->nonSmoothLaw()->size();
-  // get pointer to delta q_free of Dynamical Systems concerned with the interaction
-
-  std::shared_ptr<siconos::algebra::BlockVector> q_free;
-  if (relationType == siconos::modeling::RelationType::Lagrangian) {
-    q_free = workBlockV[siconos::integrators::NewMarkAlphaOSI::xfree];
-  }
-  assert(q_free);
-  DEBUG_EXPR(siconos::algebra::print(*q_free););
-  // get pointer to yForNSsolver vector
-
-  auto& osnsp_rhs = *(*indexSet->properties(vertex_inter)
-                           .workVectors)[siconos::integrators::NewMarkAlphaOSI::OSNSP_RHS];
-
-  assert(q_free &&
-         "In siconos::integrators::NewMarkAlphaOSI::computeFreeOutput: pointer q_free has not "
-         "initialized yet");
+  auto& properties = indexSet->properties(vertex_inter);
   assert(inter->relation() &&
          "In siconos::integrators::NewMarkAlphaOSI::computeFreeOutput, relation associated "
          "with the interaction does not exist.");
-  if (relationType == siconos::modeling::RelationType::Lagrangian) {
-    if (relationSubType == siconos::modeling::RelationSubType::RheonomousR) {
-      THROW_EXCEPTION(
-          "siconos::integrators::NewMarkAlphaOSI::computeFreeOutput  not yet implemented "
-          "with "
-          "LagrangianRheonomousR");
-    }
-    DEBUG_EXPR(
-        std::cout << "((*allOSNS)[siconos::simulation::SICONOS_OSNSP_ED_SMOOTH_POS]).get()"
-                  << ((*allOSNS)[siconos::simulation::SICONOS_OSNSP_ED_SMOOTH_POS]).get()
-                  << std::endl;
-        std::cout << "((*allOSNS)[siconos::simulation::SICONOS_OSNSP_ED_SMOOTH_ACC]).get()"
-                  << ((*allOSNS)[siconos::simulation::SICONOS_OSNSP_ED_SMOOTH_ACC]).get()
-                  << std::endl;
-        std::cout << "osnsp" << osnsp << std::endl;);
-    if (relationSubType == siconos::modeling::RelationSubType::ScleronomousR) {
-      auto _SclerR = std::static_pointer_cast<siconos::modeling::LagrangianScleronomousR>(
-          inter->relation());
-      auto C = _SclerR->contactMatrix();
 
-      if (((*allOSNS)[siconos::simulation::SICONOS_OSNSP_ED_SMOOTH_ACC]).get() ==
-          osnsp)  // LCP at acceleration level
-      {
-        siconos::algebra::matrixBlockVector_prod(C, *q_free, osnsp_rhs, true);
-        auto ID = std::make_shared<siconos::algebra::SiconosMatrix>(sizeY, sizeY);
-        ID->setIdentity();
-        _SclerR->computeContactMatrixDotV(t, *inter);
-        osnsp_rhs += *ID * _SclerR->contactMatrixDotV();
-        // y += NonLinearPart
-      } else if (((*allOSNS)[siconos::simulation::SICONOS_OSNSP_ED_SMOOTH_POS]).get() ==
-                 osnsp)  // LCP at position level
-      {
-        // Update Jacobian matrix
-        inter->relation()->computeJach(t, *inter);
-        // compute osnsp_rhs = y_{n,k} + G*q_free
-        if (!handleVelocityConstraints_)  // output at the position level y_{n,k} = g_{n,k}
-        {
-          inter->computeOutput(t, 0);  // Update output of level 0
-          osnsp_rhs = *(inter->y(0));  // g_{n,k}
-        }
-        siconos::algebra::matrixBlockVector_prod(C, *q_free, osnsp_rhs, false);
-      } else if (((*allOSNS)[siconos::simulation::SICONOS_OSNSP_ED_IMPACT]).get() ==
-                 osnsp)  // output at the velocity level y_{n,k} = (h/gamma_prime)*dotg_{n,k}
-      {
-        auto h = sim->nextTime() - sim->startingTime();
-        auto gamma_prime =
-            newmark_[newmark_alpha::names::Gamma] / newmark_[newmark_alpha::names::Beta];
-        inter->computeOutput(t, 1);                        // Update output of level 1
-        osnsp_rhs = (h / gamma_prime) * (*(inter->y(1)));  //(h/gamma_prime)*dotg_{n,k}
-        if (auto forel =
-                std::dynamic_pointer_cast<siconos::modeling::FirstOrderR>(inter->relation())) {
-          auto C = forel->jacobianhOver_state();
-          siconos::algebra::matrixBlockVector_prod(C, *q_free, osnsp_rhs, false);
-        } else if (auto lagr = std::dynamic_pointer_cast<siconos::modeling::LagrangianR>(
-                       inter->relation())) {
-          auto C = lagr->contactMatrix();
-          siconos::algebra::matrixBlockVector_prod(C, *q_free, osnsp_rhs, false);
-        } else if (auto ner = std::dynamic_pointer_cast<siconos::modeling::NewtonEulerR>(
-                       inter->relation())) {
-          auto C = ner->contactMatrix();
-          siconos::algebra::matrixBlockVector_prod(C, *q_free, osnsp_rhs, false);
-        }
-
-      } else {
-        osnsp->display();
-        THROW_EXCEPTION(
-            "siconos::integrators::NewMarkAlphaOSI::computeFreeOutput, this OSNSP does not "
-            "exist");
-      }
-    }  // endif(relationSubType == ScleronomousR)
-
-    DEBUG_EXPR(siconos::algebra::print(osnsp_rhs););
-  } else {
+  const auto relationSubType = inter->relation()->getSubType();
+  const bool isScleronomous =
+      relationSubType == siconos::modeling::RelationSubType::ScleronomousR;
+  if (inter->relation()->getType() != siconos::modeling::RelationType::Lagrangian ||
+      !(isScleronomous || relationSubType == siconos::modeling::RelationSubType::LinearTIR))
     THROW_EXCEPTION(
-        "In siconos::integrators::NewMarkAlphaOSI::computeFreeOutput, this type of relation "
-        "is not yet implemented");
+        "siconos::integrators::NewMarkAlphaOSI::computeFreeOutput: only implemented for "
+        "LagrangianScleronomousR and LagrangianLinearTIR");
+  auto relation = std::static_pointer_cast<siconos::modeling::LagrangianR>(inter->relation());
+
+  auto& osnsp_rhs =
+      *(*properties.workVectors)[siconos::integrators::NewMarkAlphaOSI::OSNSP_RHS];
+  auto& allOSNS = *sim->oneStepNSProblems();
+
+  if (allOSNS[siconos::simulation::SICONOS_OSNSP_ED_IMPACT].get() == osnsp) {
+    // Impact: osnsp_rhs = H v^- + e H v^-, with the matrix H M^{-1} H^T (see
+    // applyInverseIterationMatrix)
+    inter->computeOutput(t, 1);
+    osnsp_rhs = *inter->y(1);
+    if (auto nslaw = std::dynamic_pointer_cast<siconos::modeling::NewtonImpactNSL>(
+            inter->nonSmoothLaw()))
+      osnsp_rhs += nslaw->e() * inter->y_k(osnsp->inputOutputLevel());
+    // MultipleImpactNSL: the restitution is in the solver (as in CvodeOSI)
+  } else {
+    auto q_free = (*properties.workBlockVectors)[siconos::integrators::NewMarkAlphaOSI::xfree];
+    assert(q_free &&
+           "In siconos::integrators::NewMarkAlphaOSI::computeFreeOutput: pointer q_free has "
+           "not been initialized yet");
+    if (allOSNS[siconos::simulation::SICONOS_OSNSP_ED_SMOOTH_ACC].get() == osnsp) {
+      // Acceleration level: osnsp_rhs = H M^{-1} F(t, q, v) + (dH/dt) v.
+      // The FREE vectors hold the increment of q of the Newton loop: replace it by the free
+      // acceleration (computeFreeState computes it again at each iteration of the loop).
+      computeFreeAcceleration(t, properties.source);
+      if (properties.target != properties.source)
+        computeFreeAcceleration(t, properties.target);
+      siconos::algebra::matrixBlockVector_prod(relation->contactMatrix(), *q_free, osnsp_rhs,
+                                               true);
+      if (isScleronomous) {
+        auto& scleronomous =
+            static_cast<siconos::modeling::LagrangianScleronomousR&>(*relation);
+        scleronomous.computeContactMatrixDotV(t, *inter);
+        osnsp_rhs += scleronomous.contactMatrixDotV();
+      }
+    } else if (allOSNS[siconos::simulation::SICONOS_OSNSP_ED_SMOOTH_POS].get() == osnsp) {
+      // Newton loop: osnsp_rhs = g_{n,k} + H q_free, or, with the constraints at the velocity
+      // level, (h / gamma') dg/dt_{n,k} + H q_free
+      relation->computeJach(t, *inter);
+      if (!handleVelocityConstraints_) {
+        inter->computeOutput(t, 0);
+        osnsp_rhs = *inter->y(0);
+      } else {
+        const auto h = sim->nextTime() - sim->startingTime();
+        const auto gamma_prime =
+            newmark_[newmark_alpha::names::Gamma] / newmark_[newmark_alpha::names::Beta];
+        inter->computeOutput(t, 1);
+        osnsp_rhs = (h / gamma_prime) * *inter->y(1);
+      }
+      siconos::algebra::matrixBlockVector_prod(relation->contactMatrix(), *q_free, osnsp_rhs,
+                                               false);
+    } else {
+      osnsp->display();
+      THROW_EXCEPTION(
+          "siconos::integrators::NewMarkAlphaOSI::computeFreeOutput, this OSNSP does not "
+          "exist");
+    }
   }
+  DEBUG_EXPR(siconos::algebra::print(osnsp_rhs););
   DEBUG_END(
       "siconos::integrators::NewMarkAlphaOSI::computeFreeOutput(siconos::graphs::"
       "InteractionsGraph::VDescriptor& vertex_inter, OneStepNSProblem* osnsp)\n");
@@ -535,6 +515,9 @@ void siconos::integrators::NewMarkAlphaOSI::prediction() {
           *ds_work_vectors[siconos::integrators::NewMarkAlphaOSI::ACCE_LIKE];
       // Save the acceleration before the prediction
       acce_like = d->acceleration_read();
+      // and for the dense output, which needs ddotq_n
+      *ds_work_vectors[siconos::integrators::NewMarkAlphaOSI::ACCE_MEMORY] =
+          d->acceleration_read();
 
       DEBUG_PRINT("Before prediction :\n")
       DEBUG_EXPR(siconos::algebra::print(*d->q()););
@@ -883,9 +866,21 @@ void siconos::integrators::NewMarkAlphaOSI::applyInverseIterationMatrix(
     THROW_EXCEPTION(
         "siconos::integrators::NewMarkAlphaOSI::applyInverseIterationMatrix is implemented "
         "only for LagrangianDS systems.");
-  auto allOSNS = simulation()->oneStepNSProblems();
-  auto is_acceleration_level =
-      (*allOSNS)[siconos::simulation::SICONOS_OSNSP_ED_SMOOTH_ACC].get() == &osnsp;
-  auto lu = is_acceleration_level ? lds->LUMass() : LUiterationMatrix(ds);
+  // Problem at the acceleration level, or impact, M (v^+ - v^-) = p: mass matrix
+  auto& allOSNS = *simulation()->oneStepNSProblems();
+  const bool use_mass =
+      allOSNS[siconos::simulation::SICONOS_OSNSP_ED_SMOOTH_ACC].get() == &osnsp ||
+      allOSNS[siconos::simulation::SICONOS_OSNSP_ED_IMPACT].get() == &osnsp;
+  auto lu = use_mass ? lds->LUMass() : LUiterationMatrix(ds);
   if (lu) X = lu->solve(X);  // else identity mass
+}
+
+bool siconos::integrators::NewMarkAlphaOSI::hasConstantIterationMatrix(
+    const siconos::modeling::DynamicalSystem& ds) const {
+  return ds.isLinear();
+}
+
+void siconos::integrators::NewMarkAlphaOSI::recomputeIterationMatrix(
+    double time, std::shared_ptr<siconos::modeling::DynamicalSystem> ds) {
+  initializeIterationMatrix(time, ds);
 }

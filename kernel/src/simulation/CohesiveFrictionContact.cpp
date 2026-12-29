@@ -189,13 +189,13 @@ void CohesiveFrictionContact::updateCoefficients() {
     if (nslaw) {
       auto c_n_val = nslaw->cohesion(inter)[0];
       if (_scaling_as_percussion) {
-        _c_n->push_back(c_n_val * simulation()->currentTimeStep());
+        _c_n->push_back(c_n_val * simulation()->integrationTimeStep());
       } else {
         _c_n->push_back(c_n_val);
       }
       auto c_t_val = nslaw->cohesion(inter)[1];
       if (_scaling_as_percussion) {
-        _c_t->push_back(c_t_val * simulation()->currentTimeStep());
+        _c_t->push_back(c_t_val * simulation()->integrationTimeStep());
       } else {
         _c_t->push_back(c_t_val);
       }
@@ -446,7 +446,7 @@ void CohesiveFrictionContact::postCompute() {
     // Copy _z values, starting from index pos + _sizeOutput_cohesion into lambda[0].
     if (_scaling_as_percussion) {
       lambda->segment(0, lambda->size()) =
-          _z->segment(pos + _sizeOutput, lambda->size()) / simulation()->currentTimeStep();
+          _z->segment(pos + _sizeOutput, lambda->size()) / simulation()->integrationTimeStep();
     } else {
       lambda->segment(0, lambda->size()) = _z->segment(pos + _sizeOutput, lambda->size());
     }

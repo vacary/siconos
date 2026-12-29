@@ -27,6 +27,12 @@ namespace siconos::integrators {
 */
 class MoreauJeanBilbaoOSI : public OneStepIntegrator {
  protected:
+  /** W of ds is constant for a constant step: all the systems (linear, diagonal)
+   */
+  bool hasConstantIterationMatrix(const siconos::modeling::DynamicalSystem& ds) const override;
+  void recomputeIterationMatrix(
+      double time, std::shared_ptr<siconos::modeling::DynamicalSystem> ds) override;
+
   ACCEPT_SERIALIZATION(MoreauJeanBilbaoOSI);
 
   /** nslaw effects */

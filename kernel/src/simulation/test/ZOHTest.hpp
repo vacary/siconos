@@ -35,6 +35,7 @@ class ZOHTest : public CppUnit::TestFixture {
   CPPUNIT_TEST(testMatrixIntegration2);
   CPPUNIT_TEST(testMatrixIntegration3);
   CPPUNIT_TEST(testMatrixIntegration4);
+  CPPUNIT_TEST(testVariableStep);
 
   CPPUNIT_TEST_SUITE_END();
 
@@ -46,6 +47,7 @@ class ZOHTest : public CppUnit::TestFixture {
   void testMatrixIntegration2();
   void testMatrixIntegration3();
   void testMatrixIntegration4();
+  void testVariableStep();
   // Members
 
   unsigned int _n{2};

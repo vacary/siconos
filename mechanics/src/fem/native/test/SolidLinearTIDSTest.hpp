@@ -49,7 +49,8 @@ class SolidLinearTIDSTest : public CppUnit::TestFixture {
   void testLumpedMass();
   void testVonMisesTension();
   // uniaxial tension with C dense or stored as a column block: final stresses
-  Eigen::VectorXd vonMisesTension(bool column_block);
+  // `steps`: lengths of the time steps
+  Eigen::VectorXd vonMisesTension(bool column_block, const std::vector<double>& steps);
   void testDruckerPragerLaw();
   void testNodeRigidEdgeRelation();
   void testRigidEdgeContactDetection();

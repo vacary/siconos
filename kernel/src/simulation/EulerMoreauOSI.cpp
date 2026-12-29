@@ -1171,3 +1171,13 @@ double siconos::integrators::EulerMoreauOSI::discretizeInputBlock(
   computeKhat(inter, B, *interProp.workMatrices, h);
   return h;
 }
+
+bool siconos::integrators::EulerMoreauOSI::hasConstantIterationMatrix(
+    const siconos::modeling::DynamicalSystem&) const {
+  return true;
+}
+
+void siconos::integrators::EulerMoreauOSI::recomputeIterationMatrix(
+    double time, std::shared_ptr<siconos::modeling::DynamicalSystem> ds) {
+  initializeIterationMatrix(time, ds);
+}

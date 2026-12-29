@@ -9,7 +9,9 @@
 
 #include <cmath>
 #include <iostream>
+#include <memory>
 #include <string>
+#include <vector>
 
 #include "EventsManager.hpp"
 #include "SiconosMatrix.hpp"
@@ -387,4 +389,51 @@ void ZOHTest::testMatrixIntegration4() {
   CPPUNIT_ASSERT_EQUAL_MESSAGE(
       "testMatrixExp4 : ", compareRelay("testMatrixIntegration4", dataPlot, dataPlotRef, _tol),
       true);
+}
+
+void ZOHTest::testVariableStep() {
+  // x' = -x, x(0) = 1: the scheme is exact, x = exp(-t). The matrices are computed by
+  // a MatrixIntegrator which holds a copy of the time discretisation.
+  *_A = -siconos::algebra::SiconosMatrix::Identity(_n, _n);
+  _x0->setOnes();
+  const std::vector<double> tk{0., 0.1, 0.3, 0.35, 0.6, 0.7, 0.8, 0.9};
+  _DS =
+      std::make_shared<siconos::modeling::FirstOrderLinearDS>(*_x0, siconos::algebra::copy_t);
+  _DS->setConstantA(*_A, siconos::algebra::copy_t);
+  _TD = std::make_shared<siconos::simulation::TimeDiscretisation>(tk);
+  {
+    std::unique_ptr<siconos::simulation::TimeDiscretisation> copy;
+    {
+      siconos::simulation::TimeDiscretisation original{tk};
+      copy = std::make_unique<siconos::simulation::TimeDiscretisation>(original);
+    }
+    CPPUNIT_ASSERT(!copy->hConst());
+    CPPUNIT_ASSERT_EQUAL(tk[2] - tk[1], copy->timeStep(1));
+    CPPUNIT_ASSERT_EQUAL(tk[4], copy->getTk(4));
+  }
+  // then x' = -x + b with a constant b = (3, 3): x = 3 - 2 exp(-t)
+  siconos::algebra::SiconosVector b = siconos::algebra::SiconosVector::Constant(_n, 3.);
+  for (bool withb : {false, true}) {
+    if (withb) {
+      _DS = std::make_shared<siconos::modeling::FirstOrderLinearDS>(*_x0,
+                                                                    siconos::algebra::copy_t);
+      _DS->setConstantA(*_A, siconos::algebra::copy_t);
+      _DS->setConstantbVector(b, siconos::algebra::copy_t);
+    }
+    _model = std::make_shared<siconos::modeling::NonSmoothDynamicalSystem>(_t0, 0.6);
+    _sim = std::make_shared<siconos::simulation::TimeStepping>(_model, _TD, 0);
+    _ZOH = std::make_shared<siconos::integrators::ZeroOrderHoldOSI>();
+    _model->insertDynamicalSystem(_DS);
+    _sim->associate(_ZOH, _DS);
+    double error = 0.;
+    for (int k = 0; k < 4; ++k) {
+      _sim->computeOneStep();
+      const double exact = withb ? 3. - 2. * std::exp(-tk[k + 1]) : std::exp(-tk[k + 1]);
+      error = std::max(error, std::abs(_DS->x_read()(0) - exact));
+      _sim->nextStep();
+    }
+    std::cout << "------- ZOH, variable time step" << (withb ? ", constant b" : "")
+              << ": error = " << error << " -------" << std::endl;
+    CPPUNIT_ASSERT_MESSAGE("testVariableStep", error < 1e-10);
+  }
 }

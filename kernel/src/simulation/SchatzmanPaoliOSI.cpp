@@ -687,3 +687,15 @@ void siconos::integrators::SchatzmanPaoliOSI::display() const {
   }
   std::cout << "================================\n";
 }
+
+bool siconos::integrators::SchatzmanPaoliOSI::hasConstantIterationMatrix(
+    const siconos::modeling::DynamicalSystem&) const {
+  return true;
+}
+
+void siconos::integrators::SchatzmanPaoliOSI::recomputeIterationMatrix(
+    double, std::shared_ptr<siconos::modeling::DynamicalSystem>) {
+  THROW_EXCEPTION(
+      "SchatzmanPaoliOSI: the time step has changed. This two-step scheme is written for a "
+      "constant time step (q_{k+1} - 2 q_k + q_{k-1}).");
+}

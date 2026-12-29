@@ -63,6 +63,12 @@ void computeIterationMatrix_Lagrangian(
  */
 class NewMarkAlphaOSI : public OneStepIntegrator {
  protected:
+  /** W of ds is constant for a constant step: linear systems
+   */
+  bool hasConstantIterationMatrix(const siconos::modeling::DynamicalSystem& ds) const override;
+  void recomputeIterationMatrix(
+      double time, std::shared_ptr<siconos::modeling::DynamicalSystem> ds) override;
+
   ACCEPT_SERIALIZATION(NewMarkAlphaOSI);
   /** Parameters of the numerical scheme:  beta, gamma, alpha_m, alpha_f */
   std::array<double, 4> newmark_{};  // all 0. by default.
@@ -75,6 +81,13 @@ class NewMarkAlphaOSI : public OneStepIntegrator {
    *  false: constraints at the position are handled
    */
   bool handleVelocityConstraints_{false};
+
+  /** compute \f$ M^{-1} F(t, q, v) \f$ in the work vector FREE of a dynamical system
+   *  \param time the time
+   *  \param ds the dynamical system (LagrangianDS)
+   */
+  void computeFreeAcceleration(double time,
+                               std::shared_ptr<siconos::modeling::DynamicalSystem> ds);
 
  public:
   enum NewMarkAlphaOSI_ds_workVector_id {
@@ -205,9 +218,19 @@ class NewMarkAlphaOSI : public OneStepIntegrator {
   /** compute the free state of the discretized dynamical system */
   void computeFreeState() override;
 
-  /** integrates the Interaction linked to this integrator, without taking
-   * non-smooth effects into account \param vertex_inter of the interaction
-   * graph \param osnsp pointer to OneStepNSProblem
+  /** right-hand side of the nonsmooth problem osnsp for one interaction (relations
+   * LagrangianScleronomousR and LagrangianLinearTIR, an exception for the others):
+   *
+   *  - impact (matrix \f$ H M^{-1} H^T \f$): \f$ (1 + e) H v^- \f$ for NewtonImpactNSL,
+   *    \f$ H v^- \f$ for MultipleImpactNSL;
+   *  - acceleration level (matrix \f$ H M^{-1} H^T \f$):
+   *    \f$ H M^{-1} F(t, q, v) + \dot H v \f$;
+   *  - position level, in the Newton loop (matrix \f$ H W^{-1} H^T \f$):
+   *    \f$ g + H \Delta q_{free} \f$, or \f$ (h / \gamma') \dot g + H \Delta q_{free} \f$
+   *    if the constraints are written at the velocity level.
+   *
+   *  \param vertex_inter vertex of the interaction in the index set of osnsp
+   *  \param osnsp the nonsmooth problem
    */
   void computeFreeOutput(siconos::graphs::InteractionsGraph::VDescriptor& vertex_inter,
                          siconos::nonsmooth_formulations::OneStepNSProblem* osnsp) override;

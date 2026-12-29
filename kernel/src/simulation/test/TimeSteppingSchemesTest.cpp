@@ -7,11 +7,13 @@
 
 #include "TimeSteppingSchemesTest.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <deque>
 #include <filesystem>
 #include <functional>
+#include <numbers>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -188,9 +190,9 @@ enum class Scheme {
 /* Time stepping with one LCP (or MLCP if `mixed`) at the velocity level, and the
    position-level problem of the projection schemes. */
 /* `tune`, if given, configures the velocity-level problem (storage, assembly). */
-void setupSimulation(Case& c, Scheme scheme, double h, double theta = 0.5, bool mixed = false,
+void setupSimulation(Case& c, Scheme scheme, std::shared_ptr<TimeDiscretisation> td,
+                     double theta = 0.5, bool mixed = false,
                      std::function<void(osns::LinearOSNS&)> tune = nullptr) {
-  auto td = std::make_shared<TimeDiscretisation>(c.nsds->t0(), h);
   auto velocity_problem = [&]() -> std::shared_ptr<osns::OneStepNSProblem> {
     std::shared_ptr<osns::LinearOSNS> pb;
     if (mixed) {
@@ -261,6 +263,12 @@ void setupSimulation(Case& c, Scheme scheme, double h, double theta = 0.5, bool 
     ts->setNewtonTolerance(1e-12);
     ts->setNewtonMaxIteration(50);
   }
+}
+
+void setupSimulation(Case& c, Scheme scheme, double h, double theta = 0.5, bool mixed = false,
+                     std::function<void(osns::LinearOSNS&)> tune = nullptr) {
+  setupSimulation(c, scheme, std::make_shared<TimeDiscretisation>(c.nsds->t0(), h), theta,
+                  mixed, tune);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1092,9 +1100,9 @@ Case stack(bool friction) {
 }
 
 /* Time stepping with a (global) frictional contact problem, solved to convergence. */
-void setupFrictionSimulation(Case& c, int dim, bool global, double h, double theta = 0.5,
+void setupFrictionSimulation(Case& c, int dim, bool global,
+                             std::shared_ptr<TimeDiscretisation> td, double theta = 0.5,
                              std::function<void(osns::LinearOSNS&)> tune = nullptr) {
-  auto td = std::make_shared<TimeDiscretisation>(c.nsds->t0(), h);
   std::shared_ptr<osns::OneStepNSProblem> pb;
   std::shared_ptr<integ::OneStepIntegrator> osi;
   if (global) {
@@ -1198,6 +1206,222 @@ double spinningSphereError(int dim, bool global) {
     err = std::max(err, vel.head<5>().lpNorm<Eigen::Infinity>());
   }
   return err;
+}
+
+void setupFrictionSimulation(Case& c, int dim, bool global, double h, double theta = 0.5,
+                             std::function<void(osns::LinearOSNS&)> tune = nullptr) {
+  setupFrictionSimulation(c, dim, global,
+                          std::make_shared<TimeDiscretisation>(c.nsds->t0(), h), theta, tune);
+}
+
+/* RLC circuit with an ideal diode (complementarity), as in CircuitRLCD of the tutorials. */
+Case circuit() {
+  Case c;
+  c.nsds = std::make_shared<NonSmoothDynamicalSystem>(0.0, 5e-3);
+  const double L = 1e-2, C = 1e-6, R = 1e3;
+  SiconosVector x0{2};
+  x0 << 10.0, 0.0;
+  auto ds = std::make_shared<mod::FirstOrderLinearDS>(x0, siconos::algebra::copy_t);
+  auto& A = c.matrices.emplace_back(2, 2);
+  A << 0.0, -1.0 / C, 1.0 / L, 0.0;
+  ds->setConstantA(A, siconos::algebra::alias_t);
+  c.nsds->insertDynamicalSystem(ds);
+  c.dss.push_back(ds);
+  auto& Cm = c.matrices.emplace_back(1, 2);
+  Cm << -1.0, 0.0;
+  auto& Bm = c.matrices.emplace_back(2, 1);
+  Bm << -1.0 / C, 0.0;
+  auto& Dm = c.matrices.emplace_back(1, 1);
+  Dm << R;
+  auto r = std::make_shared<mod::FirstOrderLinearTIR>(Cm, Bm);
+  r->setConstantD(Dm);
+  auto inter =
+      std::make_shared<Interaction>(std::make_shared<mod::ComplementarityConditionNSL>(1), r);
+  c.nsds->link(inter, ds);
+  c.interactions.push_back(inter);
+  c.lambda_level = 0;
+  return c;
+}
+
+// ---------------------------------------------------------------------------------------
+// Variable time step
+// ---------------------------------------------------------------------------------------
+
+/* Lengths of the steps: h, then 2h, then h/2, then h again. */
+std::vector<double> phases(double h) { return {h, 2 * h, 0.5 * h, h}; }
+
+/* Instants for n steps of each length, and two more: the events manager looks ahead. */
+std::vector<double> instants(const std::vector<double>& steps, int n) {
+  std::vector<double> tk{0.0};
+  for (double h : steps)
+    for (int i = 0; i < n; ++i) tk.push_back(tk.back() + h);
+  for (int i = 0; i < 2; ++i) tk.push_back(tk.back() + steps.back());
+  return tk;
+}
+
+SiconosVector state(Case& c) {
+  auto row = record(c);
+  // without the time
+  return Eigen::Map<SiconosVector>(row.data() + 1, static_cast<Eigen::Index>(row.size()) - 1);
+}
+
+/* A one-step scheme with steps of variable length must give the same trajectory as a sequence
+   of simulations with a constant step, each one starting from the final state of the previous
+   one. `build(td, x)` returns the case with the discretisation td, and the initial state x of
+   the dynamical system (empty: the default one). */
+void checkVariableStep(const std::string& name, double h, int n,
+                       const std::function<Case(std::shared_ptr<TimeDiscretisation>,
+                                                const SiconosVector&)>& build,
+                       double tol = 1e-10) {
+  const auto steps = phases(h);
+  auto variable =
+      build(std::make_shared<TimeDiscretisation>(instants(steps, n)), SiconosVector{});
+  SiconosVector x;
+  double error = 0.0, scale = 1.0;
+  for (double hp : steps) {
+    auto constant = build(std::make_shared<TimeDiscretisation>(0.0, hp), x);
+    for (int k = 0; k < n; ++k) {
+      SiconosVector states[2];
+      int i = 0;
+      for (Case* c : {&variable, &constant}) {
+        c->simulation->advanceToEvent();
+        states[i++] = state(*c);
+        c->simulation->processEvents();
+      }
+      error = std::max(error, (states[0] - states[1]).cwiseAbs().maxCoeff());
+      scale = std::max(scale, states[1].cwiseAbs().maxCoeff());
+    }
+    auto ds = constant.dss[0];
+    if (auto sods = std::dynamic_pointer_cast<mod::SecondOrderDS>(ds)) {
+      x.resize(sods->q_read().size() + sods->velocity_read().size());
+      x << sods->q_read(), sods->velocity_read();
+    } else {
+      x = std::dynamic_pointer_cast<mod::FirstOrderNonLinearDS>(ds)->x_read();
+    }
+  }
+  std::cout << "\n  " << name << ": variable step, relative difference " << error / scale;
+  CPPUNIT_ASSERT_MESSAGE(name + ": variable time step", error <= tol * scale);
+}
+
+void setInitialState(Case& c, const SiconosVector& x) {
+  if (x.size() == 0) return;
+  auto n = x.size() / 2;
+  SiconosVector q = x.head(n), v = x.tail(n);
+  if (auto ds = std::dynamic_pointer_cast<mod::LagrangianDS>(c.dss[0])) {
+    ds->reset_q0(q);
+    ds->reset_velocity0(v);
+  } else if (auto sds = std::dynamic_pointer_cast<mod::LagrangianSparseDS>(c.dss[0])) {
+    sds->reset_q0(q);
+    sds->reset_velocity0(v);
+  } else {
+    CPPUNIT_FAIL("setInitialState: unexpected type of system");
+  }
+  c.dss[0]->resetToInitialState();
+}
+
+/* Two systems of two masses, each mass with its spring, damper and force; an obstacle for a
+   mass of the first system, and a contact between the two systems. All the operators are
+   diagonal: LagrangianLinearDiagonalDS, or LagrangianLinearTIDS with the same matrices. */
+Case diagonalSystems(bool diagonal) {
+  Case c;
+  c.nsds = std::make_shared<NonSmoothDynamicalSystem>(0.0, 1.0);
+  for (int i = 0; i < 2; ++i) {
+    SiconosVector q{2}, v{2}, m{2}, k{2}, d{2}, f{2};
+    q << 0.5 - i, 0.3;
+    v << -i, 1.0;
+    m << 2.0 + i, 0.5;
+    k << 100.0, 400.0;
+    d << 0.4, 0.1;
+    f << 1.0, -3.0;
+    std::shared_ptr<mod::LagrangianDS> ds;
+    if (diagonal) {
+      auto lds =
+          std::make_shared<mod::LagrangianLinearDiagonalDS>(q, v, k, siconos::algebra::copy_t);
+      lds->setMassMatrix(m, siconos::algebra::copy_t);
+      lds->setDampingMatrix(d, siconos::algebra::copy_t);
+      lds->setConstantFext(f, siconos::algebra::copy_t);
+      ds = lds;
+    } else {
+      SiconosDenseMatrix M = m.asDiagonal(), K = k.asDiagonal(), D = d.asDiagonal();
+      auto lds =
+          std::make_shared<mod::LagrangianLinearTIDS>(q, v, M, siconos::algebra::copy_t);
+      lds->setStiffnessMatrix(K, siconos::algebra::copy_t);
+      lds->setDampingMatrix(D, siconos::algebra::copy_t);
+      lds->setConstantFext(f, siconos::algebra::copy_t);
+      ds = lds;
+    }
+    c.nsds->insertDynamicalSystem(ds);
+    c.dss.push_back(ds);
+  }
+  for (bool obstacle : {true, false}) {
+    // obstacle: y = q1_1 + 0.2; contact between the systems: y = q1_0 - q2_0
+    auto& H = c.matrices.emplace_back(1, obstacle ? 2 : 4);
+    H.setZero();
+    H(0, obstacle ? 1 : 0) = 1.0;
+    if (!obstacle) H(0, 2) = -1.0;
+    auto& b = c.vectors.emplace_back(1);
+    b << (obstacle ? 0.2 : 0.0);
+    auto inter =
+        std::make_shared<Interaction>(std::make_shared<mod::NewtonImpactNSL>(0.7),
+                                      std::make_shared<mod::LagrangianLinearTIR>(H, b));
+    if (obstacle)
+      c.nsds->link(inter, c.dss[0]);
+    else
+      c.nsds->link(inter, c.dss[0], c.dss[1]);
+    c.interactions.push_back(inter);
+  }
+  return c;
+}
+
+/* Point mass above an obstacle, y = q >= 0, restitution e, with an EventDriven simulation and
+   NewMarkAlphaOSI. Mass m, stiffness k, force f, initial position 1 without velocity. The
+   relation is linear (LagrangianLinearTIR) or not (LagrangianScleronomousR). */
+Case massOnObstacle(double m, double k, double f, double e, bool linear, double T, int n,
+                    bool velocityConstraints) {
+  Case c;
+  c.nsds = std::make_shared<NonSmoothDynamicalSystem>(0.0, T);
+  SiconosVector q{1}, v{1}, force{1};
+  q << 1.0;
+  v << 0.0;
+  force << f;
+  SiconosDenseMatrix M = SiconosDenseMatrix::Constant(1, 1, m);
+  SiconosDenseMatrix K = SiconosDenseMatrix::Constant(1, 1, k);
+  auto ds = std::make_shared<mod::LagrangianLinearTIDS>(q, v, M, siconos::algebra::copy_t);
+  if (k > 0.0) ds->setStiffnessMatrix(K, siconos::algebra::copy_t);
+  ds->setConstantFext(force, siconos::algebra::copy_t);
+  c.nsds->insertDynamicalSystem(ds);
+  c.dss.push_back(ds);
+  std::shared_ptr<mod::LagrangianR> relation;
+  if (linear) {
+    auto& H = c.matrices.emplace_back(1, 1);
+    H << 1.0;
+    relation = std::make_shared<mod::LagrangianLinearTIR>(H);
+  } else {
+    auto r = std::make_shared<mod::LagrangianScleronomousR>();
+    r->setComputehFunction([](const siconos::algebra::BlockVector& x,
+                              Eigen::Ref<SiconosVector> y) { y(0) = x(0); });
+    r->setComputeContactMatrixFunction(
+        [](const siconos::algebra::BlockVector&,
+           Eigen::Ref<siconos::algebra::MapType> result) { result(0, 0) = 1.0; });
+    r->setComputeContactMatrixDotFunction(
+        [](const siconos::algebra::BlockVector&, const siconos::algebra::BlockVector&,
+           Eigen::Ref<siconos::algebra::MapType> result) { result.setZero(); });
+    relation = r;
+  }
+  auto inter =
+      std::make_shared<Interaction>(std::make_shared<mod::NewtonImpactNSL>(e), relation);
+  c.nsds->link(inter, ds);
+  c.interactions.push_back(inter);
+  auto s = std::make_shared<sim::EventDriven>(
+      c.nsds, std::make_shared<TimeDiscretisation>(0.0, T / n));
+  s->insertIntegrator(std::make_shared<integ::NewMarkAlphaOSI>(0.8, velocityConstraints));
+  for (auto level : {sim::SICONOS_OSNSP_ED_IMPACT, sim::SICONOS_OSNSP_ED_SMOOTH_ACC,
+                     sim::SICONOS_OSNSP_ED_SMOOTH_POS})
+    s->insertNonSmoothProblem(std::make_shared<osns::LCP>(), level);
+  s->setToleranceED(1e-9);
+  ds->initRhs(0.0);
+  c.simulation = s;
+  return c;
 }
 
 }  // namespace
@@ -1547,34 +1771,10 @@ void TimeSteppingSchemesTest::circuitRLCDEulerMoreauResiduals() {
 }
 
 void TimeSteppingSchemesTest::circuitRLCD(bool residuals) {
-  // RLC circuit with an ideal diode (complementarity), as in CircuitRLCD of the tutorials
-  Case c;
-  c.nsds = std::make_shared<NonSmoothDynamicalSystem>(0.0, 5e-3);
-  const double L = 1e-2, C = 1e-6, R = 1e3;
-  SiconosVector x0{2};
-  x0 << 10.0, 0.0;
-  auto ds = std::make_shared<mod::FirstOrderLinearDS>(x0, siconos::algebra::copy_t);
-  auto& A = c.matrices.emplace_back(2, 2);
-  A << 0.0, -1.0 / C, 1.0 / L, 0.0;
-  ds->setConstantA(A, siconos::algebra::alias_t);
-  c.nsds->insertDynamicalSystem(ds);
-  c.dss.push_back(ds);
-  auto& Cm = c.matrices.emplace_back(1, 2);
-  Cm << -1.0, 0.0;
-  auto& Bm = c.matrices.emplace_back(2, 1);
-  Bm << -1.0 / C, 0.0;
-  auto& Dm = c.matrices.emplace_back(1, 1);
-  Dm << R;
-  auto r = std::make_shared<mod::FirstOrderLinearTIR>(Cm, Bm);
-  r->setConstantD(Dm);
-  auto inter =
-      std::make_shared<Interaction>(std::make_shared<mod::ComplementarityConditionNSL>(1), r);
-  c.nsds->link(inter, ds);
-  c.interactions.push_back(inter);
+  auto c = circuit();
   auto td = std::make_shared<TimeDiscretisation>(0.0, 1e-5);
   c.simulation = std::make_shared<sim::TimeStepping>(
       c.nsds, td, std::make_shared<integ::EulerMoreauOSI>(0.5), std::make_shared<osns::LCP>());
-  c.lambda_level = 0;
   std::string name = residuals ? "circuitRLCDEulerMoreauResiduals" : "circuitRLCDEulerMoreau";
   if (residuals) {
     auto ts = std::static_pointer_cast<sim::TimeStepping>(c.simulation);
@@ -1939,4 +2139,214 @@ void TimeSteppingSchemesTest::compliantContactMoreauJean() {
   samples.col(2).swap(samples.col(3));
   CPPUNIT_ASSERT_MESSAGE("no contact", ref.rightCols(1).maxCoeff() > 0.0);
   compare("compliantContactTwoSystems", samples, ref);
+}
+
+void TimeSteppingSchemesTest::variableStepSecondOrder() {
+  // All the integrators which keep W from one step to the next, with each storage of the
+  // matrices, impacts, friction and boundary conditions.
+  using Td = std::shared_ptr<TimeDiscretisation>;
+  for (bool dense : {true, false})
+    for (bool clamped : {false, true})
+      checkVariableStep(std::string("springChain ") + (dense ? "dense" : "sparse") +
+                            (clamped ? ", clamped" : ""),
+                        2e-3, 60, [=](Td td, const SiconosVector& x) {
+                          auto c = springChain(clamped, dense);
+                          setInitialState(c, x);
+                          setupSimulation(c, Scheme::moreau_jean, td);
+                          return c;
+                        });
+  for (bool sparse : {false, true})
+    for (bool global : {false, true})
+      checkVariableStep(std::string("frictionOscillator ") + (sparse ? "sparse" : "dense") +
+                            (global ? ", MoreauJeanGOSI" : ", MoreauJeanOSI"),
+                        5e-3, 40, [=](Td td, const SiconosVector& x) {
+                          auto c = frictionOscillator(sparse);
+                          setInitialState(c, x);
+                          setupFrictionSimulation(c, 3, global, td);
+                          return c;
+                        });
+  checkVariableStep("oscillators, MoreauJeanBilbaoOSI", 2e-3, 80,
+                    [](Td td, const SiconosVector& x) {
+                      auto c = oscillators();
+                      setInitialState(c, x);
+                      c.simulation = std::make_shared<sim::TimeStepping>(
+                          c.nsds, td, std::make_shared<integ::MoreauJeanBilbaoOSI>(),
+                          std::make_shared<osns::LCP>());
+                      return c;
+                    });
+  checkVariableStep("oscillators, MoreauJeanOSI", 2e-3, 80, [](Td td, const SiconosVector& x) {
+    auto c = oscillators();
+    setInitialState(c, x);
+    setupSimulation(c, Scheme::moreau_jean, td);
+    return c;
+  });
+  // the problem at the position level is updated only when W or the index sets change
+  checkVariableStep("springChain, direct projection", 2e-3, 60,
+                    [](Td td, const SiconosVector& x) {
+                      auto c = springChain(false, true);
+                      setInitialState(c, x);
+                      setupSimulation(c, Scheme::direct_projection, td);
+                      return c;
+                    });
+}
+
+void TimeSteppingSchemesTest::variableStepEulerMoreau() {
+  checkVariableStep("circuitRLCD", 1e-5, 100,
+                    [](std::shared_ptr<TimeDiscretisation> td, const SiconosVector& x) {
+                      auto c = circuit();
+                      if (x.size() > 0) {
+                        c.dss[0]->setX0(x, siconos::algebra::copy_t);
+                        c.dss[0]->resetToInitialState();
+                      }
+                      c.simulation = std::make_shared<sim::TimeStepping>(
+                          c.nsds, td, std::make_shared<integ::EulerMoreauOSI>(0.5),
+                          std::make_shared<osns::LCP>());
+                      return c;
+                    });
+}
+
+void TimeSteppingSchemesTest::variableStepSchatzmanPaoliThrows() {
+  // two-step scheme written for a constant step: an exception, not a wrong result
+  auto c = springChain(false, true);
+  setupSimulation(c, Scheme::schatzman_paoli,
+                  std::make_shared<TimeDiscretisation>(instants({2e-3, 1e-3}, 3)));
+  for (int k = 0; k < 3; ++k) {
+    c.simulation->advanceToEvent();
+    c.simulation->processEvents();
+  }
+  CPPUNIT_ASSERT_THROW(c.simulation->advanceToEvent(), siconos::exception);
+}
+
+void TimeSteppingSchemesTest::variableStepNewMarkAlpha() {
+  // Unit mass and spring, q(t) = cos(t), with an EventDriven simulation without contact. The
+  // steps are 3 h / 2 and h / 2 alternately: with the W of the first step, the Newton loop
+  // diverges at the second one.
+  const double T = 10.0;
+  auto error = [&](bool uneven, int n) {
+    auto nsds = std::make_shared<NonSmoothDynamicalSystem>(0.0, T);
+    SiconosVector q{1}, v{1};
+    q << 1.0;
+    v << 0.0;
+    SiconosDenseMatrix M = SiconosDenseMatrix::Identity(1, 1);
+    auto ds = std::make_shared<mod::LagrangianLinearTIDS>(q, v, M, siconos::algebra::copy_t);
+    ds->setStiffnessMatrix(M, siconos::algebra::copy_t);
+    nsds->insertDynamicalSystem(ds);
+    std::vector<double> tk{0.0};
+    for (int k = 0; k < n + 2; ++k)
+      tk.push_back(tk.back() + T / n * (uneven ? (k % 2 ? 0.5 : 1.5) : 1.0));
+    auto s =
+        std::make_shared<sim::EventDriven>(nsds, std::make_shared<TimeDiscretisation>(tk));
+    s->insertIntegrator(std::make_shared<integ::NewMarkAlphaOSI>(0.8, false));
+    for (auto level : {sim::SICONOS_OSNSP_ED_IMPACT, sim::SICONOS_OSNSP_ED_SMOOTH_ACC,
+                       sim::SICONOS_OSNSP_ED_SMOOTH_POS})
+      s->insertNonSmoothProblem(std::make_shared<osns::LCP>(), level);
+    ds->initRhs(0.0);
+    double err = 0.0;
+    for (int k = 0; k < n; ++k) {
+      s->advanceToEvent();
+      s->processEvents();
+      const double e = std::abs(ds->q_read()(0) - std::cos(s->startingTime()));
+      if (!std::isfinite(e)) return e;
+      err = std::max(err, e);
+    }
+    return err;
+  };
+  const double constant = error(false, 200), uneven = error(true, 200),
+               uneven2 = error(true, 400);
+  std::cout << "\n  NewMarkAlphaOSI: error " << constant << " (constant step), " << uneven
+            << " (variable step), " << uneven2 << " (variable step, h / 2)";
+  CPPUNIT_ASSERT_MESSAGE("NewMarkAlphaOSI: variable step", uneven < 2.0 * constant);
+  CPPUNIT_ASSERT_MESSAGE("NewMarkAlphaOSI: convergence", uneven2 < 0.5 * uneven);
+}
+
+void TimeSteppingSchemesTest::diagonalSystemsMoreauJean() {
+  // LagrangianLinearDiagonalDS stores W^{-1}, LagrangianLinearTIDS the LU factors of W: same
+  // scheme, same trajectories (with impacts, one of them between two systems)
+  auto diagonal = diagonalSystems(true), dense = diagonalSystems(false);
+  setupSimulation(diagonal, Scheme::moreau_jean, 1e-3);
+  setupSimulation(dense, Scheme::moreau_jean, 1e-3);
+  double error = 0.0;
+  int impacts[2] = {0, 0};
+  for (int k = 0; k < 900; ++k) {
+    SiconosVector states[2];
+    int i = 0;
+    for (Case* c : {&diagonal, &dense}) {
+      c->simulation->advanceToEvent();
+      states[i++] = state(*c);
+      c->simulation->processEvents();
+    }
+    error = std::max(error, (states[0] - states[1]).cwiseAbs().maxCoeff());
+    for (int j = 0; j < 2; ++j)
+      if ((*dense.interactions[static_cast<size_t>(j)]->lambda(1))(0) > 0.0) ++impacts[j];
+  }
+  std::cout << "\n  diagonal and dense linear systems: difference " << error << ", "
+            << impacts[0] << " and " << impacts[1] << " impacts";
+  CPPUNIT_ASSERT_MESSAGE("each contact must be active", impacts[0] > 0 && impacts[1] > 0);
+  CPPUNIT_ASSERT_MESSAGE("diagonal and dense linear systems", error < 1e-10);
+}
+
+void TimeSteppingSchemesTest::impactsNewMarkAlpha() {
+  // Oscillator (m = 2, k = 8, omega = 2) with impacts at each half-period:
+  // q(t) = e^n |cos(omega t)| after n impacts
+  const double omega = 2.0, T = 5.0;
+  for (bool linear : {false, true})
+    for (double e : {1.0, 0.5}) {
+      double errors[2];
+      int i = 0;
+      for (int n : {500, 1000}) {
+        auto c = massOnObstacle(2.0, 8.0, 0.0, e, linear, T, n, false);
+        auto ds = std::static_pointer_cast<mod::LagrangianDS>(c.dss[0]);
+        double error = 0.0;
+        while (c.simulation->hasNextEvent()) {
+          c.simulation->advanceToEvent();
+          c.simulation->processEvents();
+          const double phase = omega * c.simulation->startingTime();
+          const double impacts = std::floor(phase / std::numbers::pi + 0.5);
+          const double q = std::pow(e, impacts) * std::abs(std::cos(phase));
+          error = std::max(error, std::abs(ds->q_read()(0) - q));
+        }
+        errors[i++] = error;
+      }
+      std::cout << "\n  NewMarkAlphaOSI, impacts, e = " << e
+                << (linear ? ", linear" : ", scleronomous") << " relation: error " << errors[0]
+                << ", " << errors[1] << " (h / 2)";
+      CPPUNIT_ASSERT_MESSAGE("NewMarkAlphaOSI: impacts", errors[0] < 5e-3);
+      CPPUNIT_ASSERT_MESSAGE("NewMarkAlphaOSI: impacts, convergence",
+                             errors[1] < 0.6 * errors[0]);
+    }
+}
+
+void TimeSteppingSchemesTest::restingContactNewMarkAlpha() {
+  // Mass falling on the obstacle without restitution: it stays there, with the reaction m g.
+  // The gap left by the location of the event (tolerance 1e-9) is amplified by 1 / (beta h^2)
+  // in the forces, hence their tolerance.
+  const double m = 2.0;
+  for (bool linear : {false, true})
+    for (bool velocityConstraints : {false, true}) {
+      auto c = massOnObstacle(m, 0.0, -m * g, 0.0, linear, 1.0, 200, velocityConstraints);
+      auto ds = std::static_pointer_cast<mod::LagrangianDS>(c.dss[0]);
+      const double t_impact = std::sqrt(2.0 / g);
+      double error = 0.0, error_force = 0.0;
+      int resting = 0;
+      while (c.simulation->hasNextEvent()) {
+        c.simulation->advanceToEvent();
+        c.simulation->processEvents();
+        const double t = c.simulation->startingTime();
+        const bool contact = t > t_impact + 1e-6;
+        const double q = contact ? 0.0 : std::max(0.0, 1.0 - 0.5 * g * t * t);
+        error = std::max(error, std::abs(ds->q_read()(0) - q));
+        if (contact) {
+          ++resting;
+          error_force = std::max(error_force,
+                                 std::abs((*c.interactions[0]->lambda(2))(0) / (m * g) - 1.0));
+        }
+      }
+      std::cout << "\n  NewMarkAlphaOSI, resting contact, constraints at the "
+                << (velocityConstraints ? "velocity" : "position") << " level, "
+                << (linear ? "linear" : "scleronomous") << " relation: error " << error
+                << ", reaction " << error_force;
+      CPPUNIT_ASSERT(resting > 100);
+      CPPUNIT_ASSERT_MESSAGE("NewMarkAlphaOSI: resting contact", error < 1e-8);
+      CPPUNIT_ASSERT_MESSAGE("NewMarkAlphaOSI: reaction at rest", error_force < 1e-3);
+    }
 }

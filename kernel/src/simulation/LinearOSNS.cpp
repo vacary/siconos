@@ -508,7 +508,7 @@ void siconos::nonsmooth_formulations::LinearOSNS::computeInteractionBlock(
 
   std::shared_ptr<siconos::algebra::SiconosMatrix> leftInteractionBlock, rightInteractionBlock;
 
-  auto h = simulation()->currentTimeStep();
+  auto h = simulation()->integrationTimeStep();
 
   // General form of the interactionBlock is : interactionBlock =
   // a*extraInteractionBlock + b * leftInteractionBlock * centralInteractionBlocks

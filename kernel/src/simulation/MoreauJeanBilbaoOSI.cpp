@@ -481,3 +481,13 @@ void siconos::integrators::MoreauJeanBilbaoOSI::applyInverseIterationMatrix(
     const siconos::nonsmooth_formulations::OneStepNSProblem&) {
   X = iterationMatrix(ds)->diagonal().asDiagonal() * X;  // iterationMatrix holds W^{-1}
 }
+
+bool siconos::integrators::MoreauJeanBilbaoOSI::hasConstantIterationMatrix(
+    const siconos::modeling::DynamicalSystem&) const {
+  return true;
+}
+
+void siconos::integrators::MoreauJeanBilbaoOSI::recomputeIterationMatrix(
+    double, std::shared_ptr<siconos::modeling::DynamicalSystem> ds) {
+  _initialize_iteration_matrix(ds);
+}

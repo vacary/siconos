@@ -52,6 +52,23 @@ class OneStepIntegrator : public std::enable_shared_from_this<OneStepIntegrator>
   std::weak_ptr<siconos::simulation::Simulation> _simulation;
 
  protected:
+  /** \param ds a dynamical system integrated by this osi
+   *  \return true if the W of ds is not computed at each step, and depends on the time step
+   */
+  virtual bool hasConstantIterationMatrix(
+      [[maybe_unused]] const siconos::modeling::DynamicalSystem& ds) const {
+    return false;
+  }
+
+  /** Compute again a constant W, removed from the graph just before the call, for the current
+   *  time step. To be implemented with hasConstantIterationMatrix().
+   *
+   *  \param time end of the current step
+   *  \param ds the dynamical system
+   */
+  virtual void recomputeIterationMatrix(
+      double time, std::shared_ptr<siconos::modeling::DynamicalSystem> ds);
+
   ACCEPT_SERIALIZATION(OneStepIntegrator);
 
   /** type/name of the Integrator */
@@ -251,6 +268,22 @@ class OneStepIntegrator : public std::enable_shared_from_this<OneStepIntegrator>
    */
   virtual void initializeWorkVectorsForDS(
       double t, std::shared_ptr<siconos::modeling::DynamicalSystem> ds) = 0;
+
+  /** Recompute the constant iteration matrices W if the length of the step has changed.
+   *
+   *  W depends on the time step h. For a nonlinear system, it is computed during each step,
+   *  with the current h. For a system with constant operators, it is computed once, when the
+   *  system is initialized: this function, called by Simulation::initialize() at the beginning
+   *  of each step, compares the current h with the one used for W, and computes W (and what
+   *  depends on it: factorization, columns of the boundary conditions) again if they differ by
+   *  more than round-off. Nothing is done, and the results are not changed, when the step is
+   *  constant.
+   *
+   *  See docs/devel/TIME_STEPPING_SCHEMES.md (variable time step).
+   *
+   *  \return true if at least one W has been computed again
+   */
+  bool updateForTimeStep();
 
   /** initialization of the work vectors and matrices (properties) related to
    *  one interaction on the graph and needed by the osi

@@ -1224,3 +1224,14 @@ void siconos::integrators::MoreauJeanOSI::updateInput(double time, unsigned int 
   DEBUG_END(
       "siconos::integrators::MoreauJeanOSI::updateInput(double time, unsigned int level)\n");
 }
+
+bool siconos::integrators::MoreauJeanOSI::hasConstantIterationMatrix(
+    const siconos::modeling::DynamicalSystem& ds) const {
+  return ds.isLinear();
+}
+
+void siconos::integrators::MoreauJeanOSI::recomputeIterationMatrix(
+    double time, std::shared_ptr<siconos::modeling::DynamicalSystem> ds) {
+  initializeIterationMatrix(time,
+                            std::static_pointer_cast<siconos::modeling::SecondOrderDS>(ds));
+}

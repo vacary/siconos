@@ -97,6 +97,10 @@ class TimeDiscretisation {
   /** Starting time, used to compute a good timestep */
   mpf_t _t0gmp;
 
+  /** set timeStep and getTk according to the kind of discretisation. They use the attributes
+   *  of this object. */
+  void setTimeFunctions();
+
   // Rule of five
   TimeDiscretisation() = delete;
   TimeDiscretisation(TimeDiscretisation&&) = delete;
@@ -110,7 +114,8 @@ class TimeDiscretisation {
 
  public:
   /** constructor with the vector of instant times values. To be used only for variable
-   * time-step time discretisations.
+   * time-step time discretisations. Two events are created ahead of the current one: the
+   * vector must contain two instants after the last computed step.
    *
    *  \param newTk a vector of double
    */

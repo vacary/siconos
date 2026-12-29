@@ -172,24 +172,45 @@ void SolidLinearTIDSTest::testLumpedMass() {
 // Run with C stored densely and as a column block (StressLinearTIR::element): same stresses.
 void SolidLinearTIDSTest::testVonMisesTension() {
   std::cout << "--> Test: Von Mises uniaxial tension." << std::endl;
-  auto dense = vonMisesTension(false);
-  auto block = vonMisesTension(true);
+  const double h = 1e-6;
+  const std::vector<double> constant(20, h);
+  auto dense = vonMisesTension(false, constant);
+  auto block = vonMisesTension(true, constant);
   double diff = (dense - block).lpNorm<Eigen::Infinity>() / dense.lpNorm<Eigen::Infinity>();
   std::cout << "dense / column block C: max relative difference of the stresses " << diff
             << std::endl;
   CPPUNIT_ASSERT_MESSAGE("dense and column block C", diff <= 1e-14);
+  // Variable time step: h changes in the elastic range, then with plastic flow. W, H and the
+  // condensation of the plasticity problem depend on h.
+  std::vector<double> variable(6, h);
+  variable.insert(variable.end(), 8, h / 2);  // yield at the end of these steps
+  variable.insert(variable.end(), 4, h);
+  variable.insert(variable.end(), 3, 2 * h);
+  auto uneven = vonMisesTension(true, variable);
+  diff = (uneven - block).lpNorm<Eigen::Infinity>() / block.lpNorm<Eigen::Infinity>();
+  std::cout << "constant / variable step: max relative difference of the final stresses "
+            << diff << std::endl;
+  CPPUNIT_ASSERT_MESSAGE("constant and variable steps", diff <= 1e-6);
 }
 
-Eigen::VectorXd SolidLinearTIDSTest::vonMisesTension(bool column_block) {
+Eigen::VectorXd SolidLinearTIDSTest::vonMisesTension(bool column_block,
+                                                     const std::vector<double>& steps) {
   using namespace siconos::mechanics::fem;
-  const double E = 210e3, nu = 0.3, rho = 7.8e-9, sigma_y = 210., v = 100., h = 1e-6;
-  const int n_steps = 20;  // yield at eps = sigma_y / E = 1e-3, i.e. step 10
+  const double E = 210e3, nu = 0.3, rho = 7.8e-9, sigma_y = 210., v = 100.;
+  // yield at eps = sigma_y / E = 1e-3
+  const double t_yield = 1e-3 / v;
+  std::vector<double> tk{0.};
+  for (double h : steps) tk.push_back(tk.back() + h);
+  const double t_end = tk.back();
+  // the events manager looks two steps ahead
+  for (int i = 0; i < 2; ++i) tk.push_back(tk.back() + steps.back());
+  const bool constant = std::ranges::all_of(steps, [&](double h) { return h == steps[0]; });
   std::map<int, const Material> materials = {
       {1, Material(rho, E, nu, AnalysisType2D::plane_stress)}};
   auto solid = std::make_shared<SolidLinearTIDS>(mesh, materials, MassType::lumped);
   solid->applyDirichletBoundaryConditions(2, {0});
   solid->applyDirichletBoundaryConditions(3, {0}, v);
-  auto nsds = std::make_shared<siconos::modeling::NonSmoothDynamicalSystem>(0., n_steps * h);
+  auto nsds = std::make_shared<siconos::modeling::NonSmoothDynamicalSystem>(0., t_end);
   nsds->insertDynamicalSystem(solid);
   auto nslaw = std::make_shared<siconos::modeling::VonMisesPlasticityNSL>(sigma_y);
   auto nel = solid->FEModel()->elements().size();
@@ -205,21 +226,23 @@ Eigen::VectorXd SolidLinearTIDSTest::vonMisesTension(bool column_block) {
     nsds->link(std::make_shared<siconos::modeling::Interaction>(nslaw, relation), solid);
   }
   auto osi = std::make_shared<integrators::MoreauJeanGOSI>(1.0);
-  auto td = std::make_shared<siconos::simulation::TimeDiscretisation>(0., h);
+  auto td = constant ? std::make_shared<siconos::simulation::TimeDiscretisation>(0., steps[0])
+                     : std::make_shared<siconos::simulation::TimeDiscretisation>(tk);
   auto osnspb = std::make_shared<nonsmooth_formulations::Plasticity>();
   osnspb->numericsSolverOptions()->dparam[SICONOS_DPARAM_TOL] = 1e-10;
   osnspb->numericsSolverOptions()->iparam[SICONOS_IPARAM_MAX_ITER] = 100000;
   auto s = std::make_shared<siconos::simulation::TimeStepping>(nsds, td, osi, osnspb);
 
   // The prescribed velocity jumps from 0 to v at the first step, and the yield starts at
-  // step 10: the inertia gives transients (relative error ~1e-3) that decay in 3 steps.
+  // t_yield: the inertia gives transients (relative error ~1e-3) that decay in 3 steps.
   auto sigma = solid->stress_read();
-  int k = 0;
+  size_t k = 0, k_yield = 0;  // last elastic step
   double max_err = 0.0, max_err_transient = 0.0, max_vm = 0.0;
   while (s->hasNextEvent()) {
     s->computeOneStep();
     k++;
-    double sxx_expected = std::min(E * v * k * h, sigma_y);  // length 1
+    if (tk[k] < t_yield * (1. + 1e-10)) k_yield = k;
+    double sxx_expected = std::min(E * v * tk[k], sigma_y);  // length 1
     double step_err = 0.0;
     for (size_t e = 0; e < nel; e++) {
       Eigen::Vector3d se = sigma.segment<3>(3 * e) / solid->elementStressScaling(e);
@@ -230,7 +253,7 @@ Eigen::VectorXd SolidLinearTIDSTest::vonMisesTension(bool column_block) {
           std::sqrt(se(0) * se(0) + se(1) * se(1) - se(0) * se(1) + 1.5 * se(2) * se(2));
       max_vm = std::max(max_vm, vm / sigma_y);
     }
-    bool transient = (k <= 3) || (k >= 11 && k <= 13);
+    bool transient = (k <= 3) || (k > k_yield && k <= k_yield + 3);
     (transient ? max_err_transient : max_err) =
         std::max(transient ? max_err_transient : max_err, step_err);
     s->nextStep();

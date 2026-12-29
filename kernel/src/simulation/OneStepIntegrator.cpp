@@ -7,6 +7,10 @@
 
 #include "OneStepIntegrator.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
 #include "DynamicalSystem.hpp"
 #include "EventsManager.hpp"  // IWYU pragma: keep
 #include "Interaction.hpp"
@@ -35,6 +39,50 @@ siconos::integrators::OneStepIntegrator::_initializeDSWorkVectors(
   ds->resetToInitialState();
 
   return wv;
+}
+
+bool siconos::integrators::OneStepIntegrator::updateForTimeStep() {
+  auto sim = simulation();
+  if (!sim->hasNextEvent()) return false;
+  const double told = sim->startingTime(), t = sim->nextTime();
+  const double h = t - told;
+  // t_{k+1} - t_k is known up to the round-off on the times
+  constexpr double eps = std::numeric_limits<double>::epsilon();
+  const double roundoff = 16 * eps * std::max(std::abs(told), std::abs(t));
+  // two events at the same time: no integration, W is kept
+  const bool no_integration = h <= std::max(roundoff, 10 * eps);
+
+  bool changed = false;
+  siconos::graphs::DynamicalSystemsGraph::VIterator dsi, dsend;
+  for (std::tie(dsi, dsend) = _dynamicalSystemsGraph->vertices(); dsi != dsend; ++dsi) {
+    if (!checkOSI(dsi)) continue;
+    auto ds = _dynamicalSystemsGraph->bundle(*dsi);
+    if (!hasConstantIterationMatrix(*ds)) continue;
+    auto& props = _dynamicalSystemsGraph->properties(*dsi);
+    if (props.iterationMatrixTimeStep < 0.) {  // W has just been initialized, with h
+      props.iterationMatrixTimeStep = std::max(h, 0.);
+      continue;
+    }
+    if (no_integration) continue;
+    if (std::abs(h - props.iterationMatrixTimeStep) <= 1e-10 * h + roundoff) continue;
+    props.iterationMatrix = nullptr;
+    props.iterationMatrixSparse = nullptr;
+    props.iterationMatrixBoundaryConditions = nullptr;
+    props.iterationMatrixInverse = nullptr;
+    props.LUW = nullptr;
+    recomputeIterationMatrix(t, ds);
+    props.iterationMatrixTimeStep = h;
+    changed = true;
+  }
+  return changed;
+}
+
+void siconos::integrators::OneStepIntegrator::recomputeIterationMatrix(
+    double, std::shared_ptr<siconos::modeling::DynamicalSystem> ds) {
+  THROW_EXCEPTION(
+      "OneStepIntegrator::recomputeIterationMatrix: variable time step not implemented by "
+      "this integrator for a dynamical system of type " +
+      siconos::types::type_name(*ds));
 }
 
 void siconos::integrators::OneStepIntegrator::initialize() {
@@ -189,7 +237,7 @@ double siconos::integrators::OneStepIntegrator::discretizeInputBlock(
     std::shared_ptr<siconos::modeling::DynamicalSystem> ds, siconos::algebra::SiconosMatrix& B,
     const siconos::nonsmooth_formulations::OneStepNSProblem& osnsp) {
   applyInverseIterationMatrix(ds, B, osnsp);
-  return simulation()->currentTimeStep();
+  return simulation()->integrationTimeStep();
 }
 
 std::shared_ptr<siconos::algebra::SiconosMatrix>

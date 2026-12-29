@@ -136,6 +136,13 @@ class Plasticity : public GlobalFrictionContact {
   std::unordered_map<const void*, std::array<double, 3>> _warm_start{};
 
  public:
+  /** W has changed: full assembly and new condensation at the next call (the warm start is
+   *  kept) */
+  void iterationMatricesChanged() override {
+    GlobalFrictionContact::iterationMatricesChanged();
+    _data = nullptr;
+  }
+
   /** constructor
    *  \param numericsSolverId id of the numerics plasticity solver: PLASTICITY_2D_NSN
    *  (global semi-smooth Newton, default: tens of iterations whatever the conditioning of
