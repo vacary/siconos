@@ -493,11 +493,23 @@ results unchanged). RFC3D_NSGS, default local solver, error per block as in the 
 | 1e-5 | rockfall_21_26008 | 526 | 174 | 426 |
 | 1e-5 | spheres_pile_42_1720 | 317 | 8 | 10 |
 
-The default is NONE for RFC3D_NSGS (AUTO, i.e. Nesterov in the local NSGS, for FC3D_NSGS).
-It was chosen on the problems used before 2026-12-29, generated with the wrong contact
-Jacobian: Nesterov stalled at 7.7e-5 (6000 sweeps) on rockfall_21_54029 at 1e-5 (plain 1293,
-Anderson 1247; rockfall_14_25792: 1299 / 194 / 1178). On the regenerated problems Nesterov
-converges everywhere: whether AUTO becomes the default is to be decided.
+**Default AUTO (Nesterov) since 2026-12-29**, as FC3D_NSGS; GRFC3D_NSGS_WR, which takes the
+RFC3D_NSGS defaults, gets it too (rolling problems come from rigid bodies). NONE was the
+default before: it had been chosen on the problems generated with the wrong contact Jacobian,
+where Nesterov stalled at 7.7e-5 (6000 sweeps) on rockfall_21_54029 at 1e-5 (plain 1293,
+Anderson 1247; rockfall_14_25792: 1299 / 194 / 1178). On the regenerated problems, the
+default entries of `rolling_fc3d_TEST_FIRST_ORDER_COLLECTION` with AUTO against NONE (sweeps):
+
+| tol | local solver | rockfall_14 | rockfall_21 | spheres_pile_42 | spin_pile_12 |
+|---|---|---|---|---|---|
+| 1e-3 | PLI | 18 → 14 | 21 → 10 | 15 → 1 | 58 → 12 |
+| 1e-3 | POC | 68 → 52 | 241 → 295 | fails → 165 | fails → 102 |
+| 1e-3 | NSN | 18 → 14 | 21 → 10 | 17 → 1 | 11 → 5 |
+| 1e-5 | PLI | 390 → 151 | 526 → 174 | 317 → 8 | 18 → 5 |
+
+POC (no local iterations) now converges on the two piles, so entries 6 and 7 are no longer
+expected failures; PLI with freezing (freezing is ignored with an acceleration) and the plain
+1e-5 entry set ACCELERATION_NONE explicitly, so plain sweeps stay tested.
 
 ### Test data {#rfc3d-test-data}
 
