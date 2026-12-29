@@ -32,7 +32,7 @@
   plane strain) | radius | - | | ::CONVEX_SET_POSITIVE_CYLINDER| \f$ \mathbb{R}_+ \times B(0,
   p_1) \f$ (Tresca) | radius | -  | | ::CONVEX_SET_SOC              | \f$ \{ \|x_T\| \leq p_1
   x_N \} \f$ (Coulomb, Drucker-Prager) | mu | - | | ::CONVEX_SET_ROLLING_CONE     | rolling
-  cone, dim 3 or 5                   | mu     | mu_r |
+  cone, dim 3 or 5 (dim 6: with spinning, p3 = mu_s) | mu     | mu_r |
 
   p1 and p2 are indexed by block (p1[i]), except for ::CONVEX_SET_BOX where they are
   indexed by component (p1[i * dim + k]).
@@ -41,6 +41,8 @@
   themselves in projection_orthant.h, projection_ball.h, projection_soc.h,
   projection_rolling_cone.h.
 */
+
+#include <stddef.h>  // for NULL
 
 #include "projection_ball.h"
 #include "projection_orthant.h"
@@ -66,7 +68,8 @@ typedef enum {
   CONVEX_SET_POSITIVE_CYLINDER = 5,
   /** second-order cone of coefficient p1 */
   CONVEX_SET_SOC = 6,
-  /** rolling friction cone of coefficients p1 (sliding), p2 (rolling); dim 3 or 5 */
+  /** rolling friction cone of coefficients p1 (sliding), p2 (rolling); dim 3 or 5; dim 6:
+      rolling and spinning cone, p3 (spinning) */
   CONVEX_SET_ROLLING_CONE = 7
 } ConvexSetType;
 
@@ -82,6 +85,9 @@ typedef struct {
   const double* p1;
   /** second parameter, per block (per component for a box); may be NULL if unused */
   const double* p2;
+  /** third parameter, per block (spinning coefficient of the dim 6 rolling cone); may be NULL
+      if unused */
+  const double* p3;
 } ConvexSet;
 
 /** Build a ::ConvexSet.
@@ -91,11 +97,27 @@ typedef struct {
     \param nblocks number of blocks
     \param p1 first parameter (see convex_set.h), may be NULL if unused
     \param p2 second parameter, may be NULL if unused
-    \return the stack descriptor (it does not own p1, p2)
+    \return the stack descriptor (it does not own p1, p2; p3 is NULL)
 */
 static inline ConvexSet convex_set(ConvexSetType type, int dim, int nblocks, const double* p1,
                                    const double* p2) {
-  ConvexSet K = {type, dim, nblocks, p1, p2};
+  ConvexSet K = {type, dim, nblocks, p1, p2, NULL};
+  return K;
+}
+
+/** Build a ::ConvexSet with a third parameter (rolling and spinning cone, dim 6).
+
+    \param type type of the sets
+    \param dim dimension of one block
+    \param nblocks number of blocks
+    \param p1 first parameter
+    \param p2 second parameter
+    \param p3 third parameter
+    \return the stack descriptor (it does not own p1, p2, p3)
+*/
+static inline ConvexSet convex_set3(ConvexSetType type, int dim, int nblocks, const double* p1,
+                                    const double* p2, const double* p3) {
+  ConvexSet K = {type, dim, nblocks, p1, p2, p3};
   return K;
 }
 
@@ -124,6 +146,8 @@ static inline unsigned convex_set_project_block(const ConvexSet* K, int i, doubl
     case CONVEX_SET_POSITIVE_CYLINDER:
       return positive_cylinder_projection(x, K->dim, K->p1[i]);
     case CONVEX_SET_ROLLING_CONE:
+      if (K->dim == 6)
+        return rolling_spinning_cone_projection(x, K->p1[i], K->p2[i], K->p3[i]);
       return (K->dim == 5) ? rolling_cone_projection(x, K->p1[i], K->p2[i])
                            : rolling_cone_2d_projection(x, K->p1[i], K->p2[i]);
     case CONVEX_SET_FREE:

@@ -43,23 +43,26 @@ int main (int argc, char *argv[])
   /* data (regenerated 2026-12-29 with the fixed NewtonEulerVelocityAngularVelocityR):
      rockfall_14_9756 (d = 0) and rockfall_21_26008 (d = 1), block-terrain contacts,
      non-symmetric W (gyroscopic term of the irregular blocks); spheres_pile_42_1720 (d = 2),
-     sphere-sphere and sphere-ground contacts, symmetric W with a large range (1e-3..2e7).
-     case = 3 * solver + d.
-     - NSGS + ProjectionOnCone without local iterations (3 to 5): the pile (5) is at 3e-3
-       after the 1000 sweeps.
-     - ADMM at 1e-3 (6 to 8), 1000 iterations: rockfall_21 converges (~430 iterations);
-       rockfall_14 (6) is at 3e-3 (1e-4 after ~1900 iterations), the pile (8) stalls at
-       ~1e-2 (20000 iterations). The non-symmetric W of the rockfall problems makes ADMM take
-       its [M; I] path.
+     sphere-sphere and sphere-ground contacts, symmetric W with a large range (1e-3..2e7);
+     spin_spheres_pile_12_575 (d = 3), rolling and spinning friction (dimension 6, 12
+     contacts of a pile of spheres). case = 4 * solver + d.
+     - NSGS + ProjectionOnCone without local iterations (4 to 7): the piles are at 3e-3 (6)
+       and 1.4e-3 (7) after the 1000 sweeps.
+     - ADMM at 1e-3 (8 to 11), 1000 iterations: rockfall_21 converges (~430 iterations);
+       rockfall_14 (8) is at 3e-3 (1e-4 after ~1900 iterations), the piles stall at ~1 (10,
+       11; ~1e-2 after 20000 iterations for the first one). The non-symmetric W of the
+       rockfall problems makes ADMM take its [M; I] path.
      Scaled natural-map error (docs/devel/NATURAL_MAP_ERROR.md). */
-  collection[5].will_fail = 1;
   collection[6].will_fail = 1;
+  collection[7].will_fail = 1;
   collection[8].will_fail = 1;
-  /* ADMM on [M; I] (FORCED_ASYMMETRY, 36) on rockfall_21_26008: 1.7 after 1000 iterations,
-     0.19 after 5000 (SYMMETRIZE, 37: converges). Before 2026-12-29 the projection on the dual
+  collection[10].will_fail = 1;
+  collection[11].will_fail = 1;
+  /* ADMM on [M; I] (FORCED_ASYMMETRY, 48) on rockfall_21_26008: 1.7 after 1000 iterations,
+     0.19 after 5000 (SYMMETRIZE, 49: converges). Before 2026-12-29 the projection on the dual
      rolling cone of this version was an empty stub: no convergence at all, on any problem
      (on the FCLIB collection, RFC3D_sphere_2, it now converges in ~10 iterations). */
-  collection[36].will_fail = 1;
+  collection[48].will_fail = 1;
 #endif
 
 

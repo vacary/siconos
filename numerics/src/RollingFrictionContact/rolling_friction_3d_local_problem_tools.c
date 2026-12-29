@@ -22,20 +22,15 @@ void rolling_friction_3d_local_problem_compute_q(RollingFrictionContactProblem* 
                                                  RollingFrictionContactProblem* localproblem,
                                                  double* reaction, int contact) {
   double* qLocal = localproblem->q;
-  int n = 5 * problem->numberOfContacts;
-
-  int in = 5 * contact, it = in + 1, is = it + 1, iv = is + 1, iw = iv + 1;
+  /* 5 (rolling) or 6 (rolling and spinning) */
+  const int dim = problem->dimension;
+  int n = dim * problem->numberOfContacts;
 
   /* qLocal computation*/
-  qLocal[0] = problem->q[in];
-  qLocal[1] = problem->q[it];
-  qLocal[2] = problem->q[is];
-  qLocal[3] = problem->q[iv];
-  qLocal[4] = problem->q[iw];
+  for (int k = 0; k < dim; k++) qLocal[k] = problem->q[dim * contact + k];
 
-  // NM_row_prod_no_diag3(n, contact, 3*contact, problem->M, reaction, qLocal, false);
-  CHECK_RETURN(NM_row_prod_no_diag(n, 5, contact, 5 * contact, problem->M, reaction, qLocal,
-                                   NULL, false) == NUMERICS_OK);
+  CHECK_RETURN(NM_row_prod_no_diag(n, dim, contact, dim * contact, problem->M, reaction,
+                                   qLocal, NULL, false) == NUMERICS_OK);
 }
 
 void rolling_friction_3d_local_problem_fill_M(RollingFrictionContactProblem* problem,
@@ -43,29 +38,36 @@ void rolling_friction_3d_local_problem_fill_M(RollingFrictionContactProblem* pro
                                               int contact) {
   if (problem->M->storageType == NM_SPARSE) {
     localproblem->M->dense = problem->M->sparse_block->block[contact];
-  } else
+  } else if (problem->dimension == 5)
     CHECK_RETURN(NM_extract_diag_block5(problem->M, contact, &localproblem->M->dense) ==
                  NUMERICS_OK);
+  else
+    CHECK_RETURN(NM_extract_diag_block(problem->M, contact, problem->dimension * contact,
+                                       problem->dimension,
+                                       &localproblem->M->dense) == NUMERICS_OK);
 }
 
 RollingFrictionContactProblem* rolling_friction_3d_local_problem_allocate(
     RollingFrictionContactProblem* problem) {
   /* Connect local solver and local problem*/
   RollingFrictionContactProblem* localproblem = rollingFrictionContactProblem_new();
+  /* 5 (rolling) or 6 (rolling and spinning, mu_s) */
+  const int dim = problem->dimension;
   localproblem->numberOfContacts = 1;
-  localproblem->dimension = 5;
-  localproblem->q = NV_alloc(5);
+  localproblem->dimension = dim;
+  localproblem->q = NV_alloc(dim);
   localproblem->mu = (double*)malloc(sizeof(double));
   localproblem->mu_r = (double*)malloc(sizeof(double));
+  if (dim == 6) localproblem->mu_s = (double*)malloc(sizeof(double));
 
   if (problem->M->storageType != NM_SPARSE_BLOCK && problem->M->storageType != NM_SPARSE) {
     /* NM_DENSE: the diagonal block is copied into this buffer by fill_M */
-    localproblem->M = NM_create_with_data(NM_DENSE, 5, 5, NV_alloc(25));
+    localproblem->M = NM_create_with_data(NM_DENSE, dim, dim, NV_alloc(dim * dim));
   } else {
     /* NM_SPARSE_BLOCK, and NM_SPARSE through the block matrix of the diagonal blocks built
      * once by the solver: fill_M points to the diagonal block, no buffer (a buffer allocated
      * here was lost at the first fill_M: memory leak, as in fc3d_local_problem_allocate) */
-    localproblem->M = NM_create_with_data(NM_DENSE, 5, 5, NULL);
+    localproblem->M = NM_create_with_data(NM_DENSE, dim, dim, NULL);
   }
 
   return localproblem;

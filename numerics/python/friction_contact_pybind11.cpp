@@ -229,6 +229,23 @@ struct FrictionContactProblemWrapper {
   }
 };
 
+/** Spinning friction coefficients of a rolling friction problem: required for dimension 6
+ *  (rolling and spinning friction), None otherwise. The checked array is kept in store.
+ *  \return its data, or nullptr */
+static double* checked_spinning_coefficients(int dimension, int nc, py::object mu_s,
+                                             py::object& store) {
+  if (dimension == 6) {
+    if (mu_s.is_none())
+      throw std::runtime_error("mu_s (spinning friction coefficients) needed for dimension 6");
+    py::array_t<double> a = checked_vector(mu_s.cast<py::array_t<double>>(), nc, "mu_s");
+    store = a;
+    return static_cast<double*>(a.mutable_data());
+  }
+  if (!mu_s.is_none()) throw std::runtime_error("mu_s is only for dimension 6");
+  store = py::none();
+  return nullptr;
+}
+
 struct RollingFrictionContactProblemWrapper {
   RollingFrictionContactProblem* problem{nullptr};
   std::shared_ptr<SparseMatrixMemoryOwner> mem_for_Msparse{nullptr};
@@ -236,10 +253,11 @@ struct RollingFrictionContactProblemWrapper {
   py::array_t<double> q_array;
   py::array_t<double> mu_array;
   py::array_t<double> mu_r_array;
+  py::object mu_s_array{py::none()};
 
   RollingFrictionContactProblemWrapper(int dimension, int nc, py::object matrix,
                                        py::array_t<double> q, py::array_t<double> mu,
-                                       py::array_t<double> mu_r) {
+                                       py::array_t<double> mu_r, py::object mu_s) {
     // Check input vectors and matrices sizes, before any allocation
     const ssize_t size = (ssize_t)dimension * nc;
     auto shape = checked_matrix_shape(matrix, "M");
@@ -248,16 +266,18 @@ struct RollingFrictionContactProblemWrapper {
     q_array = checked_vector(q, size, "q");
     mu_array = checked_vector(mu, nc, "mu");
     mu_r_array = checked_vector(mu_r, nc, "mu_r");
+    double* mu_s_data = checked_spinning_coefficients(dimension, nc, mu_s, mu_s_array);
 
     NumericsMatrix* nm = set_matrix_new(*this, matrix, mem_for_Msparse, mem_for_Mdense);
 
-    problem = new RollingFrictionContactProblem;
+    problem = new RollingFrictionContactProblem();
     problem->dimension = dimension;
     problem->numberOfContacts = nc;
     problem->M = nm;
     problem->q = static_cast<double*>(q_array.mutable_data());
     problem->mu = static_cast<double*>(mu_array.mutable_data());
     problem->mu_r = static_cast<double*>(mu_r_array.mutable_data());
+    problem->mu_s = mu_s_data;
   }
 
   ~RollingFrictionContactProblemWrapper() {
@@ -283,6 +303,7 @@ struct RollingFrictionContactProblemWrapper {
   py::array_t<double> q() const { return q_array; }
   py::array_t<double> mu() const { return mu_array; }
   py::array_t<double> mu_r() const { return mu_r_array; }
+  py::object mu_s() const { return mu_s_array; }
 };
 
 /** Small RAII helper to temporarily set a user-provided rho vector on
@@ -675,11 +696,12 @@ struct GlobalRollingFrictionContactProblemWrapper {
   py::array_t<double> q_array;
   py::array_t<double> mu_array;
   py::array_t<double> mu_r_array;
+  py::object mu_s_array{py::none()};
 
   GlobalRollingFrictionContactProblemWrapper(int dimension, int nc, py::object matrixM,
                                              py::object matrixH, py::array_t<double> q,
-                                             py::array_t<double> mu,
-                                             py::array_t<double> mu_r) {
+                                             py::array_t<double> mu, py::array_t<double> mu_r,
+                                             py::object mu_s) {
     // Check input vectors and matrices sizes, before any allocation
     auto shapeM = checked_matrix_shape(matrixM, "M");
     auto shapeH = checked_matrix_shape(matrixH, "H");
@@ -689,11 +711,13 @@ struct GlobalRollingFrictionContactProblemWrapper {
     q_array = checked_vector(q, shapeM.first, "q");
     mu_array = checked_vector(mu, nc, "mu");
     mu_r_array = checked_vector(mu_r, nc, "mu_r");
+    double* mu_s_data = checked_spinning_coefficients(dimension, nc, mu_s, mu_s_array);
 
     NumericsMatrix* nm = set_matrix_new(*this, matrixM, mem_for_Msparse, mem_for_Mdense);
     NumericsMatrix* nH = set_matrix_new(*this, matrixH, mem_for_Hsparse, mem_for_Hdense);
 
-    problem = new GlobalRollingFrictionContactProblem;
+    /* value-initialized: b and name, not set here, are NULL (garbage before 2026-12-29) */
+    problem = new GlobalRollingFrictionContactProblem();
     problem->dimension = dimension;
     problem->numberOfContacts = nc;
     problem->M = nm;
@@ -701,6 +725,7 @@ struct GlobalRollingFrictionContactProblemWrapper {
     problem->q = static_cast<double*>(q_array.mutable_data());
     problem->mu = static_cast<double*>(mu_array.mutable_data());
     problem->mu_r = static_cast<double*>(mu_r_array.mutable_data());
+    problem->mu_s = mu_s_data;
   }
 
   ~GlobalRollingFrictionContactProblemWrapper() {
@@ -739,6 +764,7 @@ struct GlobalRollingFrictionContactProblemWrapper {
   py::array_t<double> q() const { return q_array; }
   py::array_t<double> mu() const { return mu_array; }
   py::array_t<double> mu_r() const { return mu_r_array; }
+  py::object mu_s() const { return mu_s_array; }
 
   void somefunc() {
     // test function ...
@@ -815,13 +841,16 @@ void wrap_friction_contact(py::module_& m, py::module_& params, py::module_& sol
   py::class_<RollingFrictionContactProblemWrapper, py::smart_holder>(
       m, "RollingFrictionContactProblem")
       .def(py::init<int, int, py::object, py::array_t<double>, py::array_t<double>,
-                    py::array_t<double>>(),
+                    py::array_t<double>, py::object>(),
            py::arg("dimension"), py::arg("number_of_contacts"), py::arg("matrix"),
-           py::arg("q"), py::arg("mu"), py::arg("mu_r"))
+           py::arg("q"), py::arg("mu"), py::arg("mu_r"), py::arg("mu_s") = py::none(),
+           "dimension 5 (rolling friction) or 6 (rolling and spinning friction, mu_s "
+           "required)")
       .def("M", &RollingFrictionContactProblemWrapper::M)
       .def("q", &RollingFrictionContactProblemWrapper::q)
       .def("mu", &RollingFrictionContactProblemWrapper::mu)
       .def("mu_r", &RollingFrictionContactProblemWrapper::mu_r)
+      .def("mu_s", &RollingFrictionContactProblemWrapper::mu_s)
       .def_property_readonly("dimension",
                              [](const RollingFrictionContactProblemWrapper& self) {
                                return self.problem->dimension;
@@ -997,14 +1026,17 @@ void wrap_friction_contact(py::module_& m, py::module_& params, py::module_& sol
   py::class_<GlobalRollingFrictionContactProblemWrapper, py::smart_holder>(
       m, "GlobalRollingFrictionContactProblem")
       .def(py::init<int, int, py::object, py::object, py::array_t<double>, py::array_t<double>,
-                    py::array_t<double>>(),
+                    py::array_t<double>, py::object>(),
            py::arg("dimension"), py::arg("number_of_contacts"), py::arg("M"), py::arg("H"),
-           py::arg("q"), py::arg("mu"), py::arg("mu_r"))
+           py::arg("q"), py::arg("mu"), py::arg("mu_r"), py::arg("mu_s") = py::none(),
+           "dimension 5 (rolling friction) or 6 (rolling and spinning friction, mu_s "
+           "required)")
       .def("M", &GlobalRollingFrictionContactProblemWrapper::M)
       .def("H", &GlobalRollingFrictionContactProblemWrapper::H)
       .def("q", &GlobalRollingFrictionContactProblemWrapper::q)
       .def("mu", &GlobalRollingFrictionContactProblemWrapper::mu)
       .def("mu_r", &GlobalRollingFrictionContactProblemWrapper::mu_r)
+      .def("mu_s", &GlobalRollingFrictionContactProblemWrapper::mu_s)
       .def_property_readonly("dimension",
                              [](const GlobalRollingFrictionContactProblemWrapper& self) {
                                return self.problem->dimension;

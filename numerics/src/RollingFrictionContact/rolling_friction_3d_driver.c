@@ -44,10 +44,11 @@ int rolling_friction_3d_checkTrivialCase(RollingFrictionContactProblem* problem,
   (void)options;
   int nc = problem->numberOfContacts;
   double* q = problem->q;
-  int n = 5 * nc;
+  const int dim = problem->dimension; /* 5, or 6 with spinning friction */
+  int n = dim * nc;
 
   for (int i = 0; i < nc; i++) {
-    if (q[5 * i] < -DBL_EPSILON) return -1;
+    if (q[dim * i] < -DBL_EPSILON) return -1;
   }
   for (int i = 0; i < n; ++i) {
     velocity[i] = q[i];
@@ -75,8 +76,10 @@ static int rolling_friction_3d_driver_body(RollingFrictionContactProblem* proble
   CHECK_NULL(problem->mu);
   CHECK_ARG(problem->numberOfContacts > 0, "Number of contacts must be positive");
 
-  /* Check dimension */
-  CHECK_DIMENSION(problem->dimension, 5);
+  /* Check dimension: 5 (rolling friction) or 6 (rolling and spinning friction, mu_s) */
+  CHECK_ARG(problem->dimension == 5 || problem->dimension == 6,
+            "Dimension must be 5 (rolling) or 6 (rolling and spinning)");
+  CHECK_ARG(problem->dimension == 5 || problem->mu_s, "Dimension 6 needs mu_s");
 
   /* Initialize output */
   SET_SOLVER_ITER_DONE(options, 0);

@@ -24,6 +24,9 @@ const char** data_collection() {
   /* sphere-sphere and sphere-ground contacts (the rockfall problems have block-terrain
      contacts only) */
   data_collection_1[n_data++] = "./data/spheres_pile_42_1720.dat";
+  /* rolling and spinning friction (dimension 6): the reduction of
+     GRFC3D_spin_spheres_pile-ndof-60-nc-12-575.dat */
+  data_collection_1[n_data++] = "./data/spin_spheres_pile_12_575.dat";
   data_collection_1[n_data++] = "---";
 
   return data_collection_1;

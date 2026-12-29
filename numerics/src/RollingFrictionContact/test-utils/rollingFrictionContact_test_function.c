@@ -37,7 +37,7 @@ int rollingFrictionContact_test_function(TestCase* current) {
   printf("\n rollingFrictionContact_test_function run\n");
   if (dim == 2) {
     info = 1;
-  } else if (dim == 5) {
+  } else if (dim == 5 || dim == 6) { /* 6: rolling and spinning friction */
     info = rolling_friction_3d_driver(problem, reaction, velocity, current->options);
   }
   for (int k = 0; k < dim * NC; ++k) {

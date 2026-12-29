@@ -53,6 +53,7 @@ RollingFrictionContactProblem* rolling_friction_2d_local_problem_allocate(
   localproblem->q = NV_alloc(3);
   localproblem->mu = (double*)malloc(sizeof(double));
   localproblem->mu_r = (double*)malloc(sizeof(double));
+  localproblem->mu_s = NULL;
 
   if (problem->M->storageType != NM_SPARSE_BLOCK) {
     localproblem->M = NM_create_with_data(NM_DENSE, 3, 3, NV_alloc(9));

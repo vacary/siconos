@@ -32,10 +32,13 @@
 extern "C" {
 #endif
 
+/** largest size of the block of a contact (6: rolling and spinning friction) */
+#define NSGS_ACCELERATION_MAX_DIM 6
+
 /** State of the acceleration of the NSGS sweeps */
 typedef struct {
   int type;                  /**< SICONOS_FRICTION_3D_NSGS_ACCELERATION value */
-  int dim;                   /**< size of the block of a contact (3: FC3D, 5: RFC3D) */
+  int dim;                   /**< size of the block of a contact (3: FC3D, 5 or 6: RFC3D) */
   const char* name;          /**< name of the solver in the messages */
   int n;                     /**< size of the reaction, dim * nc */
   int nc;                    /**< number of contacts */
@@ -107,7 +110,9 @@ void fc3d_nsgs_acceleration_free(FC3D_NSGS_Acceleration* acc);
 
 /** fc3d_nsgs_acceleration_init() for nc blocks of size dim (the FC3D functions are these
  *  with dim = 3, the error computeError and the projection onto the second-order cone;
- *  RFC3D_NSGS uses them with dim = 5 and the rolling cone, since 2026-12-28).
+ *  RFC3D_NSGS uses them with dim = 5 and the rolling cone, since 2026-12-28, and with dim = 6
+ *  and the rolling and spinning cone). dim <= NSGS_ACCELERATION_MAX_DIM, else no
+ *  acceleration (with a warning).
  *  \param name name of the solver in the messages
  *  \return 1 if an acceleration is selected, 0 otherwise */
 int nsgs_acceleration_init(NSGS_Acceleration* acc, int nc, int dim, const char* name,

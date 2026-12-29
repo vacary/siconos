@@ -273,3 +273,172 @@ unsigned rolling_cone_projection_jacobian(double* H, double* r, double mu, doubl
       return 20;
   }
 }
+
+/* ===========================================================================
+ * Cones of several blocks sharing the normal component (rolling and spinning)
+ * =========================================================================== */
+
+/* Active set of the projection of x: status, normal component t of the projection, norms n
+   of the blocks and their offsets. On the boundary, active[b] = 1 for the active blocks. */
+static unsigned shared_normal_cones_active_set(const double* x, int nblocks, const int* sizes,
+                                               const double* c, double* n, int* offset,
+                                               int* active, double* t) {
+  int off = 1;
+  double polar = 0.0;
+  int inside = 1;
+  for (int b = 0; b < nblocks; b++) {
+    offset[b] = off;
+    double n2 = 0.0;
+    for (int k = 0; k < sizes[b]; k++) n2 += x[off + k] * x[off + k];
+    n[b] = sqrt(n2);
+    off += sizes[b];
+    polar += c[b] * n[b];
+    if (n[b] > c[b] * x[0]) inside = 0;
+    active[b] = 0;
+  }
+  if (polar <= -x[0]) {
+    *t = 0.0;
+    return SHARED_NORMAL_CONES_POLAR;
+  }
+  if (inside) {
+    *t = x[0];
+    return SHARED_NORMAL_CONES_INSIDE;
+  }
+  /* blocks of positive coefficient and norm, sorted by decreasing breakpoint n_b / c_b; the
+     blocks of coefficient 0 and positive norm are always active (projected to 0) */
+  int order[SHARED_NORMAL_CONES_MAX_BLOCKS];
+  double breakpoint[SHARED_NORMAL_CONES_MAX_BLOCKS];
+  int m = 0;
+  unsigned mask = 0;
+  for (int b = 0; b < nblocks; b++) {
+    if (c[b] > 0.0) {
+      if (n[b] > 0.0) {
+        const double bp = n[b] / c[b];
+        int j = m++;
+        while (j > 0 && breakpoint[j - 1] < bp) {
+          breakpoint[j] = breakpoint[j - 1];
+          order[j] = order[j - 1];
+          j--;
+        }
+        breakpoint[j] = bp;
+        order[j] = b;
+      }
+    } else if (n[b] > 0.0) {
+      active[b] = 1;
+      mask |= 1u << b;
+    }
+  }
+  /* phi(t) = t - x_N - sum_b c_b (n_b - c_b t)_+ is strictly increasing: the root is above the
+     breakpoint j iff phi(breakpoint[j]) <= 0, where only the first j blocks of the order
+     contribute, phi = breakpoint[j] den_j - num_j. The first such j gives the active set and
+     t = num_j / den_j. Comparing signs, and not t_j with the two breakpoints around it, keeps
+     the choice right when breakpoints are equal up to round-off (a point on the boundary of
+     several blocks: the strict test then failed for every j). */
+  double num = x[0], den = 1.0;
+  int j = 0;
+  while (j < m && breakpoint[j] * den - num > 0.0) {
+    const int b = order[j];
+    num += c[b] * n[b];
+    den += c[b] * c[b];
+    j++;
+  }
+  *t = num / den;
+  for (int a = 0; a < j; a++) {
+    active[order[a]] = 1;
+    mask |= 1u << order[a];
+  }
+  return SHARED_NORMAL_CONES_BOUNDARY + mask;
+}
+
+unsigned shared_normal_cones_projection(double* x, int nblocks, const int* sizes,
+                                        const double* c) {
+  double n[SHARED_NORMAL_CONES_MAX_BLOCKS], t;
+  int offset[SHARED_NORMAL_CONES_MAX_BLOCKS], active[SHARED_NORMAL_CONES_MAX_BLOCKS];
+  unsigned status =
+      shared_normal_cones_active_set(x, nblocks, sizes, c, n, offset, active, &t);
+  if (status == SHARED_NORMAL_CONES_INSIDE) return status;
+  if (status == SHARED_NORMAL_CONES_POLAR) {
+    int dim = 1;
+    for (int b = 0; b < nblocks; b++) dim += sizes[b];
+    for (int k = 0; k < dim; k++) x[k] = 0.0;
+    return status;
+  }
+  x[0] = t;
+  for (int b = 0; b < nblocks; b++) {
+    if (!active[b]) continue;
+    const double scale = (c[b] > 0.0) ? c[b] * t / n[b] : 0.0;
+    for (int k = 0; k < sizes[b]; k++) x[offset[b] + k] *= scale;
+  }
+  return status;
+}
+
+unsigned shared_normal_cones_projection_jacobian(double* J, const double* x, int nblocks,
+                                                 const int* sizes, const double* c) {
+  double n[SHARED_NORMAL_CONES_MAX_BLOCKS], t;
+  int offset[SHARED_NORMAL_CONES_MAX_BLOCKS], active[SHARED_NORMAL_CONES_MAX_BLOCKS];
+  unsigned status =
+      shared_normal_cones_active_set(x, nblocks, sizes, c, n, offset, active, &t);
+  int dim = 1;
+  for (int b = 0; b < nblocks; b++) dim += sizes[b];
+  for (int k = 0; k < dim * dim; k++) J[k] = 0.0;
+  if (status == SHARED_NORMAL_CONES_POLAR) return status;
+  if (status == SHARED_NORMAL_CONES_INSIDE) {
+    for (int k = 0; k < dim; k++) J[k + dim * k] = 1.0;
+    return status;
+  }
+  /* g = (1, c_b s_b for the active blocks of positive coefficient, 0 elsewhere):
+     J = g g^T / D + blocks (c_b t / n_b)(I - s_b s_b^T) + identity on the inactive blocks */
+  double g[SHARED_NORMAL_CONES_MAX_DIM];
+  double den = 1.0;
+  for (int k = 0; k < dim; k++) g[k] = 0.0;
+  g[0] = 1.0;
+  for (int b = 0; b < nblocks; b++) {
+    if (active[b] && c[b] > 0.0) {
+      den += c[b] * c[b];
+      for (int k = 0; k < sizes[b]; k++) g[offset[b] + k] = c[b] * x[offset[b] + k] / n[b];
+    }
+  }
+  for (int col = 0; col < dim; col++)
+    for (int row = 0; row < dim; row++) J[row + dim * col] = g[row] * g[col] / den;
+  for (int b = 0; b < nblocks; b++) {
+    const int o = offset[b];
+    if (!active[b]) {
+      for (int k = 0; k < sizes[b]; k++) J[(o + k) + dim * (o + k)] = 1.0;
+    } else if (c[b] > 0.0) {
+      const double a = c[b] * t / n[b];
+      for (int k = 0; k < sizes[b]; k++)
+        for (int l = 0; l < sizes[b]; l++) {
+          const double sk = x[o + k] / n[b], sl = x[o + l] / n[b];
+          J[(o + k) + dim * (o + l)] += a * ((k == l ? 1.0 : 0.0) - sk * sl);
+        }
+    }
+  }
+  return status;
+}
+
+static const int rolling_spinning_cone_sizes[3] = {2, 2, 1};
+
+unsigned rolling_spinning_cone_projection(double* r, double mu, double mur, double mus) {
+  const double c[3] = {mu, mur, mus};
+  return shared_normal_cones_projection(r, 3, rolling_spinning_cone_sizes, c);
+}
+
+unsigned rolling_spinning_cone_dual_projection(double* u, double mu, double mur, double mus) {
+  const double c[3] = {mu, mur, mus};
+  double v[6];
+  for (int i = 0; i < 6; i++) v[i] = -u[i];
+  unsigned status = shared_normal_cones_projection(v, 3, rolling_spinning_cone_sizes, c);
+  if (status == SHARED_NORMAL_CONES_POLAR) return SHARED_NORMAL_CONES_INSIDE;
+  if (status == SHARED_NORMAL_CONES_INSIDE) {
+    for (int i = 0; i < 6; i++) u[i] = 0.0;
+    return SHARED_NORMAL_CONES_POLAR;
+  }
+  for (int i = 0; i < 6; i++) u[i] += v[i];
+  return status;
+}
+
+unsigned rolling_spinning_cone_projection_jacobian(double* H, const double* r, double mu,
+                                                   double mur, double mus) {
+  const double c[3] = {mu, mur, mus};
+  return shared_normal_cones_projection_jacobian(H, r, 3, rolling_spinning_cone_sizes, c);
+}

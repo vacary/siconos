@@ -25,6 +25,7 @@
 #include "numerics_verbose.h"
 #include "op5x5.h"  // for cpy3, mvp3x3
 #include "rolling_friction_3d_compute_error.h"
+#include "rolling_friction_3d_local_dense.h"  // for rfc3d_dense_solve
 #include "rolling_friction_3d_local_problem_tools.h"
 #include "rolling_naturalmap_functions.h"
 
@@ -38,6 +39,29 @@
 #include "NumericsVector.h"
 #endif
 static computeNonsmoothFunction Function = NULL;
+
+/* natural map and its Jacobian in dimension d: Function (5, rolling friction) or the rolling
+   and spinning natural map (6) */
+static void natural_map(int d, double* r, double* v, double mu, double mur, double mus,
+                        double* rho, double* F, double* A, double* B) {
+  if (d == 6)
+    rolling_spinning_friction_3D_computeNaturalMap(r, v, mu, mur, mus, rho, F, A, B);
+  else
+    Function(r, v, mu, mur, rho, F, A, B);
+}
+
+/* De Saxce shift mu ||v_T|| + mu_r ||v_R|| (+ mu_s |v_S|) */
+static double desaxce_shift(int d, const double* v, double mu, double mur, double mus) {
+  double shift = mu * sqrt(v[1] * v[1] + v[2] * v[2]) + mur * sqrt(v[3] * v[3] + v[4] * v[4]);
+  if (d == 6) shift += mus * fabs(v[5]);
+  return shift;
+}
+
+static double norm_d(int d, const double* x) {
+  double s2 = 0.0;
+  for (int i = 0; i < d; i++) s2 += x[i] * x[i];
+  return sqrt(fmax(0, s2));
+}
 static NewtonFunctionPtr F = NULL;
 static NewtonFunctionPtr jacobianF = NULL;
 
@@ -50,20 +74,16 @@ static int Fsize;
 static double rolling_friction_3d_compute_local_error(
     RollingFrictionContactProblem* localproblem, double* local_reaction,
     SolverOptions* options) {
-  return rolling_friction_3d_local_error(
-      localproblem->M->dense, localproblem->q, localproblem->mu[0], localproblem->mu_r[0],
-      local_reaction, natural_map_error_local_smin(options));
+  const int d = localproblem->dimension;
+  return rolling_friction_3d_local_error_dim(
+      d, localproblem->M->dense, localproblem->q, localproblem->mu[0], localproblem->mu_r[0],
+      (d == 6) ? localproblem->mu_s[0] : 0.0, local_reaction,
+      natural_map_error_local_smin(options));
 }
 
 static void compute_rho_spectral_norm(RollingFrictionContactProblem* localproblem,
                                       double* rho) {
-  double* MLocal = localproblem->M->dense;
-  double eigvals[5];
-  // int info =
-  eigvals_sym5x5_for_loop(MLocal, eigvals);
-
-  // display5(eigvals);
-  rho[0] = 1.0 / (eigvals[4]);
+  rho[0] = 1.0 / rfc3d_dense_lambda_max(localproblem->dimension, localproblem->M->dense);
 }
 
 static void rolling_friction_3d_onecone_nonsmooth_newton_initialize(
@@ -140,10 +160,11 @@ static void rolling_friction_3d_onecone_nonsmooth_newton_initialize(
       avg_rho += rho[0];
 
       double m_row_norm = 0.0, sum;
-      for (int i = 0; i < 5; i++) {
+      const int d = local_p->dimension;
+      for (int i = 0; i < d; i++) {
         sum = 0.0;
-        for (int j = 0; j < 5; j++) {
-          sum += fabs(local_p->M->dense[i + j * 5]);
+        for (int j = 0; j < d; j++) {
+          sum += fabs(local_p->M->dense[i + j * d]);
         }
         m_row_norm = max(sum, m_row_norm);
       }
@@ -200,11 +221,7 @@ int rolling_friction_3d_onecone_nonsmooth_Newton_solvers_solve(
 
   double* q = localproblem->q;
   if (q[0] > -DBL_EPSILON) {
-    r_local[0] = 0.0;
-    r_local[1] = 0.0;
-    r_local[2] = 0.0;
-    r_local[3] = 0.0;
-    r_local[4] = 0.0;
+    for (int i = 0; i < localproblem->dimension; i++) r_local[i] = 0.0;
     numerics_printf_verbose(
         2, "rolling_friction_3d_nsn  take off, trivial solution reaction = 0, velocity = q.");
     info = 0;
@@ -286,6 +303,7 @@ void rolling_friction_3d_onecone_nonsmooth_Newton_update(
   /*  coefficient for current block*/
   localproblem->mu[0] = problem->mu[cone];
   localproblem->mu_r[0] = problem->mu_r[cone];
+  if (problem->dimension == 6) localproblem->mu_s[0] = problem->mu_s[cone];
 }
 
 /* Goldstein-Price line search on the merit function q(t) = |F(r + t dR)|^2 / 2 along the
@@ -295,10 +313,12 @@ void rolling_friction_3d_onecone_nonsmooth_Newton_update(
  * \return 0 on success, -1 if the step was not accepted in LSitermax trials (t_opt then holds
  * the last trial) or if dR is not a descent direction (t_opt unchanged) */
 static int line_search_gp(RollingFrictionContactProblem* localproblem, double* t_opt,
-                          const double r_local[5], const double dR[5], double* rho,
-                          int LSitermax, const double F0[5], const double minus_AWplusB[25]) {
+                          const double* r_local, const double* dR, double* rho, int LSitermax,
+                          const double* F0, const double* minus_AWplusB) {
+  const int d = localproblem->dimension;
   const double mu = localproblem->mu[0];
   const double mu_r = localproblem->mu_r[0];
+  const double mu_s = (d == 6) ? localproblem->mu_s[0] : 0.0;
   const double* qLocal = localproblem->q;
   const double* MLocal = localproblem->M->dense;
   const double inf = 1e20;
@@ -306,21 +326,24 @@ static int line_search_gp(RollingFrictionContactProblem* localproblem, double* t
   double alpha = *t_opt, alphamin = 0.0, alphamax = inf;
 
   /* q(0) and q'(0) = F . (A W + B) dR */
-  double q0 =
-      0.5 * (F0[0] * F0[0] + F0[1] * F0[1] + F0[2] * F0[2] + F0[3] * F0[3] + F0[4] * F0[4]);
-  double JdR[5] = {0., 0., 0., 0., 0.};
-  mvp5x5(minus_AWplusB, dR, JdR);
+  double q0 = 0.0;
+  for (int i = 0; i < d; i++) q0 += F0[i] * F0[i];
+  q0 *= 0.5;
+  double JdR[6] = {0., 0., 0., 0., 0., 0.};
+  rfc3d_dense_mv_add(d, minus_AWplusB, dR, JdR);
   double dqdt0 = 0.0;
-  for (int i = 0; i < 5; i++) dqdt0 -= F0[i] * JdR[i];
+  for (int i = 0; i < d; i++) dqdt0 -= F0[i] * JdR[i];
   if (!(dqdt0 < 0.0)) return -1;
 
-  double tmp[5], v_local[5], F[5];
+  double tmp[6], v_local[6], F[6];
   for (int iter = 0; iter < LSitermax; iter++) {
-    for (int i = 0; i < 5; i++) tmp[i] = r_local[i] + alpha * dR[i];
-    cpy5((double*)qLocal, v_local);
-    mvp5x5(MLocal, tmp, v_local);
-    Function(tmp, v_local, mu, mu_r, rho, F, NULL, NULL);
-    double q = 0.5 * (F[0] * F[0] + F[1] * F[1] + F[2] * F[2] + F[3] * F[3] + F[4] * F[4]);
+    for (int i = 0; i < d; i++) tmp[i] = r_local[i] + alpha * dR[i];
+    for (int i = 0; i < d; i++) v_local[i] = qLocal[i];
+    rfc3d_dense_mv_add(d, MLocal, tmp, v_local);
+    natural_map(d, tmp, v_local, mu, mu_r, mu_s, rho, F, NULL, NULL);
+    double q = 0.0;
+    for (int i = 0; i < d; i++) q += F[i] * F[i];
+    q *= 0.5;
     double slope = (q - q0) / alpha;
     int C1 = (slope >= m2 * dqdt0);
     int C2 = (slope <= m1 * dqdt0);
@@ -348,33 +371,33 @@ int rolling_friction_3d_onecone_nonsmooth_Newton_solvers_solve_direct(
   /*     2, "--------------- rolling_friction_3d_onecone_nonsmooth_Newton_solvers_solve_direct
    * starts"); */
 
+  /* 5 (rolling friction) or 6 (rolling and spinning friction) */
+  const int d = localproblem->dimension;
   double mu = localproblem->mu[0];
   double mu_r = localproblem->mu_r[0];
+  double mu_s = (d == 6) ? localproblem->mu_s[0] : 0.0;
   double* qLocal = localproblem->q;
   double smin = natural_map_error_local_smin(options);
 
   double* MLocal = localproblem->M->dense;
 
   /* store the increment */
-  double dR[5] = {0., 0., 0., 0., 0.};
+  double dR[6] = {0., 0., 0., 0., 0., 0.};
   /* store the value fo the function */
-  double F[5] = {0., 0., 0., 0., 0.};
+  double F[6] = {0., 0., 0., 0., 0., 0.};
   /* Store the (sub)-gradient of the function */
-  double A[25];
-  zero5x5(A);
-  double B[25];
-  zero5x5(B);
+  double A[36] = {0.};
+  double B[36] = {0.};
   /* Value of AW+B */
-  double AWplusB[25];
-  zero5x5(AWplusB);
+  double AWplusB[36] = {0.};
 
   /* retrieve value of rho */
   double* rho = &options->dWork[iparam[SICONOS_FRICTION_3D_CURRENT_CONTACT_NUMBER]];
 
   /* compute the velocity */
-  double v_local[5] = {0., 0., 0., 0., 0.};
-  cpy5(qLocal, v_local);
-  mvp5x5(MLocal, r_local, v_local);
+  double v_local[6] = {0., 0., 0., 0., 0., 0.};
+  for (int i = 0; i < d; i++) v_local[i] = qLocal[i];
+  rfc3d_dense_mv_add(d, MLocal, r_local, v_local);
 
   int itermax = SOLVER_MAX_ITER(options);
   /* damped Newton (Goldstein-Price line search) on option, as FC3D ONECONTACT_NSN_GP */
@@ -387,13 +410,10 @@ int rolling_friction_3d_onecone_nonsmooth_Newton_solvers_solve_direct(
   // int info_solv5x5;
 
   /* compute first residue */
-  Function(r_local, v_local, mu, mu_r, rho, F, NULL, NULL);
+  natural_map(d, r_local, v_local, mu, mu_r, mu_s, rho, F, NULL, NULL);
 
   double residual_old = natural_map_error_newton_residual(
-      5, F, r_local, v_local, qLocal, rho, 0,
-      mu * sqrt(v_local[1] * v_local[1] + v_local[2] * v_local[2]) +
-          mu_r * sqrt(v_local[3] * v_local[3] + v_local[4] * v_local[4]),
-      smin);
+      d, F, r_local, v_local, qLocal, rho, 0, desaxce_shift(d, v_local, mu, mu_r, mu_s), smin);
 
   SET_SOLVER_RESIDUAL(options, residual_old);
 
@@ -405,8 +425,7 @@ int rolling_friction_3d_onecone_nonsmooth_Newton_solvers_solve_direct(
                             "tol");
   numerics_printf_verbose(
       2, "%-12s %-6d %-4d %-12.4e %-12.4e %-12.4e %-12.4e", "rolling_friction_3d_nsn",
-      iparam[SICONOS_FRICTION_3D_CURRENT_CONTACT_NUMBER], inew,
-      sqrt(dR[0] * dR[0] + dR[1] * dR[1] + dR[2] * dR[2] + dR[3] * dR[3] + dR[4] * dR[4]),
+      iparam[SICONOS_FRICTION_3D_CURRENT_CONTACT_NUMBER], inew, norm_d(d, dR),
       SOLVER_RESIDUAL(options),
       (verbose >= 2) ? rolling_friction_3d_compute_local_error(localproblem, r_local, options)
                      : 0.0,
@@ -418,20 +437,15 @@ int rolling_friction_3d_onecone_nonsmooth_Newton_solvers_solve_direct(
 
   for (inew = 1; inew < itermax; ++inew) {
     /* Update function and gradient */
-    Function(r_local, v_local, mu, mu_r, rho, F, A, B);
-    DEBUG_EXPR(printf("F"); display5(F));
+    natural_map(d, r_local, v_local, mu, mu_r, mu_s, rho, F, A, B);
     /* compute -(A MLocal +B) */
-    mm5x5(A, MLocal, AWplusB);
-    add5x5(B, AWplusB);
-    scal5x5(-1., AWplusB);
-    DEBUG_EXPR(printf("AWplusB"); display5x5(AWplusB));
-
-    DEBUG_EXPR_WE(double F_save[5]; cpy5(F, F_save););
+    rfc3d_dense_mm(d, A, MLocal, AWplusB);
+    for (int i = 0; i < d * d; i++) AWplusB[i] = -(B[i] + AWplusB[i]);
 
     /* Solve the linear system: a singular -(A W + B) stops the local solve with the current
        reaction (its failure left dR = F, added to r_local, before 2026-12-28) */
-    cpy5(F, dR);
-    if (solve_5x5_gepp_for_loop(AWplusB, dR)) {
+    for (int i = 0; i < d; i++) dR[i] = F[i];
+    if (rfc3d_dense_solve(d, AWplusB, dR)) {
       numerics_printf_verbose(2, "%-12s singular Newton matrix cone %-6d %-4d",
                               "rolling_friction_3d_nsn", SOLVER_CURRENT_BLOCK(options), inew);
       SET_SOLVER_ITER_DONE(options, inew);
@@ -440,32 +454,26 @@ int rolling_friction_3d_onecone_nonsmooth_Newton_solvers_solve_direct(
     double t = 1.0;
     if (with_line_search)
       line_search_gp(localproblem, &t, r_local, dR, rho, LSitermax, F, AWplusB);
-    if (t != 1.0) scal5(t, dR);
-    double r_backup[5];
-    cpy5(r_local, r_backup);
+    if (t != 1.0)
+      for (int i = 0; i < d; i++) dR[i] *= t;
+    double r_backup[6];
+    for (int i = 0; i < d; i++) r_backup[i] = r_local[i];
 
-    DEBUG_EXPR_WE(scal5(-1., F_save); mvp5x5(AWplusB, dR, F_save);
-                  printf("linear residual %e \n", norm5_for_loop(F_save)););
-
-    DEBUG_EXPR(printf("dR"); display5(dR));
-    DEBUG_EXPR(printf("F"); display5(F));
     /* update iterates */
-    add5(dR, r_local);
+    for (int i = 0; i < d; i++) r_local[i] += dR[i];
 
     /* compute new residue */
-    cpy5(qLocal, v_local);
-    mvp5x5(MLocal, r_local, v_local);
-    Function(r_local, v_local, mu, mu_r, rho, F, NULL, NULL);
+    for (int i = 0; i < d; i++) v_local[i] = qLocal[i];
+    rfc3d_dense_mv_add(d, MLocal, r_local, v_local);
+    natural_map(d, r_local, v_local, mu, mu_r, mu_s, rho, F, NULL, NULL);
 
     residual_old = SOLVER_RESIDUAL(options);
-    double residual = natural_map_error_newton_residual(
-        5, F, r_local, v_local, qLocal, rho, 0,
-        mu * sqrt(v_local[1] * v_local[1] + v_local[2] * v_local[2]) +
-            mu_r * sqrt(v_local[3] * v_local[3] + v_local[4] * v_local[4]),
-        smin);
+    double residual =
+        natural_map_error_newton_residual(d, F, r_local, v_local, qLocal, rho, 0,
+                                          desaxce_shift(d, v_local, mu, mu_r, mu_s), smin);
     if (!isfinite(residual)) {
       /* non-finite step: back to the previous reaction, the local solve stops */
-      cpy5(r_backup, r_local);
+      for (int i = 0; i < d; i++) r_local[i] = r_backup[i];
       numerics_printf_verbose(2, "%-12s non-finite residual cone %-6d %-4d",
                               "rolling_friction_3d_nsn", SOLVER_CURRENT_BLOCK(options), inew);
       SET_SOLVER_ITER_DONE(options, inew);
@@ -473,15 +481,13 @@ int rolling_friction_3d_onecone_nonsmooth_Newton_solvers_solve_direct(
     }
     SET_SOLVER_RESIDUAL(options, residual);
 
-    numerics_printf_verbose(2, "%-12s %-6d %-4d %-12.4e %-12.4e %-12.4e %-12.4e",
-                            "rolling_friction_3d_nsn", SOLVER_CURRENT_BLOCK(options), inew,
-                            sqrt(fmax(0, dR[0] * dR[0] + dR[1] * dR[1] + dR[2] * dR[2] +
-                                             dR[3] * dR[3] + dR[4] * dR[4])),
-                            SOLVER_RESIDUAL(options),
-                            (verbose >= 2) ? rolling_friction_3d_compute_local_error(
-                                                 localproblem, r_local, options)
-                                           : 0.0,
-                            SOLVER_TOL(options));
+    numerics_printf_verbose(
+        2, "%-12s %-6d %-4d %-12.4e %-12.4e %-12.4e %-12.4e", "rolling_friction_3d_nsn",
+        SOLVER_CURRENT_BLOCK(options), inew, norm_d(d, dR), SOLVER_RESIDUAL(options),
+        (verbose >= 2)
+            ? rolling_friction_3d_compute_local_error(localproblem, r_local, options)
+            : 0.0,
+        SOLVER_TOL(options));
 
     if (SOLVER_RESIDUAL(options) < SOLVER_TOL(options)) {
       SET_SOLVER_ITER_DONE(options, inew);
@@ -493,9 +499,7 @@ int rolling_friction_3d_onecone_nonsmooth_Newton_solvers_solve_direct(
                               "%-12s no further progress.  %-6d %-4d  residual-residual-old = "
                               " %-12.4e  |dr| = %-12.4e",
                               "rolling_friction_3d_nsn", SOLVER_CURRENT_BLOCK(options), inew,
-                              fabs(SOLVER_RESIDUAL(options) - residual_old),
-                              sqrt(fmax(0, dR[0] * dR[0] + dR[1] * dR[1] + dR[2] * dR[2] +
-                                               dR[3] * dR[3] + dR[4] * dR[4])));
+                              fabs(SOLVER_RESIDUAL(options) - residual_old), norm_d(d, dR));
       return 1;
     }
     /* if (sqrt(fmax(0.,rel_error_2)) < DBL_EPSILON) { */

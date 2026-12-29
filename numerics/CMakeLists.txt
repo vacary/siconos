@@ -495,5 +495,7 @@ list(APPEND ${COMPONENT}_HDRS_EXCLUDE src/FrictionContact/Generated/funcodegen.h
 # internal headers of the GFC3D interior point methods
 list(APPEND ${COMPONENT}_HDRS_EXCLUDE src/FrictionContact/gfc3d_ipm_fp_internal.h
   src/FrictionContact/gfc3d_ipm_kkt.h)
+# internal dense helpers of the one-contact rolling friction solvers
+list(APPEND ${COMPONENT}_HDRS_EXCLUDE src/RollingFrictionContact/rolling_friction_3d_local_dense.h)
 
 siconos_component_install_setup(${COMPONENT})

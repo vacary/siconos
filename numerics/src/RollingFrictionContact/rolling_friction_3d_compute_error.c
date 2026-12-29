@@ -42,11 +42,20 @@ void rolling_friction_3d_unitary_compute_and_add_error(double r[5], double u[5],
 void rolling_friction_3d_compute_modified_local_velocity(int nc, const double* u,
                                                          const double* mu, const double* mur,
                                                          double* u_modified) {
-  for (int i = 0, i5 = 0; i < nc; i++, i5 += 5) {
-    const double shift = mu[i] * sqrt(u[i5 + 1] * u[i5 + 1] + u[i5 + 2] * u[i5 + 2]) +
-                         mur[i] * sqrt(u[i5 + 3] * u[i5 + 3] + u[i5 + 4] * u[i5 + 4]);
-    for (int k = 1; k < 5; k++) u_modified[i5 + k] = u[i5 + k];
-    u_modified[i5] = u[i5] + shift;
+  rolling_friction_3d_compute_modified_local_velocity_dim(nc, 5, u, mu, mur, NULL, u_modified);
+}
+
+void rolling_friction_3d_compute_modified_local_velocity_dim(int nc, int dim, const double* u,
+                                                             const double* mu,
+                                                             const double* mur,
+                                                             const double* mus,
+                                                             double* u_modified) {
+  for (int i = 0, id = 0; i < nc; i++, id += dim) {
+    double shift = mu[i] * sqrt(u[id + 1] * u[id + 1] + u[id + 2] * u[id + 2]) +
+                   mur[i] * sqrt(u[id + 3] * u[id + 3] + u[id + 4] * u[id + 4]);
+    if (dim == 6) shift += mus[i] * fabs(u[id + 5]);
+    for (int k = 1; k < dim; k++) u_modified[id + k] = u[id + k];
+    u_modified[id] = u[id] + shift;
   }
 }
 
@@ -62,9 +71,15 @@ int rolling_friction_3d_compute_error(RollingFrictionContactProblem* problem, do
   /* Computes velocity = Mreaction + q */
   int incx = 1, incy = 1;
   int nc = problem->numberOfContacts;
-  int n = nc * 5;
+  /* 5: rolling friction, 6: rolling and spinning friction (mu_s) */
+  const int dim = (problem->dimension == 6) ? 6 : 5;
+  int n = nc * dim;
   double* mu = problem->mu;
   double* mur = problem->mu_r;
+  double* mus = problem->mu_s;
+  if (dim == 6 && !mus)
+    return numerics_error("rolling_friction_3d_compute_error",
+                          "dimension 6 (spinning friction) without mu_s");
 
   /* velocity = M reaction + q, and its reference |M reaction| + |q| for the scale */
   (void)incx;
@@ -87,14 +102,14 @@ int rolling_friction_3d_compute_error(RollingFrictionContactProblem* problem, do
     free(w_ref);
     return numerics_error("rolling_friction_3d_compute_error", "bad alloc");
   }
-  rolling_friction_3d_compute_modified_local_velocity(nc, velocity, mu, mur, v);
+  rolling_friction_3d_compute_modified_local_velocity_dim(nc, dim, velocity, mu, mur, mus, v);
   const NaturalMapErrorScaling defaults = {
       NATURAL_MAP_ERROR_NORM_EUCLIDEAN,  NATURAL_MAP_ERROR_SCOPE_PER_BLOCK,
       NATURAL_MAP_ERROR_REDUCTION_MIXED, 1.0,
       NATURAL_MAP_ERROR_RHO_BLOCK,       0.0};
   NaturalMapErrorScaling scaling = natural_map_error_scaling(options, defaults);
-  ConvexSet K = convex_set(CONVEX_SET_ROLLING_CONE, 5, nc, mu, mur);
-  const double* rho = natural_map_error_rho_cached(options, problem->M, nc, 5, NULL,
+  ConvexSet K = convex_set3(CONVEX_SET_ROLLING_CONE, dim, nc, mu, mur, mus);
+  const double* rho = natural_map_error_rho_cached(options, problem->M, nc, dim, NULL,
                                                    scaling.rho_mode, w_ref + n);
   /* the s_min of the local errors goes to the cache of the options, where the NSGS solver
      reads it for its local solver (docs/devel/NATURAL_MAP_ERROR.md section 7) */
@@ -114,10 +129,17 @@ int rolling_friction_3d_compute_error(RollingFrictionContactProblem* problem, do
 
 double rolling_friction_3d_local_error(const double W[25], const double q[5], double mu,
                                        double mu_r, const double r[5], double smin) {
-  double v[5], vref[5];
-  const double rho = natural_map_error_local_terms(5, W, q, r, v, vref);
+  return rolling_friction_3d_local_error_dim(5, W, q, mu, mu_r, 0.0, r, smin);
+}
+
+double rolling_friction_3d_local_error_dim(int dim, const double* W, const double* q,
+                                           double mu, double mu_r, double mu_s,
+                                           const double* r, double smin) {
+  double v[6], vref[6];
+  const double rho = natural_map_error_local_terms(dim, W, q, r, v, vref);
   v[0] += mu * sqrt(v[1] * v[1] + v[2] * v[2]) + mu_r * sqrt(v[3] * v[3] + v[4] * v[4]);
+  if (dim == 6) v[0] += mu_s * fabs(v[5]);
   const NaturalMapErrorScaling scaling = NATURAL_MAP_ERROR_DEFAULT_SCALING;
-  ConvexSet K = convex_set(CONVEX_SET_ROLLING_CONE, 5, 1, &mu, &mu_r);
+  ConvexSet K = convex_set3(CONVEX_SET_ROLLING_CONE, dim, 1, &mu, &mu_r, &mu_s);
   return natural_map_error_block(&scaling, &K, r, v, vref, rho, smin);
 }

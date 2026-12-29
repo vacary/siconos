@@ -255,6 +255,29 @@ def test_rolling_friction_contact_build():
     del pb
 
 
+def test_rolling_spinning_friction_contact_build():
+    """dimension 6 (rolling and spinning friction): mu_s required, only for dimension 6"""
+    nc = 2
+    n = 6 * nc
+    M = np.eye(n, order="F")
+    q = -np.ones(n)
+    mu, mu_r, mu_s = np.ones(nc), 0.1 * np.ones(nc), 0.01 * np.ones(nc)
+    pb = sn.RollingFrictionContactProblem(6, nc, M, q, mu, mu_r, mu_s)
+    assert pb.dimension == 6
+    assert np.allclose(pb.mu_s(), mu_s)
+    with pytest.raises(RuntimeError):
+        sn.RollingFrictionContactProblem(6, nc, M, q, mu, mu_r)
+    M5, q5 = np.eye(5 * nc, order="F"), -np.ones(5 * nc)
+    with pytest.raises(RuntimeError):
+        sn.RollingFrictionContactProblem(5, nc, M5, q5, mu, mu_r, mu_s)
+    assert sn.RollingFrictionContactProblem(5, nc, M5, q5, mu, mu_r).mu_s() is None
+    H = np.zeros((7, n), order="F")
+    gpb = sn.GlobalRollingFrictionContactProblem(
+        6, nc, np.eye(7), H, np.ones(7), mu, mu_r, mu_s
+    )
+    assert np.allclose(gpb.mu_s(), mu_s)
+
+
 def test_rolling_friction_contact_sparse_build():
 
     nc = 2

@@ -69,12 +69,32 @@ static void rolling_fc3d_admm_zero(size_t n, double* x) {
   if (x && n > 0) memset(x, 0, n * sizeof(double));
 }
 
+/* projections onto the cone of a contact and its dual: rolling cone (dimension 5) or rolling
+   and spinning cone (dimension 6) */
+static void rfc3d_admm_cone_projection(RollingFrictionContactProblem* problem, int contact,
+                                       double* z) {
+  if (problem->dimension == 6)
+    rolling_spinning_cone_projection(z, problem->mu[contact], problem->mu_r[contact],
+                                     problem->mu_s[contact]);
+  else
+    rolling_cone_projection(z, problem->mu[contact], problem->mu_r[contact]);
+}
+
+static void rfc3d_admm_dual_cone_projection(RollingFrictionContactProblem* problem,
+                                            int contact, double* z) {
+  if (problem->dimension == 6)
+    rolling_spinning_cone_dual_projection(z, problem->mu[contact], problem->mu_r[contact],
+                                          problem->mu_s[contact]);
+  else
+    rolling_cone_dual_projection(z, problem->mu[contact], problem->mu_r[contact]);
+}
+
 /* the state of this call: the one of the options if it is RFC3D_ADMM's and of the same sizes,
  * else a new one kept in the options; zero arrays (each call starts as with a new state) */
 static Rolling_Fc3d_Admm_data* rolling_fc3d_admm_state(RollingFrictionContactProblem* problem,
                                                        SolverOptions* options) {
   size_t nc = (size_t)problem->numberOfContacts;
-  size_t m = 5 * nc;
+  size_t m = (size_t)problem->dimension * nc; /* dimension 5, or 6 with spinning friction */
   int asymmetric = options->iparam[SICONOS_FRICTION_3D_ADMM_IPARAM_SYMMETRY] ==
                        SICONOS_FRICTION_3D_ADMM_FORCED_ASYMMETRY ||
                    options->iparam[SICONOS_FRICTION_3D_ADMM_IPARAM_SYMMETRY] ==
@@ -140,7 +160,7 @@ static void rolling_friction_3d_admm_symmetric(RollingFrictionContactProblem* re
   /* Number of contacts */
   int nc = problem->numberOfContacts;
   /* int n = problem->M->size0; */
-  int m = 5 * nc;
+  int m = problem->dimension * nc; /* dimension 5, or 6 with spinning friction */
   NumericsMatrix* M = NULL;
   NumericsMatrix* M_sparse_copy = NULL;
   /* matrix of the problem for the error: the user's (M_user, when problem->M is a symmetrized
@@ -163,8 +183,6 @@ static void rolling_friction_3d_admm_symmetric(RollingFrictionContactProblem* re
     M = problem->M;
   }
   double* q = problem->q;
-  double* mu = problem->mu;
-  double* mu_r = problem->mu_r;
   // double alpha_r=0.0;
   RollingFrictionContactProblem* rescaled_problem = problem;
   if (options->iparam[SICONOS_FRICTION_3D_IPARAM_RESCALING] ==
@@ -264,7 +282,7 @@ static void rolling_friction_3d_admm_symmetric(RollingFrictionContactProblem* re
     NM_gemv(1.0, M, reaction, 1.0, velocity);
 
     for (contact = 0; contact < nc; ++contact) {
-      pos = contact * 5;
+      pos = contact * problem->dimension;
       /* xi is equal to velocity on the tangential at convergence */
       /* normUT = rho*sqrt(xi[pos + 1] * xi[pos + 1] + xi[pos + 2] * xi[pos + 2]); */
       normUT =
@@ -274,6 +292,8 @@ static void rolling_friction_3d_admm_symmetric(RollingFrictionContactProblem* re
 
       q_s[pos] += problem->mu[contact] * normUT;
       q_s[pos] += problem->mu_r[contact] * normOmegaT;
+      if (problem->dimension == 6)
+        q_s[pos] += problem->mu_s[contact] * fabs(velocity[pos + 5]);
     }
 
     /********************/
@@ -312,7 +332,7 @@ static void rolling_friction_3d_admm_symmetric(RollingFrictionContactProblem* re
 
     /* Loop through the contact points */
     for (contact = 0; contact < nc; ++contact) {
-      rolling_cone_projection(&z[contact * 5], mu[contact], mu_r[contact]);
+      rfc3d_admm_cone_projection(problem, contact, &z[contact * problem->dimension]);
     }
     DEBUG_PRINT("After projection :");
     DEBUG_EXPR(NV_display(z, m));
@@ -557,11 +577,9 @@ static void rolling_friction_3d_admm_asymmetric(
   /* Number of contacts */
   int nc = problem->numberOfContacts;
   /* int n = problem->M->size0; */
-  int m = 5 * nc;
+  int m = problem->dimension * nc; /* dimension 5, or 6 with spinning friction */
   NumericsMatrix* M = problem->M;
   double* q = problem->q;
-  double* mu = problem->mu;
-  double* mu_r = problem->mu_r;
 
   /*****  ADMM iterations *****/
   int iter = 0;      /* Current iteration number */
@@ -689,7 +707,7 @@ static void rolling_friction_3d_admm_asymmetric(
     NM_gemv(1.0, M, reaction, 1.0, velocity);
 
     for (contact = 0; contact < nc; ++contact) {
-      pos = contact * 5;
+      pos = contact * problem->dimension;
       normUT =
           sqrt(velocity[pos + 1] * velocity[pos + 1] + velocity[pos + 2] * velocity[pos + 2]);
       normOmegaT =
@@ -697,6 +715,8 @@ static void rolling_friction_3d_admm_asymmetric(
 
       q_s[pos] += problem->mu[contact] * normUT;
       q_s[pos] += problem->mu_r[contact] * normOmegaT;
+      if (problem->dimension == 6)
+        q_s[pos] += problem->mu_s[contact] * fabs(velocity[pos + 5]);
     }
     for (int i = 0; i < m; i++) {
       b_s[i] = q_s[i];
@@ -743,10 +763,10 @@ static void rolling_friction_3d_admm_asymmetric(
 
     /* Loop through the contact points */
     for (contact = 0; contact < nc; ++contact) {
-      rolling_cone_dual_projection(&z[contact * 5], mu[contact], mu_r[contact]);
+      rfc3d_admm_dual_cone_projection(problem, contact, &z[contact * problem->dimension]);
     }
     for (contact = 0; contact < nc; ++contact) {
-      rolling_cone_projection(&z[contact * 5 + m], mu[contact], mu_r[contact]);
+      rfc3d_admm_cone_projection(problem, contact, &z[contact * problem->dimension + m]);
     }
 
     DEBUG_PRINT("After projection :");
@@ -1003,7 +1023,8 @@ void rolling_friction_3d_admm(RollingFrictionContactProblem* restrict problem,
   /* Number of contacts */
   int nc = problem->numberOfContacts;
   /* int n = problem->M->size0; */
-  int m = 5 * nc; /* 3 * nc before 2026-12-28: norms of q, velocity, reaction on 3/5 of them */
+  /* 3 * nc before 2026-12-28: norms of q, velocity, reaction on 3/5 of them */
+  int m = problem->dimension * nc;
 
   NumericsMatrix* M = problem->M;
   assert((int)M->size0 == M->size1);

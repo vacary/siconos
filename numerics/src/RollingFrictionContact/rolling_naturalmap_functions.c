@@ -153,3 +153,57 @@ void rolling_friction_3D_computeNaturalMap(double R[5], double velocity[5], doub
     DEBUG_EXPR_WE(printf("A:"); display5x5(A00););
   }
 }
+
+void rolling_spinning_friction_3D_computeNaturalMap(const double reaction[6],
+                                                    const double velocity[6], double mu,
+                                                    double mur, double mus,
+                                                    const double rho[1], double result[6],
+                                                    double A[36], double B[36]) {
+  const double r = *rho;
+  const double* v = velocity;
+  const double normVT = sqrt(v[1] * v[1] + v[2] * v[2]);
+  const double normOmegaT = sqrt(v[3] * v[3] + v[4] * v[4]);
+  double RV[6];
+  RV[0] = reaction[0] - r * (v[0] + mu * normVT + mur * normOmegaT + mus * fabs(v[5]));
+  for (int i = 1; i < 6; i++) RV[i] = reaction[i] - r * v[i];
+  for (int i = 0; i < 6; i++) result[i] = RV[i];
+  unsigned where = rolling_spinning_cone_projection(result, mu, mur, mus);
+  for (int i = 0; i < 6; i++) result[i] = reaction[i] - result[i];
+  if (!(A && B)) return;
+
+  for (int i = 0; i < 36; i++) A[i] = B[i] = 0.0;
+  if (where == SHARED_NORMAL_CONES_POLAR) {
+    for (int i = 0; i < 6; i++) B[i + 6 * i] = 1.0;
+    return;
+  }
+  /* rho (I + D): D = derivative of the shift, row 0, with the unit directions of v_T, v_R and
+     the sign of v_S (the conventions of rolling_friction_3D_computeNaturalMap at 0) */
+  double s[6] = {0.0, 1.0, 0.0, 1.0, 0.0, 1.0};
+  if (normVT > 0.0) {
+    s[1] = v[1] / normVT;
+    s[2] = v[2] / normVT;
+  }
+  if (normOmegaT > 0.0) {
+    s[3] = v[3] / normOmegaT;
+    s[4] = v[4] / normOmegaT;
+  }
+  if (v[5] < 0.0) s[5] = -1.0;
+  const double c[6] = {0.0, mu, mu, mur, mur, mus};
+  double ID[36] = {0.0}; /* rho (I + D) */
+  for (int i = 0; i < 6; i++) ID[i + 6 * i] = r;
+  for (int j = 1; j < 6; j++) ID[0 + 6 * j] = r * c[j] * s[j];
+  if (where == SHARED_NORMAL_CONES_INSIDE) {
+    for (int i = 0; i < 36; i++) A[i] = ID[i];
+    return;
+  }
+  double H[36];
+  rolling_spinning_cone_projection_jacobian(H, RV, mu, mur, mus);
+  /* A = H rho (I + D), B = I - H */
+  for (int j = 0; j < 6; j++)
+    for (int i = 0; i < 6; i++) {
+      double sum = 0.0;
+      for (int k = 0; k < 6; k++) sum += H[i + 6 * k] * ID[k + 6 * j];
+      A[i + 6 * j] = sum;
+      B[i + 6 * j] = ((i == j) ? 1.0 : 0.0) - H[i + 6 * j];
+    }
+}

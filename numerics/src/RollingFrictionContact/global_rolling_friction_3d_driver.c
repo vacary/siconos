@@ -93,10 +93,13 @@ static int global_rolling_friction_3d_driver_body(GlobalRollingFrictionContactPr
 
   int info = -1;
 
-  if (problem->dimension != 5)
+  /* 5: rolling friction; 6: rolling and spinning friction (mu_s), solved by NSGS_WR only */
+  if (problem->dimension != 5 && problem->dimension != 6)
     return numerics_error(
         "global_rolling_friction_3d_driver",
         "Dimension of the problem : problem-> dimension is not compatible or is not set");
+  if (problem->dimension == 6 && !problem->mu_s)
+    return numerics_error("global_rolling_friction_3d_driver", "dimension 6 without mu_s");
 
   /* if there is no contact, we compute directly the global velocity as M^{-1}q */
   int m = problem->H->size1;
@@ -119,6 +122,12 @@ static int global_rolling_friction_3d_driver_body(GlobalRollingFrictionContactPr
       break;
     }
     case SICONOS_GLOBAL_ROLLING_FRICTION_3D_IPM: {
+      if (problem->dimension == 6) {
+        info = numerics_error("global_rolling_friction_3d_driver",
+                              "GRFC3D_IPM does not handle spinning friction (dimension 6): "
+                              "use GRFC3D_NSGS_WR");
+        break;
+      }
       // printf("\n global_rolling_friction_3d_driver.c global_rolling_friction_3d_driver
       // global_rolling_friction_3d_IPM 006 OK\n");
       global_rolling_friction_3d_IPM(problem, reaction, velocity, globalVelocity, &info,

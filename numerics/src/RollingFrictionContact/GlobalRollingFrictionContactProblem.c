@@ -40,6 +40,7 @@ GlobalRollingFrictionContactProblem* globalRollingFrictionContactProblem_new(voi
   problem->b = NULL;
   problem->mu = NULL;
   problem->mu_r = NULL;
+  problem->mu_s = NULL;
   problem->name = NULL;
 
   return problem;
@@ -87,6 +88,10 @@ void globalRollingFrictionContact_display(GlobalRollingFrictionContactProblem* p
     NM_vector_display(problem->mu_r, problem->numberOfContacts);
   } else
     printf("No mu_R vector:\n");
+  if (problem->mu_s) {
+    printf("mu_S vector:\n");
+    NM_vector_display(problem->mu_s, problem->numberOfContacts);
+  }
 }
 
 int globalRollingFrictionContact_printInFile(GlobalRollingFrictionContactProblem* problem,
@@ -125,6 +130,10 @@ int globalRollingFrictionContact_printInFile(GlobalRollingFrictionContactProblem
     fprintf(file, "%32.24e ", problem->mu_r[i]);
   }
   fprintf(file, "\n");
+  if (d == 6) { /* rolling and spinning friction: the spinning coefficients */
+    for (i = 0; i < nc; i++) fprintf(file, "%32.24e ", problem->mu_s[i]);
+    fprintf(file, "\n");
+  }
   return 0;
 }
 
@@ -175,6 +184,10 @@ GlobalRollingFrictionContactProblem* globalRollingFrictionContact_newFromFile(FI
   problem->mu_r = NV_alloc(nc);
   for (i = 0; i < nc; i++) {
     check_io(fscanf(file, "%lf ", &(problem->mu_r[i])));
+  }
+  if (d == 6) {
+    problem->mu_s = NV_alloc(nc);
+    for (i = 0; i < nc; i++) check_io(fscanf(file, "%lf ", &(problem->mu_s[i])));
   }
   DEBUG_PRINT(
       "End --  int "
@@ -236,6 +249,10 @@ void globalRollingFrictionContactProblem_free(GlobalRollingFrictionContactProble
     free(problem->mu_r);
   }
   problem->mu_r = NULL;
+  if (problem->mu_s) {
+    free(problem->mu_s);
+  }
+  problem->mu_s = NULL;
 
   if (problem->q) {
     free(problem->q);
@@ -261,6 +278,7 @@ GlobalRollingFrictionContactProblem* globalRollingFrictionContactProblem_new_wit
   fcp->q = q;
   fcp->mu = mu;
   fcp->mu_r = mu_r;
+  fcp->mu_s = NULL;
 
   return fcp;
 }
@@ -317,6 +335,10 @@ globalRollingFrictionContact_reformulation_RollingFrictionContact(
 
   localproblem->mu_r = NV_alloc(problem->numberOfContacts);
   NV_copy(problem->numberOfContacts, problem->mu_r, localproblem->mu_r);
+  if (problem->mu_s) {
+    localproblem->mu_s = NV_alloc(problem->numberOfContacts);
+    NV_copy(problem->numberOfContacts, problem->mu_s, localproblem->mu_s);
+  }
 
   free(gfc3d);
   free(fc3d);

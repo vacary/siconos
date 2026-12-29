@@ -43,6 +43,10 @@ struct GlobalRollingFrictionContactProblem {
       coefficients
       (\f$ n_c = \f$ numberOfContacts) */
   double* mu_r;
+  /** \f$ {\mu_s} \in {{\mathrm{I\!R}}}^{n_c} \f$, spinning friction coefficients (a length,
+      the moment around the normal satisfies \f$ |r_S| \leq \mu_s r_N \f$), only for
+      dimension 6 (rolling and spinning friction); NULL otherwise */
+  double* mu_s;
   /** name of the problem **/
   char* name;
 };

@@ -72,7 +72,12 @@ int global_rolling_friction_3d_compute_error(GlobalRollingFrictionContactProblem
       error == NULL)
     return numerics_error("global_rolling_friction_3d_compute_error", "null input");
   const int nc = problem->numberOfContacts;
-  const int nd = nc * 5;
+  /* 5: rolling friction, 6: rolling and spinning friction (mu_s) */
+  const int dim = (problem->dimension == 6) ? 6 : 5;
+  if (dim == 6 && !problem->mu_s)
+    return numerics_error("global_rolling_friction_3d_compute_error",
+                          "dimension 6 (spinning friction) without mu_s");
+  const int nd = nc * dim;
   const size_t m = (size_t)problem->M->size0;
   NumericsMatrix* H = problem->H;
   NumericsMatrix* M = problem->M;
@@ -98,9 +103,9 @@ int global_rolling_friction_3d_compute_error(GlobalRollingFrictionContactProblem
      of the reduced problem |H^T v - H^T M^{-1} q| + |H^T M^{-1} q + b|, rho_c = 1 /
      ||H_c^T diag(M)^{-1} H_c||_F; De Saxce velocity u + (mu ||u_T|| + mu_r ||u_R||) e_N in the
      non-convex case. The rho and H^T M^{-1} q of GFC3D are computed on a view of the problem
-     (same M, H, q, b; dimension 5), cached per driver call. --- */
+     (same M, H, q, b; dimension 5 or 6), cached per driver call. --- */
   GlobalFrictionContactProblem view = {0};
-  view.dimension = 5;
+  view.dimension = dim;
   view.numberOfContacts = nc;
   view.M = M;
   view.H = H;
@@ -116,15 +121,16 @@ int global_rolling_friction_3d_compute_error(GlobalRollingFrictionContactProblem
   friction_error_toolkit_local_velocity_with_reduced_reference(H, problem->b, globalVelocity,
                                                                Hq, nd, velocity, velocity_ref);
   if (problemIsNotConvex)
-    rolling_friction_3d_compute_modified_local_velocity(nc, velocity, problem->mu,
-                                                        problem->mu_r, v);
+    rolling_friction_3d_compute_modified_local_velocity_dim(nc, dim, velocity, problem->mu,
+                                                            problem->mu_r, problem->mu_s, v);
   else
     NV_copy(nd, velocity, v);
   const NaturalMapErrorScaling defaults = NATURAL_MAP_ERROR_DEFAULT_SCALING;
   NaturalMapErrorScaling sc = natural_map_error_scaling(options, defaults);
   const double* rho = globalFrictionContact_compute_error_rho_cached(
       options, &view, sc.rho_mode, buffer + 3 * nd);
-  ConvexSet K = convex_set(CONVEX_SET_ROLLING_CONE, 5, nc, problem->mu, problem->mu_r);
+  ConvexSet K =
+      convex_set3(CONVEX_SET_ROLLING_CONE, dim, nc, problem->mu, problem->mu_r, problem->mu_s);
   const double error_complementarity =
       natural_map_error(&sc, &K, reaction, v, velocity_ref, rho);
   free(buffer);

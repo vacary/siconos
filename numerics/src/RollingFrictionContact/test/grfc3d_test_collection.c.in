@@ -46,6 +46,12 @@ int main (int argc, char *argv[])
   collection[9].will_fail = 1; /* RFC3D_NSGS ProjectionOnCone, on ./data/rfc3d_sphere_from_grfc3d.dat */
 #endif
 
+#if defined(TEST_IPM_COLLECTION_1)
+  /* case = n_data * solver + d (IPM: 0, 1; NSGS_WR: 2, 3). GRFC3D_IPM refuses the rolling
+     and spinning friction problem (dimension 6, d = 1): NSGS_WR solves it */
+  collection[1].will_fail = 1;
+#endif
+
 
   printf("%i tests for %i data files.\n", number_of_tests, n_data);
 

@@ -125,19 +125,20 @@ static int solve_local_reaction(RollingUpdatePtr update_localproblem,
                                 RollingSolverPtr local_solver, int contact,
                                 RollingFrictionContactProblem* problem,
                                 RollingFrictionContactProblem* localproblem, double* reaction,
-                                SolverOptions* local_opts, double r_local[5]) {
+                                SolverOptions* local_opts, double r_local[6]) {
   (*update_localproblem)(contact, problem, localproblem, reaction, local_opts);
 
   local_opts->iparam[SICONOS_FRICTION_3D_CURRENT_CONTACT_NUMBER] = contact;
 
-  NV_copy(5, &reaction[contact * 5], r_local);
+  const int dim = problem->dimension;
+  NV_copy(dim, &reaction[contact * dim], r_local);
 
   return (*local_solver)(localproblem, r_local, local_opts);
 }
 
 static void accept_local_reaction_filtered(RollingFrictionContactProblem* localproblem,
                                            SolverOptions* local_opts, int contact, int iter,
-                                           double* reaction, double r_local[5]) {
+                                           double* reaction, double r_local[6]) {
   if (isnan(SOLVER_RESIDUAL(local_opts)) || isinf(SOLVER_RESIDUAL(local_opts)) ||
       SOLVER_RESIDUAL(local_opts) > 1.0) {
     DEBUG_EXPR(rollingFrictionContact_display(localproblem));
@@ -151,19 +152,19 @@ static void accept_local_reaction_filtered(RollingFrictionContactProblem* localp
         "with local_error = %e",
         contact, iter, SOLVER_RESIDUAL(local_opts));
   } else
-    NV_memcpy(&reaction[contact * 5], r_local, 5);
+    NV_memcpy(&reaction[contact * localproblem->dimension], r_local, localproblem->dimension);
 }
 
-static void accept_local_reaction_unconditionally(int contact, double* reaction,
-                                                  double r_local[5]) {
-  NV_memcpy(&reaction[contact * 5], r_local, 5);
+static void accept_local_reaction_unconditionally(int contact, int dim, double* reaction,
+                                                  double r_local[6]) {
+  NV_memcpy(&reaction[contact * dim], r_local, dim);
 }
 
-static double calculate_light_error(double light_error_sum, int nc, double* reaction,
+static double calculate_light_error(double light_error_sum, int nc, int dim, double* reaction,
                                     double* norm_r) {
   DEBUG_BEGIN("calculate_light_error(...)\n");
   double error = sqrt(light_error_sum);
-  *norm_r = NV_nrm2(nc * 5, reaction);
+  *norm_r = NV_nrm2(nc * dim, reaction);
   if (fabs(*norm_r) > DBL_EPSILON) error /= (*norm_r);
   DEBUG_PRINTF("error = %f\n", error);
   DEBUG_END("calculate_light_error(...)\n");
@@ -248,9 +249,9 @@ static void stats_iteration_callback(RollingFrictionContactProblem* problem,
                                      SolverOptions* options, double* reaction,
                                      double* velocity, double error) {
   if (options->callback) {
-    options->callback->collectStatsIteration(options->callback->env,
-                                             (size_t)problem->numberOfContacts * 5, reaction,
-                                             velocity, error, NULL);
+    options->callback->collectStatsIteration(
+        options->callback->env, (size_t)problem->numberOfContacts * (size_t)problem->dimension,
+        reaction, velocity, error, NULL);
   }
 }
 
@@ -270,7 +271,11 @@ static void rfc3d_acceleration_error(void* data, double* reaction, double* veloc
 
 static void rfc3d_acceleration_project(void* data, int contact, double* r) {
   RollingFrictionContactProblem* problem = ((rfc3d_acceleration_data*)data)->problem;
-  rolling_cone_projection(r, problem->mu[contact], problem->mu_r[contact]);
+  if (problem->dimension == 6)
+    rolling_spinning_cone_projection(r, problem->mu[contact], problem->mu_r[contact],
+                                     problem->mu_s[contact]);
+  else
+    rolling_cone_projection(r, problem->mu[contact], problem->mu_r[contact]);
 }
 
 void rolling_friction_3d_nsgs(RollingFrictionContactProblem* problem, double* reaction,
@@ -280,11 +285,13 @@ void rolling_friction_3d_nsgs(RollingFrictionContactProblem* problem, double* re
 
   /* Number of contacts */
   int nc = problem->numberOfContacts;
+  /* 5 (rolling friction) or 6 (rolling and spinning friction) */
+  const int dim = problem->dimension;
 
   /* Maximum number of iterations */
   int itermax = SOLVER_MAX_ITER(options);
 
-  double norm_q = NV_nrm2(nc * 5, problem->q);
+  double norm_q = NV_nrm2(nc * dim, problem->q);
   double omega = dparam[SICONOS_FRICTION_3D_NSGS_RELAXATION_VALUE];
 
   double norm_r[] = {1e24};
@@ -338,7 +345,7 @@ void rolling_friction_3d_nsgs(RollingFrictionContactProblem* problem, double* re
   RollingFreeSolverNSGSPtr freeSolver = NULL;
   RollingComputeErrorPtr computeError = NULL;
 
-  double r_local[5];
+  double r_local[6];
 
   /*****  NSGS Iterations *****/
   int iter = 0; /* Current iteration number */
@@ -379,7 +386,7 @@ void rolling_friction_3d_nsgs(RollingFrictionContactProblem* problem, double* re
       rfc3d_acceleration_error, rfc3d_acceleration_project, &acceleration_data};
   NSGS_Acceleration acceleration;
   const int with_acceleration =
-      nsgs_acceleration_init(&acceleration, nc, 5, "RFC3D", options, reaction);
+      nsgs_acceleration_init(&acceleration, nc, dim, "RFC3D", options, reaction);
 
   /* short cuts on the options */
   const int with_freezing_contact =
@@ -463,13 +470,14 @@ void rolling_friction_3d_nsgs(RollingFrictionContactProblem* problem, double* re
       solve_local_reaction(update_localproblem, local_solver, contact, problem, localproblem,
                            reaction, local_opts, r_local);
 
-      if (with_relaxation) nsgs_relaxation(r_local, &reaction[contact * 5], 5, omega);
+      if (with_relaxation) nsgs_relaxation(r_local, &reaction[contact * dim], dim, omega);
 
-      light_error_2[contact] = nsgs_light_error_squared(r_local, &reaction[contact * 5], 5);
+      light_error_2[contact] =
+          nsgs_light_error_squared(r_local, &reaction[contact * dim], dim);
       light_error_sum += light_error_2[contact];
 
       if (with_freezing_contact && iter >= 10) {
-        double squared_norm_localreaction = nsgs_squared_norm(r_local, 5);
+        double squared_norm_localreaction = nsgs_squared_norm(r_local, dim);
         int relative_convergence_criteria =
             light_error_2[contact] <= tmp_criteria1 * squared_norm_localreaction;
         int small_reaction_criteria = squared_norm_localreaction <= tmp_criteria2;
@@ -482,20 +490,20 @@ void rolling_friction_3d_nsgs(RollingFrictionContactProblem* problem, double* re
         accept_local_reaction_filtered(localproblem, local_opts, contact, iter, reaction,
                                        r_local);
       else
-        accept_local_reaction_unconditionally(contact, reaction, r_local);
+        accept_local_reaction_unconditionally(contact, dim, reaction, r_local);
     }
 
     if (with_acceleration) {
       /* full error of the sweep result (convergence test), then the start of the next sweep */
-      incr_error = calculate_light_error(light_error_sum, nc, reaction, norm_r);
+      incr_error = calculate_light_error(light_error_sum, nc, dim, reaction, norm_r);
       hasNotConverged =
           nsgs_acceleration_step(&acceleration, &acceleration_ops, options, reaction, velocity,
                                  SOLVER_TOL(options), &full_error, NULL);
     } else if (with_error_evaluation_light) {
-      incr_error = calculate_light_error(light_error_sum, nc, reaction, norm_r);
+      incr_error = calculate_light_error(light_error_sum, nc, dim, reaction, norm_r);
       hasNotConverged = (incr_error >= tol_manager.working_tolerance);
     } else if (with_error_evaluation_light_with_full_final) {
-      incr_error = calculate_light_error(light_error_sum, nc, reaction, norm_r);
+      incr_error = calculate_light_error(light_error_sum, nc, dim, reaction, norm_r);
       if (with_full_check_schedule && incr_error >= tol_manager.working_tolerance &&
           nsgs_full_check_due(&full_check, iter)) {
         /* loose local solves: scheduled full check (incr_error, which drives the local

@@ -77,6 +77,36 @@ void rolling_friction_3d_unitary_compute_and_add_error(double r[5], double u[5],
                                                        double mur, double* error,
                                                        double* worktmp);
 
+/** Modified local velocity, dimension 5 (rolling) or 6 (rolling and spinning, the shift has
+    the extra term mu_s |u_S|): u_mod = u + (mu ||u_T|| + mu_r ||u_R|| [+ mu_s |u_S|]) e_N.
+    \param nc number of contacts
+    \param dim 5 or 6
+    \param u local velocities (dim nc)
+    \param mu friction coefficients
+    \param mur rolling friction coefficients
+    \param mus spinning friction coefficients (dim 6 only, may be NULL for dim 5)
+    \param[out] u_modified modified velocities (dim nc, may be u)
+ */
+void rolling_friction_3d_compute_modified_local_velocity_dim(int nc, int dim, const double* u,
+                                                             const double* mu,
+                                                             const double* mur,
+                                                             const double* mus,
+                                                             double* u_modified);
+
+/** rolling_friction_3d_local_error in dimension 5 or 6 (spinning friction, coefficient mu_s).
+    \param dim 5 or 6
+    \param W local matrix (dim x dim, column-major)
+    \param q local vector
+    \param mu friction coefficient
+    \param mu_r rolling friction coefficient
+    \param mu_s spinning friction coefficient (unused for dim 5)
+    \param r reaction
+    \param smin safeguard of the scale (0: purely relative)
+    \return the error */
+double rolling_friction_3d_local_error_dim(int dim, const double* W, const double* q,
+                                           double mu, double mu_r, double mu_s,
+                                           const double* r, double smin);
+
 #if defined(__cplusplus)
 }
 #endif

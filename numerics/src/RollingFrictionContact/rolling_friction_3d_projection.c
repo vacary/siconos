@@ -26,6 +26,7 @@
 #include "projection_rolling_cone.h"  // for rolling_cone_projection
 #include "rolling_fc_Solvers.h"
 #include "rolling_friction_3d_compute_error.h"
+#include "rolling_friction_3d_local_dense.h"          // for rfc3d_dense_solve
 #include "rolling_friction_3d_local_problem_tools.h"  // for rolling_friction_3d_local_pro...
 #include "siconos_debug.h"                            // for DEBUG_PRINTF, DEBUG_END
 #include "solver_registry.h"
@@ -57,6 +58,44 @@ void rolling_friction_3d_projection_update(int contact, RollingFrictionContactPr
   localproblem->mu[0] = problem->mu[contact];
   /* Rolling Friction coefficient for current block*/
   localproblem->mu_r[0] = problem->mu_r[contact];
+  /* Spinning friction coefficient (dimension 6) */
+  if (problem->dimension == 6) localproblem->mu_s[0] = problem->mu_s[contact];
+}
+
+/* Helpers in dimension d = 5 (rolling friction) or 6 (rolling and spinning friction); for
+   d = 5 they evaluate the same expressions in the same order as the former 5x5 code. */
+
+/* v = M r + q, M column-major d x d */
+static inline void rfc3d_local_velocity(int d, const double* M, const double* q,
+                                        const double* r, double* v) {
+  for (int i = 0; i < d; i++) {
+    double vi = M[i] * r[0] + q[i];
+    for (int j = 1; j < d; j++) vi += M[i + j * d] * r[j];
+    v[i] = vi;
+  }
+}
+
+/* De Saxce shift mu ||v_T|| + mu_r ||v_R|| (+ mu_s |v_S|) of the normal velocity, and the
+   shifted normal velocity v_N + shift, summed from the left as the former code */
+static inline double rfc3d_shift(int d, const double* v, double mu, double mur, double mus,
+                                 double* shifted_normal) {
+  const double normUT = sqrt(v[1] * v[1] + v[2] * v[2]);
+  const double normOmegaT = sqrt(v[3] * v[3] + v[4] * v[4]);
+  double shift = mu * normUT + mur * normOmegaT;
+  double vn = v[0] + mu * normUT + mur * normOmegaT;
+  if (d == 6) {
+    shift += mus * fabs(v[5]);
+    vn += mus * fabs(v[5]);
+  }
+  if (shifted_normal) *shifted_normal = vn;
+  return shift;
+}
+
+/* projection onto the rolling (d = 5) or rolling and spinning (d = 6) cone */
+static inline unsigned rfc3d_cone_projection(int d, double* r, double mu, double mur,
+                                             double mus) {
+  return (d == 6) ? rolling_spinning_cone_projection(r, mu, mur, mus)
+                  : rolling_cone_projection(r, mu, mur);
 }
 
 void rolling_friction_3d_projection_initialize(RollingFrictionContactProblem* problem,
@@ -75,7 +114,8 @@ int rolling_friction_3d_projectionOnCone_solve(RollingFrictionContactProblem* lo
   double* qLocal = localproblem->q;
   double mu_i = localproblem->mu[0];
   double mu_r_i = localproblem->mu_r[0];
-  /* int nLocal = 3; */
+  const int d = localproblem->dimension; /* 5, or 6 with spinning friction */
+  double mu_s_i = (d == 6) ? localproblem->mu_s[0] : 0.0;
 
   /* this part is critical for the success of the projection */
   /*double an = 1./(MLocal[0]);*/
@@ -87,43 +127,23 @@ int rolling_friction_3d_projectionOnCone_solve(RollingFrictionContactProblem* lo
 
   // double an = 1./(MLocal[0]+mu_i);
   double an = 1. / (MLocal[0]);
-  for (unsigned int i = 1; i < 5; i++) {
-    an = fmin(an, 1. / (MLocal[i + i * 5]));
+  for (int i = 1; i < d; i++) {
+    an = fmin(an, 1. / (MLocal[i + i * d]));
   }
 
   /* int incx = 1, incy = 1; */
-  double velocity_local[5];
-  double normUT, normOmegaT;
-  /* cblas_dcopy_msan(nLocal , qLocal, incx , velocity_local , incy); */
-  /* cblas_dgemv(CblasColMajor,CblasNoTrans, nLocal, nLocal, 1.0, MLocal, 3, reaction_local,
-   * incx, 1.0, velocity_local, incy); */
-  for (int i = 0; i < 5; i++)
-    velocity_local[i] =
-        MLocal[i + 0 * 5] * reaction_local[0] + qLocal[i] +
-        MLocal[i + 1 * 5] * reaction_local[1] + MLocal[i + 2 * 5] * reaction_local[2] +
-        MLocal[i + 3 * 5] * reaction_local[3] + MLocal[i + 4 * 5] * reaction_local[4];
-  DEBUG_EXPR(NV_display(velocity_local, 5););
+  double velocity_local[6];
+  rfc3d_local_velocity(d, MLocal, qLocal, reaction_local, velocity_local);
+  DEBUG_EXPR(NV_display(velocity_local, d););
 
-  normUT = sqrt(velocity_local[1] * velocity_local[1] + velocity_local[2] * velocity_local[2]);
-  normOmegaT =
-      sqrt(velocity_local[3] * velocity_local[3] + velocity_local[4] * velocity_local[4]);
-  /* hypot of libm is sure but really slow */
-  /* normUT = hypot(velocity_local[1], velocity_local[2]); */
-  /* normOmegaT = hypot(velocity_local[3], velocity_local[4]); */
-  reaction_local[0] -= an * (velocity_local[0] + mu_i * normUT + mu_r_i * normOmegaT);
-  reaction_local[1] -= an * velocity_local[1];
-  reaction_local[2] -= an * velocity_local[2];
-  reaction_local[3] -= an * velocity_local[3];
-  reaction_local[4] -= an * velocity_local[4];
+  double vn;
+  rfc3d_shift(d, velocity_local, mu_i, mu_r_i, mu_s_i, &vn);
+  reaction_local[0] -= an * vn;
+  for (int i = 1; i < d; i++) reaction_local[i] -= an * velocity_local[i];
 
-#ifdef DEBUG_MESSAGES
-  rolling_cone_projection_status_display(
-      rolling_cone_projection(reaction_local, mu_i, mu_r_i));
-#else
-  rolling_cone_projection(reaction_local, mu_i, mu_r_i);
-#endif
+  rfc3d_cone_projection(d, reaction_local, mu_i, mu_r_i, mu_s_i);
 
-  DEBUG_EXPR(NV_display(reaction_local, 5););
+  DEBUG_EXPR(NV_display(reaction_local, d););
   DEBUG_END("rolling_friction_3d_projectionOnCone_solve(...)\n");
   return 0;
 }
@@ -149,30 +169,23 @@ void rolling_friction_3d_projectionOnConeWithLocalIteration_free(
   localsolver_options->dWork = NULL;
 }
 
-static int rolling_friction_3d_check_trivial_solution(unsigned int contact, unsigned int nc,
-                                                      double* M, double* q, double mu,
-                                                      double mur, double* reaction,
-                                                      SolverOptions* localsolver_options) {
+static int rolling_friction_3d_check_trivial_solution(int d, double* M, double* q, double mu,
+                                                      double mur, double mus,
+                                                      double* reaction) {
+  /* 1: take-off (r = 0); 2: sticking, r = -M^{-1} q inside the cone (u = 0) */
   if (q[0] > 0) {
-    reaction[0] = 0.0;
-    reaction[1] = 0.0;
-    reaction[2] = 0.0;
-    reaction[3] = 0.0;
-    reaction[4] = 0.0;
+    for (int i = 0; i < d; i++) reaction[i] = 0.0;
     return 1;
   }
-  cpy5(q, reaction);
-  solve_5x5_gepp_for_loop(M, reaction);
+  for (int i = 0; i < d; i++) reaction[i] = q[i];
+  rfc3d_dense_solve(d, M, reaction);
 
   double normT = sqrt(reaction[1] * reaction[1] + reaction[2] * reaction[2]);
   double normMT = sqrt(reaction[3] * reaction[3] + reaction[4] * reaction[4]);
 
-  if ((normT <= mu * -reaction[0]) && (normMT <= mur * -reaction[0])) {
-    reaction[0] = -reaction[0];
-    reaction[1] = -reaction[1];
-    reaction[2] = -reaction[2];
-    reaction[3] = -reaction[3];
-    reaction[4] = -reaction[4];
+  if ((normT <= mu * -reaction[0]) && (normMT <= mur * -reaction[0]) &&
+      (d == 5 || fabs(reaction[5]) <= mus * -reaction[0])) {
+    for (int i = 0; i < d; i++) reaction[i] = -reaction[i];
     return 2;
   }
   return 0;
@@ -189,9 +202,11 @@ int rolling_friction_3d_projectionOnConeWithLocalIteration_solve(
   double* MLocal = localproblem->M->dense;
   double* qLocal = localproblem->q;
   double mu_i = localproblem->mu[0];
-  double mu_r_i = localproblem->mu_r[0]; /* int nLocal = 5; */
+  double mu_r_i = localproblem->mu_r[0];
+  const int d = localproblem->dimension; /* 5, or 6 with spinning friction */
+  double mu_s_i = (d == 6) ? localproblem->mu_s[0] : 0.0;
 
-  DEBUG_EXPR(NM_dense_display(MLocal, 5, 5, 5););
+  DEBUG_EXPR(NM_dense_display(MLocal, d, d, d););
 
   double rho = options->dWork[options->iparam[SICONOS_FRICTION_3D_CURRENT_CONTACT_NUMBER]];
   DEBUG_PRINTF("Contact number = %i,\t",
@@ -199,16 +214,10 @@ int rolling_friction_3d_projectionOnConeWithLocalIteration_solve(
   DEBUG_PRINTF("saved rho = %14.7e\n", rho);
   assert(rho > 0.0);
 
-  /* int incx = 1, incy = 1; */
-  int i;
+  double velocity_local[6], velocity_k[6], reaction_k[6];
 
-  double velocity_local[5], velocity_k[5], reaction_k[5];
-
-  // double trivial_error=0.0;
-  int trivial = rolling_friction_3d_check_trivial_solution(
-      (unsigned int)options->iparam[SICONOS_FRICTION_3D_CURRENT_CONTACT_NUMBER],
-      (unsigned int)options->iparam[SICONOS_FRICTION_3D_NUMBER_OF_CONTACTS], MLocal, qLocal,
-      mu_i, mu_r_i, reaction_k, options);
+  int trivial = rolling_friction_3d_check_trivial_solution(d, MLocal, qLocal, mu_i, mu_r_i,
+                                                           mu_s_i, reaction_k);
   if (trivial) {
     /* rolling_friction_3d_unitary_compute_and_add_error(reaction_k , velocity_k, */
     /*                                            mu_i, mu_r_i, */
@@ -216,7 +225,7 @@ int rolling_friction_3d_projectionOnConeWithLocalIteration_solve(
     /* assert(trivial_error < 1e-14); */
     /* printf( "found trivial solution = %i\t error = %e\n", trivial, trivial_error );  */
     SET_SOLVER_RESIDUAL(options, 0.0);
-    NV_memcpy(reaction_local, reaction_k, 5);
+    NV_memcpy(reaction_local, reaction_k, d);
     /* NV_display(reaction,5); */
     /* NV_display(velocity_k,5); */
     numerics_printf_verbose(2, "found trivial solution = %i\t error = %e", trivial,
@@ -256,7 +265,8 @@ int rolling_friction_3d_projectionOnConeWithLocalIteration_solve(
     localiter++;
 
     double rho_k;
-    double normUT, normOmegaT;
+    double shift_k; /* mu ||v_T|| + mu_r ||v_R|| (+ mu_s |v_S|) at r_k */
+    double vn_k;    /* v_N + shift_k */
     double localerror_k;
 
     /* Store the error */
@@ -264,7 +274,7 @@ int rolling_friction_3d_projectionOnConeWithLocalIteration_solve(
 
     /* store the reaction at the beginning of the iteration */
     /* NV_copy(nLocal, reaction, reaction_k); */
-    NV_memcpy(reaction_k, reaction_local, 5);
+    NV_memcpy(reaction_k, reaction_local, d);
     /* reaction_k[0]=reaction[0]; */
     /* reaction_k[1]=reaction[1]; */
     /* reaction_k[2]=reaction[2]; */
@@ -278,11 +288,7 @@ int rolling_friction_3d_projectionOnConeWithLocalIteration_solve(
     /* cblas_dgemv(CblasColMajor,CblasNoTrans, nLocal, nLocal, 1.0,
        MLocal, 3, reaction, incx, 1.0, velocity_k, incy); */
 
-    for (i = 0; i < 5; i++)
-      velocity_k[i] =
-          MLocal[i + 0 * 5] * reaction_local[0] + qLocal[i] +
-          MLocal[i + 1 * 5] * reaction_local[1] + MLocal[i + 2 * 5] * reaction_local[2] +
-          MLocal[i + 3 * 5] * reaction_local[3] + MLocal[i + 4 * 5] * reaction_local[4];
+    rfc3d_local_velocity(d, MLocal, qLocal, reaction_local, velocity_k);
 
     /* NV_memcpy(velocity_k, qLocal, 5); */
     /* mvp5x5(MLocal, reaction, velocity_k); */
@@ -294,28 +300,20 @@ int rolling_friction_3d_projectionOnConeWithLocalIteration_solve(
 
     rho_k = rho / tau;
 
-    normUT = sqrt(velocity_k[1] * velocity_k[1] + velocity_k[2] * velocity_k[2]);
-    normOmegaT = sqrt(velocity_k[3] * velocity_k[3] + velocity_k[4] * velocity_k[4]);
-    /* hypot of libm is sure but really slow */
-    /* normUT = hypot(velocity_k[1], velocity_k[2]); */
-    /* normOmegaT = hypot(velocity_k[3], velocity_k[4]); */
+    shift_k = rfc3d_shift(d, velocity_k, mu_i, mu_r_i, mu_s_i, &vn_k);
     /* ls_itermax=1; */
     /* DEBUG_PRINTF("ls_itermax =%i\n", ls_itermax); */
     while (!success && (ls_iter < ls_itermax)) {
       rho_k = rho_k * tau;
-      reaction_local[0] =
-          reaction_k[0] - rho_k * (velocity_k[0] + mu_i * normUT + mu_r_i * normOmegaT);
-      reaction_local[1] = reaction_k[1] - rho_k * velocity_k[1];
-      reaction_local[2] = reaction_k[2] - rho_k * velocity_k[2];
-      reaction_local[3] = reaction_k[3] - rho_k * velocity_k[3];
-      reaction_local[4] = reaction_k[4] - rho_k * velocity_k[4];
+      reaction_local[0] = reaction_k[0] - rho_k * vn_k;
+      for (int i = 1; i < d; i++) reaction_local[i] = reaction_k[i] - rho_k * velocity_k[i];
       /* DEBUG_PRINT("r-rho tilde v before projection") */
       /* DEBUG_EXPR(NV_display(reaction,5);); */
       /* #ifdef DEBUG_MESSAGES */
       /*       rolling_cone_projection_status_display(rolling_cone_projection(&reaction[0],
        * mu_i, mu_r_i)); */
       /* #else */
-      status = (int)rolling_cone_projection(&reaction_local[0], mu_i, mu_r_i);
+      status = (int)rfc3d_cone_projection(d, &reaction_local[0], mu_i, mu_r_i, mu_s_i);
       /* #endif */
       /* DEBUG_EXPR(NV_display(reaction,5);); */
       /* velocity <- q  */
@@ -324,11 +322,7 @@ int rolling_friction_3d_projectionOnConeWithLocalIteration_solve(
       /* cblas_dgemv(CblasColMajor,CblasNoTrans, nLocal, nLocal, 1.0, MLocal, 3, reaction,
        * incx, 1.0, velocity, incy); */
 
-      for (i = 0; i < 5; i++)
-        velocity_local[i] =
-            MLocal[i + 0 * 5] * reaction_local[0] + qLocal[i] +
-            MLocal[i + 1 * 5] * reaction_local[1] + MLocal[i + 2 * 5] * reaction_local[2] +
-            MLocal[i + 3 * 5] * reaction_local[3] + MLocal[i + 4 * 5] * reaction_local[4];
+      rfc3d_local_velocity(d, MLocal, qLocal, reaction_local, velocity_local);
 
       /* /\* DEBUG_EXPR(NV_display(velocity,5);); *\/ */
 
@@ -349,17 +343,14 @@ int rolling_friction_3d_projectionOnConeWithLocalIteration_solve(
 
       /* The evaluation of Lipschitz constant is only made with the linear part
        * M r + q */
-      a1 = sqrt((velocity_k[0] - velocity_local[0]) * (velocity_k[0] - velocity_local[0]) +
-                (velocity_k[1] - velocity_local[1]) * (velocity_k[1] - velocity_local[1]) +
-                (velocity_k[2] - velocity_local[2]) * (velocity_k[2] - velocity_local[2]) +
-                (velocity_k[3] - velocity_local[3]) * (velocity_k[3] - velocity_local[3]) +
-                (velocity_k[4] - velocity_local[4]) * (velocity_k[4] - velocity_local[4]));
-
-      a2 = sqrt((reaction_k[0] - reaction_local[0]) * (reaction_k[0] - reaction_local[0]) +
-                (reaction_k[1] - reaction_local[1]) * (reaction_k[1] - reaction_local[1]) +
-                (reaction_k[2] - reaction_local[2]) * (reaction_k[2] - reaction_local[2]) +
-                (reaction_k[3] - reaction_local[3]) * (reaction_k[3] - reaction_local[3]) +
-                (reaction_k[4] - reaction_local[4]) * (reaction_k[4] - reaction_local[4]));
+      a1 = 0.0;
+      a2 = 0.0;
+      for (int i = 0; i < d; i++) {
+        a1 += (velocity_k[i] - velocity_local[i]) * (velocity_k[i] - velocity_local[i]);
+        a2 += (reaction_k[i] - reaction_local[i]) * (reaction_k[i] - reaction_local[i]);
+      }
+      a1 = sqrt(a1);
+      a2 = sqrt(a2);
 
       success = (rho_k * a1 <= L * a2) ? 1 : 0;
 
@@ -367,8 +358,6 @@ int rolling_friction_3d_projectionOnConeWithLocalIteration_solve(
       DEBUG_PRINTF("a1 = %12.8e\t", a1);
       DEBUG_PRINTF("a2 = %12.8e\t", a2);
       DEBUG_PRINTF("a1/a2 = %12.8e\t", a1 / a2);
-      DEBUG_PRINTF("norm reaction = %12.8e\t", hypot5(reaction_local));
-      DEBUG_PRINTF("norm velocity = %12.8e\n", hypot5(velocity_local));
       DEBUG_PRINTF("success = %i\n", success);
 
       ls_iter++;
@@ -382,11 +371,10 @@ int rolling_friction_3d_projectionOnConeWithLocalIteration_solve(
        the step, with the accepted rho_k; before 2026-12-11 the absolute step a2 (reaction
        units) was compared to the tolerance */
     {
-      double F_k[5];
-      for (int j = 0; j < 5; j++) F_k[j] = reaction_k[j] - reaction_local[j];
-      localerror =
-          natural_map_error_newton_residual(5, F_k, reaction_k, velocity_k, qLocal, &rho_k, 0,
-                                            mu_i * normUT + mu_r_i * normOmegaT, local_smin);
+      double F_k[6];
+      for (int j = 0; j < d; j++) F_k[j] = reaction_k[j] - reaction_local[j];
+      localerror = natural_map_error_newton_residual(d, F_k, reaction_k, velocity_k, qLocal,
+                                                     &rho_k, 0, shift_k, local_smin);
     }
     /* rolling_friction_3d_unitary_compute_and_add_error(reaction , velocity, */
     /*                                            mu_i, mu_r_i, */
@@ -416,9 +404,9 @@ int rolling_friction_3d_projectionOnConeWithLocalIteration_solve(
      local problem (docs/devel/NATURAL_MAP_ERROR.md section 7), computed only when the caller
      reads it (-1 otherwise) */
   SET_SOLVER_RESIDUAL(options, natural_map_error_local_residual_requested(options)
-                                   ? rolling_friction_3d_local_error(
-                                         MLocal, qLocal, mu_i, mu_r_i, reaction_local,
-                                         natural_map_error_local_smin(options))
+                                   ? rolling_friction_3d_local_error_dim(
+                                         d, MLocal, qLocal, mu_i, mu_r_i, mu_s_i,
+                                         reaction_local, natural_map_error_local_smin(options))
                                    : -1.0);
 
   DEBUG_PRINTF("final rho  =%e\n", rho);

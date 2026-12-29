@@ -37,7 +37,8 @@
 #pragma GCC diagnostic ignored "-Wmissing-prototypes"
 
 /* The global problem seen by the FrictionContact reduction (same M, H, q, b; the cone of
-   each contact is the rolling cone, of dimension 5) */
+   each contact is the rolling cone, of dimension 5, or the rolling and spinning cone, of
+   dimension 6) */
 static void grfc3d_as_gfc3d(GlobalRollingFrictionContactProblem* problem,
                             GlobalFrictionContactProblem* gfc3d) {
   memset(gfc3d, 0, sizeof(*gfc3d));
@@ -69,6 +70,10 @@ static RollingFrictionContactProblem* grfc3d_reduce_with_factors(
   reduced->mu = fc3d->mu;
   reduced->mu_r = NV_alloc(problem->numberOfContacts);
   NV_copy(problem->numberOfContacts, problem->mu_r, reduced->mu_r);
+  if (problem->mu_s) {
+    reduced->mu_s = NV_alloc(problem->numberOfContacts);
+    NV_copy(problem->numberOfContacts, problem->mu_s, reduced->mu_s);
+  }
   free(fc3d);
   return reduced;
 }
@@ -79,7 +84,7 @@ void global_rolling_friction_3d_nsgs_wr(GlobalRollingFrictionContactProblem* pro
                                         SolverOptions* options) {
   DEBUG_BEGIN("global_rolling_friction_3d_nsgs_wr\n");
   NumericsMatrix* H = problem->H;
-  DEBUG_PRINTF("Number of contacts = %i \n", H->size1 / 5);
+  DEBUG_PRINTF("Number of contacts = %i \n", H->size1 / problem->dimension);
   if (H->size1 > 0) {
     numerics_printf_verbose(1,
                             "Reformulation info a reduced problem onto local variables ...\n");

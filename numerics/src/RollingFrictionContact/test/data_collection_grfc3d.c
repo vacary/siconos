@@ -15,6 +15,10 @@ const char** data_collection() {
   const char** data_collection_1 = (const char**)malloc(n_data_1 * sizeof(const char*));
   int n_data = 0;
   data_collection_1[n_data++] = "./data/GRFC3D_spheres_pile-ndof-60-nc-12-575.dat";
+  /* rolling and spinning friction (dimension 6), built from the previous one: the spinning
+     row of each contact (relative angular velocity along the normal) added to H, mu_s =
+     mu_r = 1e-3 (docs/devel/FRICTION_CONTACT.md#spinning-friction) */
+  data_collection_1[n_data++] = "./data/GRFC3D_spin_spheres_pile-ndof-60-nc-12-575.dat";
   data_collection_1[n_data++] = "---";
 
   return data_collection_1;

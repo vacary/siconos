@@ -54,6 +54,12 @@ int nsgs_acceleration_init(NSGS_Acceleration* acc, int nc, int dim, const char* 
     acc->type = SICONOS_FRICTION_3D_NSGS_ACCELERATION_NONE;
     return 0;
   }
+  if (dim > NSGS_ACCELERATION_MAX_DIM) {
+    numerics_warning("nsgs_acceleration_init", "blocks of size %d > %d: no acceleration", dim,
+                     NSGS_ACCELERATION_MAX_DIM);
+    acc->type = SICONOS_FRICTION_3D_NSGS_ACCELERATION_NONE;
+    return 0;
+  }
   acc->nc = nc;
   acc->n = dim * nc;
   nesterov_momentum_init(&acc->momentum);
@@ -108,7 +114,7 @@ static void set_reaction(FC3D_NSGS_Acceleration* acc, double* reaction, const do
                          const FC3D_NSGS_Hooks* hooks) {
   const int dim = acc->dim;
   for (int c = 0; c < acc->nc; ++c) {
-    double r_old[5]; /* dim <= 5 */
+    double r_old[NSGS_ACCELERATION_MAX_DIM]; /* dim <= NSGS_ACCELERATION_MAX_DIM */
     for (int k = 0; k < dim; ++k) {
       r_old[k] = reaction[dim * c + k];
       reaction[dim * c + k] = x[dim * c + k];

@@ -65,6 +65,10 @@ int convex_set_projection_jacobian_block(const ConvexSet* K, int i, double* J,
       cylinder_projection_jacobian(J, x, dim, K->p1[i]);
       return 0;
     case CONVEX_SET_ROLLING_CONE:
+      if (dim == 6) {
+        rolling_spinning_cone_projection_jacobian(J, x, K->p1[i], K->p2[i], K->p3[i]);
+        return 0;
+      }
       if (dim != 5) return 1;
       rolling_cone_projection_jacobian(J, (double*)x, K->p1[i], K->p2[i]);
       return 0;

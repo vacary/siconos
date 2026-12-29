@@ -62,7 +62,7 @@ int globalRollingFrictionContact_test_function(TestCase* current) {
 
   if (dim == 2) {
     info = 1;
-  } else if (dim == 5) {
+  } else if (dim == 5 || dim == 6) { /* 6: rolling and spinning friction */
     info = global_rolling_friction_3d_driver(problem, reaction, velocity, globalvelocity,
                                              current->options);
   }
