@@ -737,10 +737,29 @@ converges).
   contact needs an activation threshold (1e-10): the round-off gap of the resting sphere
   released it at step 2.
 
+### Mechanics and io
+
+- `add_Newton_impact_rolling_friction_nsl(name, mu, mu_r, e, gid1, gid2, mu_s=None)` writes
+  the optional attribute `mu_s` (`format_v1.json`). In 3D, when one rolling law of the
+  scene has it, `mechanics_run` builds every rolling law with size 6 (`mu_s` = 0 for the
+  laws without it: the sizes of the laws must be the dimension of the problem) and the
+  `RollingFrictionContact` / `GlobalRollingFrictionContact` of dimension 6
+  (`_spinning_friction`, `_rolling_contact_dimension`).
+- The Bullet manager creates the `BulletVelocityAngularVelocityR` of a rolling law of size 5
+  or 6; the relation takes its number of rows from the interaction.
+- `MechanicsIO::contactPoints`: a 3D rolling contact has 6 more columns after ds1, ds2 (31,
+  32 in the cf table with t), the layout of the vnative backend: rolling velocity [3] and
+  rolling reaction [3] (rows 3–5 of y[1] and λ[1]), the third components being the spin, zero
+  for a law of size 5. Before 2026-12-29 the rolling rows were not written at all
+  (25 columns). Rows of different widths are completed with zeros (the width was the one
+  of the last contact).
+- Test: `io/python/tests/test_bullet_body_attributes.py::test_spinning_friction`, a Bullet
+  ball resting on the ground and spinning (ω₀ = 10, μ_s = 0.01, T = 0.2): ω_z(T) = ω₀ −
+  μ_s m g T / I to 1e-3 (size 6) or ω₀ (size 5), no sliding or rolling, 32 columns, the spin
+  reaction −sign(u_S) μ_s r_N.
+
 ### Open
 
-- Mechanics: the Bullet manager (law size 5 or 6, `ContactVelocityAngularVelocityR`), io
-  (`add_Newton_impact_rolling_friction_nsl(mu_s)`, MechanicsIO output), then real test data
-  and a tutorial example.
+- Real dimension-6 test data (from a Bullet scene) and a tutorial example.
 - GRFC3D_IPM in dimension 6 (three cones in the change of variables).
 - FCLIB: dimension 6 is not in the format (`.dat` only).
