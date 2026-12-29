@@ -37,7 +37,7 @@ int main(void) {
       const int use_enum = (mode == 1);
       long sweeps = 0;
       int nc = sizes[s], n = 3 * nc, m2 = 2 * nc;
-      srand(1);
+      rfc2d_srand(1);
       int not_converged = 0, law_failures = 0, fc2d_differs = 0;
       double worst = 0., worst_diff = 0.;
       double* W = malloc((size_t)n * n * sizeof(double));

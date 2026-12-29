@@ -123,7 +123,7 @@ int main(void) {
   }
 
   /* random one-contact problems */
-  srand(1);
+  rfc2d_srand(1);
   for (int use_enum = 0; use_enum <= 1; ++use_enum) {
     double worst = 0.;
     int bad = 0;

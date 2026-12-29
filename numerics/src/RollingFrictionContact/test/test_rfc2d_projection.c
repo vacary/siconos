@@ -20,12 +20,12 @@ int main(void) {
   const double mus[] = {0., 0.1, 0.5, 1., 3.};
   const double murs[] = {0., 0.01, 0.1, 0.5, 2.};
   const double scales[] = {1e-3, 1., 1e3};
-  srand(1);
+  rfc2d_srand(1);
   double worst = 0.;
   int unprojected = 0;
   const int n = 50000;
   for (int k = 0; k < n; ++k) {
-    double mu = mus[rand() % 5], mur = murs[rand() % 5], s = scales[rand() % 3];
+    double mu = mus[rfc2d_irand(5)], mur = murs[rfc2d_irand(5)], s = scales[rfc2d_irand(3)];
     double x[3], p[3];
     for (int i = 0; i < 3; ++i) p[i] = x[i] = s * rfc2d_urand(-1., 1.);
     unsigned int status = rolling_cone_2d_projection(p, mu, mur);

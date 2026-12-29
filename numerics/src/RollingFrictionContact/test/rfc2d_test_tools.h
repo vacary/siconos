@@ -13,11 +13,29 @@
 #define RFC2D_TEST_TOOLS_H
 
 #include <math.h>
+#include <stdint.h>
 #include <stdlib.h>
 
-static inline double rfc2d_urand(double a, double b) {
-  return a + (b - a) * rand() / (double)RAND_MAX;
+/* portable random numbers (splitmix64): the same problems on every platform (rand()
+   differs between the C libraries: the Linux and macOS tests solved other chains) */
+static uint64_t rfc2d_rand_state = 1;
+
+static inline void rfc2d_srand(uint64_t seed) { rfc2d_rand_state = seed; }
+
+static inline uint64_t rfc2d_rand(void) {
+  uint64_t z = (rfc2d_rand_state += 0x9E3779B97F4A7C15ull);
+  z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+  z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+  return z ^ (z >> 31);
 }
+
+/* uniform in [a, b] */
+static inline double rfc2d_urand(double a, double b) {
+  return a + (b - a) * (double)(rfc2d_rand() >> 11) * 0x1.0p-53;
+}
+
+/* uniform integer in [0, n) */
+static inline int rfc2d_irand(int n) { return (int)(rfc2d_rand() % (uint64_t)n); }
 
 /* W (column major, n x n, n = 3 nc), q, mu, mu_r of a random chain;
    with_mur = 0: mu_r = 0 */
