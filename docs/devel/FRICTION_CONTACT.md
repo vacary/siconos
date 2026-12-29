@@ -677,7 +677,7 @@ v_N + μ‖v_T‖ + μ_r‖v_R‖ (the first version, v_N + (shift), differed in
 
 ### Test data and checks
 
-Until the kernel produces dimension-6 problems, the test data are built from
+The numerics test data predate the kernel part and are built from
 GRFC3D_spheres_pile-ndof-60-nc-12-575 (10 spheres, 12 contacts, one between two spheres):
 the spinning row of a contact is the relative angular velocity along the normal,
 n = t₁ × t₂ in the body frame, from the angular blocks c₁, c₂ of the two rolling rows of H
@@ -697,10 +697,38 @@ In the collections: `rolling_fc3d_TEST_FIRST_ORDER_COLLECTION` (d = 3; expected 
 POC and ADMM as for the 5D pile), `grfc3d_TEST_IPM_COLLECTION_1` (IPM refused, NSGS_WR
 converges).
 
+### Kernel
+
+- `NewtonImpactRollingFrictionNSL(en, et, mu, muR, muS, 6)` (python
+  `NewtonImpactRollingFrictionNSL(en, et, mu, muR, muS, size)`, accessors `muS()`/`setMuS()`).
+  The restitution coefficients act on the normal and tangential rows only (no change in
+  `MoreauJeanOSI`/`MoreauJeanGOSI`).
+- `NewtonEulerVelocityAngularVelocityR`: the number of rows is the size of the interaction
+  (5 or 6, anything else throws in `initialize`). Row 6 of H is the spin
+  n·(ω₁ − ω₂), i.e. `sign * contactFrame_.row(0) * R_body` on the angular columns of each
+  body (rows 4–5 use rows 1–2 of the contact frame, the tangents).
+- `RollingFrictionContact(6, …)` (driver `rolling_friction_3d_driver`) and
+  `GlobalRollingFrictionContact(6, …)` (NSGS_WR; IPM refuses dimension 6) collect μ_s from
+  the laws and set `mu_s` and the dimension of the numerics problem. A law whose size is not
+  the dimension of the problem throws in `checkCompatibleNSLaw` (mixing sizes 5 and 6 gave
+  wrong offsets).
+- Two fixes found on the way in `GlobalRollingFrictionContact`: a private
+  `_contactProblemDim = 5` hid the one of `GlobalFrictionContact`, set by the constructor;
+  `updateMu()` filled `_mu_r` with μ and left `_mu` alone (harmless only because
+  `updateMur()` was called right after it).
+- Tests: `NewtonEulerRelationsTest` checks H of size 6 against the relative velocity and
+  n·(ω₁ − ω₂), and the gap gradient (finite differences). In
+  `TimeSteppingSchemesTest::sphereSpinningFriction`, a sphere rests on a plane and spins about
+  the vertical, with the local and the global formulations. With size 6 the spin follows
+  I ω̇ = −μ_s m g, ω(t) = ω₀ (1 − t/t*), stops at t* = 0.4 and then sticks (relative error
+  3e-12). With size 5 it keeps ω₀. In both cases the sphere neither slides nor rolls. The
+  contact needs an activation threshold (1e-10): the round-off gap of the resting sphere
+  released it at step 2.
+
 ### Open
 
-- Kernel: NSL with μ_s and size 6, the relation row of the spin
-  (NewtonEulerVelocityAngularVelocityR), OSNS, Bullet manager, io, then real test data and
-  a tutorial example.
+- Mechanics: the Bullet manager (law size 5 or 6, `ContactVelocityAngularVelocityR`), io
+  (`add_Newton_impact_rolling_friction_nsl(mu_s)`, MechanicsIO output), then real test data
+  and a tutorial example.
 - GRFC3D_IPM in dimension 6 (three cones in the change of variables).
 - FCLIB: dimension 6 is not in the format (`.dat` only).
