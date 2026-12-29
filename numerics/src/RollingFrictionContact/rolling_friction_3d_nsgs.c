@@ -588,12 +588,14 @@ void rolling_friction_3d_nsgs_set_default(SolverOptions* options) {
   options->iparam[SICONOS_FRICTION_3D_NSGS_SHUFFLE] = SICONOS_FRICTION_3D_NSGS_SHUFFLE_FALSE;
   options->iparam[SICONOS_FRICTION_3D_NSGS_SHUFFLE_SEED] = 0;
   options->iparam[SICONOS_FRICTION_3D_NSGS_FREEZING_CONTACT] = 0;
-  /* acceleration of the sweeps (since 2026-12-28): off by default, unlike FC3D_NSGS (AUTO):
-     on the rockfall problems Nesterov halves the sweeps at 1e-3 but stalls at 1e-5 on
-     rockfall_21 (docs/devel/FRICTION_CONTACT.md#rfc3d-nsgs) */
+  /* acceleration of the sweeps: AUTO (Nesterov in the loop), as FC3D_NSGS, since 2026-12-29
+     (NONE before: Nesterov stalled on the problems generated with the wrong contact
+     Jacobian; on the regenerated ones it needs 2-40x fewer sweeps,
+     docs/devel/FRICTION_CONTACT.md#rfc3d-nsgs). GRFC3D_NSGS_WR uses these defaults too
+     (rigid bodies only). Freezing is ignored with an acceleration. */
   options->iparam[SICONOS_FRICTION_3D_NSGS_IPARAM_ACCELERATION_WINDOW] = 200;
   options->iparam[SICONOS_FRICTION_3D_NSGS_IPARAM_ACCELERATION] =
-      SICONOS_FRICTION_3D_NSGS_ACCELERATION_NONE;
+      SICONOS_FRICTION_3D_NSGS_ACCELERATION_AUTO;
   options->iparam[SICONOS_FRICTION_3D_NSGS_FILTER_LOCAL_SOLUTION] =
       SICONOS_FRICTION_3D_NSGS_FILTER_LOCAL_SOLUTION_FALSE;
   options->iparam[SICONOS_FRICTION_3D_NSGS_RELAXATION] =

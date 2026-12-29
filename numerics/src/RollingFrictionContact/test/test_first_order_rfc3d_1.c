@@ -59,6 +59,9 @@ TestCase* build_test_collection(int n_data, const char** data_collection,
         collection[current].options, 0,
         SICONOS_ROLLING_FRICTION_3D_ONECONTACT_ProjectionOnConeWithLocalIteration);
     collection[current].options->iparam[SICONOS_FRICTION_3D_NSGS_FREEZING_CONTACT] = 10;
+    /* freezing is ignored with an acceleration (default AUTO since 2026-12-29) */
+    collection[current].options->iparam[SICONOS_FRICTION_3D_NSGS_IPARAM_ACCELERATION] =
+        SICONOS_FRICTION_3D_NSGS_ACCELERATION_NONE;
     current++;
   }
 
@@ -128,7 +131,8 @@ TestCase* build_test_collection(int n_data, const char** data_collection,
       current++;
     }
 
-  /* acceleration of the sweeps (Nesterov, Anderson; since 2026-12-28), tight tolerance */
+  /* sweeps without acceleration and with Anderson, tight tolerance (Nesterov, the default
+     AUTO since 2026-12-29, is the 1e-5 entry above) */
   for (int acc = 0; acc < 2; acc++)
     for (int d = 0; d < n_data; d++) {
       collection[current].filename = data_collection[d];
@@ -137,7 +141,7 @@ TestCase* build_test_collection(int n_data, const char** data_collection,
       collection[current].options->dparam[SICONOS_DPARAM_TOL] = 1e-05;
       collection[current].options->iparam[SICONOS_FRICTION_3D_NSGS_IPARAM_ACCELERATION] =
           acc ? SICONOS_FRICTION_3D_NSGS_ACCELERATION_ANDERSON
-              : SICONOS_FRICTION_3D_NSGS_ACCELERATION_NESTEROV;
+              : SICONOS_FRICTION_3D_NSGS_ACCELERATION_NONE;
       current++;
     }
 
