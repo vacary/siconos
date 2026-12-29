@@ -1225,17 +1225,32 @@ class MechanicsHdf5:
             )
 
     def add_Newton_impact_rolling_friction_nsl(
-        self, name, mu, mu_r, e=0, collision_group1=0, collision_group2=0
+        self,
+        name,
+        mu,
+        mu_r,
+        e=0,
+        collision_group1=0,
+        collision_group2=0,
+        mu_s=None,
     ):
         """
         Add a nonsmooth law for contact between 2 groups.
         Only NewtonImpactRollingFrictionNSL are supported.
         name is an user identifiant and must be unique,
         mu is the coefficient of friction,
+        mu_r is the coefficient of rolling friction (a length),
         e is the coefficient of restitution on the contact normal,
-        gid1 and gid2 define the group identifiants.
+        gid1 and gid2 define the group identifiants,
+        mu_s (3D only) is the coefficient of spinning friction (a length): when one
+        rolling law of the scene has it, all the rolling contacts get the spinning
+        friction (laws of size 6, mu_s = 0 for the laws without it), see
+        docs/devel/FRICTION_CONTACT.md#spinning-friction.
 
         """
+        attrs = {}
+        if mu_s is not None:
+            attrs["mu_s"] = mu_s
         self._add_nslaw(
             name,
             "NewtonImpactRollingFrictionNSL",
@@ -1244,6 +1259,7 @@ class MechanicsHdf5:
             e=e,
             gid1=collision_group1,
             gid2=collision_group2,
+            **attrs,
         )
 
     def add_binary_cohesive_nsl(

@@ -127,3 +127,48 @@ def test_allow_self_collide(tmp_path, allow_self_collide, collide):
     _, _, cf = run(str(tmp_path / "pair.hdf5"), pair(allow_self_collide), T=0.05)
     contacts = 0 if cf is None else cf.shape[0]
     assert (contacts > 0) == collide
+
+
+@pytest.mark.parametrize("mu_s", [None, 0.01])
+def test_spinning_friction(tmp_path, mu_s):
+    """A ball resting on the ground and spinning about the vertical, rolling friction
+    law without (size 5) and with (size 6) spinning friction: the spin is kept, or
+    decreases as I dw/dt = -mu_s m g (docs/devel/FRICTION_CONTACT.md#spinning-friction).
+    The contact table has the 6 rolling columns (31 after t), the spin in the last
+    of each 3-vector."""
+    R, m, inertia, w0, g = 0.1, 1.0, 0.004, 10.0, 9.81
+
+    def build(io):
+        io.add_primitive_shape("Ball", "Sphere", (R,))
+        io.add_primitive_shape("Ground", "Box", (2, 2, 0.5))
+        io.add_Newton_impact_rolling_friction_nsl(
+            "contact", mu=0.3, mu_r=0.001, e=0.0, mu_s=mu_s
+        )
+        io.add_object(
+            "ball",
+            [smct.Contactor("Ball")],
+            translation=[0, 0, R],
+            velocity=[0, 0, 0, 0, 0, w0],
+            mass=m,
+            inertia=[inertia] * 3,
+        )
+        io.add_object("ground", [smct.Contactor("Ground")], translation=[0, 0, -0.25])
+
+    _, velocities, cf = run(str(tmp_path / "spin.hdf5"), build, T=0.2, h=1e-3)
+    t, w = velocities[-1, 0], velocities[-1, 7]
+    expected = w0 if mu_s is None else w0 - mu_s * m * g * t / inertia
+    assert w == pytest.approx(expected, rel=1e-3)
+    # no sliding, no rolling
+    assert np.abs(velocities[-1, 2:7]).max() < 1e-6
+    assert cf.shape[1] == 32
+    spin_velocity, spin_reaction = cf[-1, 28], cf[-1, 31]
+    if mu_s is None:
+        # size 5: no spin row, zero columns
+        assert spin_velocity == 0.0 and spin_reaction == 0.0
+    else:
+        # n . (omega_1 - omega_2): its sign depends on the order of the bodies
+        assert abs(spin_velocity) == pytest.approx(expected, rel=1e-3)
+        # sliding spin: |r_S| = mu_s r_N (impulses), opposed to the spin
+        assert spin_reaction == pytest.approx(
+            -np.sign(spin_velocity) * mu_s * cf[-1, 20], rel=1e-6
+        )

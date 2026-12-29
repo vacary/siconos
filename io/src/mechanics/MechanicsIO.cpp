@@ -7,6 +7,8 @@
 
 #include "MechanicsIO.hpp"
 
+#include <algorithm>
+
 #include "Tools.hpp"
 #ifdef SICONOS_HAS_BULLET
 #include "Bullet2d3DR.hpp"  // IWYU pragma: keep
@@ -138,6 +140,10 @@ struct siconos::io::ForE : public siconos::modeling::nonsmooth_laws::Question<do
 struct siconos::io::ContactPointVisitor : public siconos::modeling::relations::Visitor {
   std::shared_ptr<siconos::modeling::Interaction> inter{nullptr};
   siconos::algebra::SiconosVector answer;
+  /* rolling columns, appended after ds1, ds2 (3D rolling friction): rolling (angular)
+     velocity [3], rolling reaction [3]; their third components are the spin (zero without
+     spinning friction) */
+  siconos::algebra::SiconosVector rolling;
 
   template <typename T>
   void operator()(const T& rel) {}
@@ -225,6 +231,15 @@ void siconos::io::ContactPointVisitor::operator()(
   answer(20) = (*inter->lambda(1))(1);
   answer(21) = (*inter->lambda(1))(2);
   answer(22) = id;
+
+  // rows 3-4 (rolling) and 5 (spinning, size 6) of the relative velocity and of the reaction
+  const auto& y1 = *inter->y(1);
+  const auto& lambda1 = *inter->lambda(1);
+  rolling.setZero(6);
+  for (Eigen::Index k = 3; k < std::min<Eigen::Index>(y1.size(), 6); ++k) {
+    rolling(k - 3) = y1(k);
+    rolling(k) = lambda1(k);
+  }
 }
 
 template <>
@@ -640,20 +655,25 @@ siconos::algebra::SiconosMatrix siconos::io::MechanicsIO::contactPoints(
       // Nothing is done since the relation does not appear as a relation
       // related to a contact points (perhaps a joint)
     } else {
-      // We add at the end the number of ds1 and ds2
-      data.conservativeResize(data_size + 2);
+      // We add at the end the number of ds1 and ds2, then the rolling columns (3D rolling
+      // friction: 31 columns)
+      const auto rolling_size = inspector.rolling.size();
+      data.conservativeResize(data_size + 2 + rolling_size);
       DEBUG_EXPR(siconos::algebra::print(data););
       auto& ds1 = *graph.properties(*vi).source;
       auto& ds2 = *graph.properties(*vi).target;
       data(data_size) = static_cast<siconos::algebra::SiconosVector::Scalar>(ds1.number());
       data(data_size + 1) = static_cast<siconos::algebra::SiconosVector::Scalar>(ds2.number());
+      if (rolling_size > 0) data.tail(rolling_size) = inspector.rolling;
       DEBUG_EXPR(siconos::algebra::print(data););
-      if (result.cols() != data.size()) {
-        result.conservativeResize(siconos::algebra::to_index(graph.vertices_number()),
-                                  data.size());
+      // the widest row gives the width; shorter rows are completed with zeros
+      if (result.cols() < data.size()) {
+        result.conservativeResizeLike(siconos::algebra::SiconosMatrix::Zero(
+            siconos::algebra::to_index(graph.vertices_number()), data.size()));
       }
-      result.row(current_row++) = data;
-      columns = result.cols();
+      result.row(current_row).setZero();
+      result.row(current_row++).head(data.size()) = data;
+      columns = std::max(columns, data.size());
     }
   }
   result.conservativeResize(current_row, columns);

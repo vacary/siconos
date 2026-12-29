@@ -1260,7 +1260,19 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
                     self._dimension,
                 )
             elif nslawClass == sm.NewtonImpactRollingFrictionNSL:
-                if self._dimension == 3:
+                if self._dimension == 3 and self._spinning_friction():
+                    # rolling and spinning friction: every rolling law of size 6
+                    nslaw = nslawClass(
+                        float(self._format_adaptor["nslaws"][name].attrs["e"]),
+                        0.0,
+                        float(self._format_adaptor["nslaws"][name].attrs["mu"]),
+                        float(self._format_adaptor["nslaws"][name].attrs["mu_r"]),
+                        float(
+                            self._format_adaptor["nslaws"][name].attrs.get("mu_s", 0.0)
+                        ),
+                        6,
+                    )
+                elif self._dimension == 3:
                     nslaw = nslawClass(
                         float(self._format_adaptor["nslaws"][name].attrs["e"]),
                         0.0,
@@ -3858,9 +3870,42 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
 
     def _contact_points_columns(self):
         """the columns of the contact points of the backend: 25, 31 with the
-        rolling columns (see "cf" in format_v1.json)"""
+        rolling columns (see "cf" in format_v1.json; 3D rolling friction with
+        MechanicsIO)"""
         columns = getattr(self._io, "contactPointsColumns", None)
-        return columns() if columns is not None else 25
+        if columns is not None:
+            return columns()
+        return 31 if self._dimension == 3 and self._rolling_friction() else 25
+
+    def _rolling_laws(self):
+        """the rolling friction laws of the scene (HDF5 groups)"""
+        nslaws = self._format_adaptor["nslaws"]
+        if nslaws is None:
+            return []
+        return [
+            law
+            for law in nslaws.values()
+            if law.attrs["type"] == "NewtonImpactRollingFrictionNSL"
+        ]
+
+    def _rolling_friction(self):
+        """True when the scene has a rolling friction law"""
+        return len(self._rolling_laws()) > 0
+
+    def _spinning_friction(self):
+        """True when a rolling friction law has a spinning friction coefficient
+        mu_s (3D): all the rolling laws are then of size 6 (the size of the
+        laws must be the dimension of the problem)"""
+        return self._dimension == 3 and any(
+            "mu_s" in law.attrs for law in self._rolling_laws()
+        )
+
+    def _rolling_contact_dimension(self):
+        """the dimension of the rolling friction problem: 3 (2D), 5 (3D) or 6 (3D
+        with spinning friction)"""
+        if self._dimension == 2:
+            return 3
+        return 6 if self._spinning_friction() else 5
 
     def output_contact_forces(self):
         """
@@ -5073,10 +5118,7 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
                             self._dimension, solver_options
                         )
                 elif "NewtonImpactRollingFrictionNSL" in set(nslaw_type_list):
-                    if self._dimension == 3:
-                        dimension_contact = 5
-                    elif self._dimension == 2:
-                        dimension_contact = 3
+                    dimension_contact = self._rolling_contact_dimension()
                     if solver_options is None:
                         osnspb = nsf.GlobalRollingFrictionContact(dimension_contact)
                     else:
@@ -5124,10 +5166,7 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
                         osnspb.setMStorageType(sn.params.NM_SPARSE_BLOCK)
 
                     elif "NewtonImpactRollingFrictionNSL" in set(nslaw_type_list):
-                        if self._dimension == 3:
-                            dimension_contact = 5
-                        elif self._dimension == 2:
-                            dimension_contact = 3
+                        dimension_contact = self._rolling_contact_dimension()
                         if solver_options is None:
                             osnspb = nsf.RollingFrictionContact(dimension_contact)
                         else:

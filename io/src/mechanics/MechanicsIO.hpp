@@ -68,6 +68,10 @@ class MechanicsIO {
    * matrix where
    *   - each line corresponds to a contact/Interaction
    *   - line = mu x y z, nx, ny, nz, rx, ry, rz, vx, vy, vz, ox, oy, oz, id
+   *   - 3D rolling friction (NewtonEulerVelocityAngularVelocityR): 6 more columns after
+   *     ds1, ds2: the rolling velocity [3] and the rolling reaction [3] (rows 3, 4 and 5 of
+   *     y[1] and lambda[1]; the third components are the spin, zero for an interaction of
+   *     size 5), 31 columns ("cf" in io/python/format_v1.json).
    *   Empty (shape (0,0)) matrix when there are no contacts.
    *  \param nsds current nonsmooth dynamical system
    *  \param index_set id of the index set of interest
