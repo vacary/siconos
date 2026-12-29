@@ -28,6 +28,7 @@ Most problems of numerics are complementarity problems over a product of closed 
 | FC2D / FC3D, GFC2D / GFC3D      | friction cone K_mu (2D, 3D)              | u + mu ‖u_T‖ e_N (De Saxcé)             |
 | Tresca                          | R+ x B(0, R)                             | u                                       |
 | Rolling friction (2D, 3D)       | rolling cone (dim 3, 5)                  | u + (mu ‖u_T‖ + mu_r ‖u_R‖) e_N         |
+| Rolling and spinning friction (3D) | rolling and spinning cone (dim 6, [FRICTION_CONTACT.md](FRICTION_CONTACT.md#spinning-friction)) | u + (mu ‖u_T‖ + mu_r ‖u_R‖ + mu_s \|u_S\|) e_N |
 | Plasticity Drucker-Prager       | cone K_eta (cone coordinates)            | w + theta ‖w_T‖ e_N (dilatancy)         |
 | Plasticity Von Mises (plane strain) | cylinder R x B(0, sqrt(2/3) sigma_y) | w                                       |
 | Plasticity Von Mises (plane stress) | ball B(0, sigma_y) (scaled variables) | D w                                    |
@@ -454,6 +455,7 @@ global error:
 |---|---|---|
 | FC3D | `fc3d_local_error` | De Saxcé, cone K_mu |
 | rolling 3D / 2D | `rolling_friction_3d_local_error`, `_2d_` | (mu ‖v_T‖ + mu_r ‖v_R‖) e_N, rolling cone |
+| rolling and spinning 3D | `rolling_friction_3d_local_error_dim` (dim 6) | (mu ‖v_T‖ + mu_r ‖v_R‖ + mu_s \|v_S\|) e_N, rolling and spinning cone |
 | SOCLCP | `soclcp_local_error` (any cone dimension) | none, K_mu |
 | cohesive point | `cohesive_friction_3d_cohesive_point_local_error` | tangential part, disk of radius c_t (W includes the compliance) |
 | Drucker–Prager | `plasticity_2d_DruckerPrager_local_error` (`_local_scaled_error` = smin 0) | dilatancy, K_eta |

@@ -515,6 +515,7 @@ second body) and the body/terrain contact fix, by the tutorials (siconos-tutoria
 | RFC3D_sphere_1, RFC3D_sphere_2 | RollingFriction/sphere.py, sphere_transverse.py | 1 | sphere-ground |
 | RFC3D_cube_1 | RollingFriction/cube.py | 2 | cube-ground |
 | GRFC3D_spheres_pile-ndof-60-nc-12-575 (.dat and FCLIB .hdf5) | RollingFriction/spheres_pile_MoreauJeanGOSI.py (128 spheres, `random.seed(0)`) | 12 | 10 spheres, sphere-sphere and sphere-ground |
+| GRFC3D_spin_spheres_pile-ndof-60-nc-12-575, spin_spheres_pile_12_575 | built from the previous one ([spinning friction](#spinning-friction)) | 12 | dimension 6, global and reduced |
 
 They replace rockfall_14_25792, rockfall_21_54029, spheres_pile_270_8290 and the Chute
 problem GRFC3D_Chute-ndof-768-nc-4-3 (FCLIB library). `rfc3d_sphere_from_grfc3d*.dat`, not
@@ -587,3 +588,119 @@ problem in the De Saxcé form (`global_rolling_friction_3d_compute_error(..., 1)
 - A failed linear solve (`NM_LDLT_solve`, `NM_LU_solve`) stops the iterations
   (info 2), as a NaN Jacobian; the relative gap and the complementarity norm are `relGap` and
   `complemResidualNorm` of `gfc3d_ipm_tools.h` (the step length keeps its safeguard).
+
+## Rolling and spinning friction: dimension 6 (2026-12-29) {#spinning-friction}
+
+### Model
+
+The rolling friction problems get a sixth component: the moment r_S around the normal
+(spinning, or twisting, friction) and its dual velocity u_S, the relative angular velocity
+around the normal. Each contact has r = (r_N, r_T, r_R, r_S) ∈ ℝ^(1+2+2+1) and the cone
+
+  K = { r | ‖r_T‖ ≤ μ r_N, ‖r_R‖ ≤ μ_r r_N, |r_S| ≤ μ_s r_N },
+
+μ_s a length like μ_r. The three friction laws are decoupled: each one has its own
+coefficient and its own maximal dissipation, coupled only through r_N. A coupled law, such
+as the ellipsoidal limit surfaces of Contensou-type models, is not done: it needs a contact
+patch model and is not a product of cones. The dual cone is
+K* = { u | u_N ≥ μ‖u_T‖ + μ_r‖u_R‖ + μ_s|u_S| } and the modified (De Saxcé) velocity is
+u + (μ‖u_T‖ + μ_r‖u_R‖ + μ_s|u_S|) e_N. With μ_s = 0, r_S = 0 and u_S is free: the problem
+is the dimension-5 one.
+
+Data: `RollingFrictionContactProblem` and `GlobalRollingFrictionContactProblem` have a
+field `mu_s` (NULL for dimension 5). The dimension is still `problem->dimension` (5 or 6) and
+the solver ids are the same. The `.dat` files of dimension 6 have one more line, the μ_s
+values after the μ_r ones. In Python, the constructors take `mu_s=` (required for
+dimension 6, refused otherwise).
+
+### Projection: cones of several blocks sharing the normal
+
+The rolling cone (5D) and the rolling and spinning cone (6D) are both
+K = { x | ‖x_b‖ ≤ c_b x_N, b = 1…k } (blocks of sizes {2, 2} and {2, 2, 1}, coefficients
+{μ, μ_r} and {μ, μ_r, μ_s}). `shared_normal_cones_projection` (`projection_rolling_cone.h`)
+projects onto any such cone (k ≤ 8):
+
+- x ∈ K: unchanged. x in the polar cone (Σ c_b ‖x_b‖ ≤ −x_N): 0.
+- Otherwise the projection p satisfies, for the active blocks A,
+  p_b = c_b t x_b/‖x_b‖ (radial scaling onto the boundary), the other blocks unchanged, and
+  the normal component t > 0 solves t = x_N + Σ_b c_b (‖x_b‖ − c_b t)_+ (stationarity of
+  ½‖p − x‖² with the multipliers of the active constraints). The right-hand side minus t is
+  strictly decreasing and piecewise linear, with breakpoints ‖x_b‖/c_b, so
+  t = (x_N + Σ_A c_b ‖x_b‖)/(1 + Σ_A c_b²), A = { b | ‖x_b‖ > c_b t }. The breakpoints are
+  sorted in decreasing order and the blocks added one by one while the root lies below the
+  next breakpoint (sign test φ(breakpoint) > 0, robust to ties: the first version tested
+  the consistency of A strictly and fell back to "all active" on a boundary point with tied
+  breakpoints, which moved points already on the boundary). A block with c_b = 0 is always
+  active (projected to 0).
+- Jacobian of the projection (outside K and its polar): with g = (1, (c_b s_b)_A, 0),
+  s_b = x_b/‖x_b‖ and D = 1 + Σ_A c_b², J = g gᵀ/D + Σ_A (c_b t/‖x_b‖)(I − s_b s_bᵀ) on the
+  active blocks, identity on the inactive ones; 0 rows/columns for an active block with
+  c_b = 0. Inside: I; polar: 0.
+- Dual cone: Moreau, P_K*(u) = u + P_K(−u) (as the 5D `rolling_cone_dual_projection`).
+
+The 5D `rolling_cone_projection` is kept (the solvers of dimension 5 call it; it agrees with
+the generic projection to 1e-14 relative, Jacobian 1e-12, `test_projection.c`). The 6D
+wrappers are `rolling_spinning_cone_projection`, `…_dual_projection`,
+`…_projection_jacobian`; the status is `SHARED_NORMAL_CONES_POLAR`/`INSIDE` or
+`SHARED_NORMAL_CONES_BOUNDARY` + the mask of the active blocks (friction 1, rolling 2,
+spinning 4). `ConvexSet` (`convex_set3`, `p3` = μ_s) dispatches dimension 6 to them, so the
+natural-map errors handle the 6D problems. The tests check, on random points for μ ∈
+{0.3, 1, 2}, μ_r ∈ {0.05, 0.5, 1.5}, μ_s ∈ {0, 0.02, 0.4, 3}: P(x) ∈ K, P(x) − x ∈ K*,
+orthogonality, idempotence, the dual projection, the Jacobian against central finite
+differences, every active set, and the 5D projection when x_S = 0.
+
+### Solvers
+
+- Errors: `rolling_friction_3d_compute_error` and `global_rolling_friction_3d_compute_error`
+  in dimension 5 or 6 (`…_compute_modified_local_velocity_dim`, `…_local_error_dim`).
+- RFC3D_NSGS: blocks of size `problem->dimension`; the local problem has μ_s; the
+  acceleration (Nesterov, Anderson) works on blocks of up to `NSGS_ACCELERATION_MAX_DIM` = 6
+  (a `double r_old[5]` overflowed in dimension 6) with the 6D projection.
+- Local solvers: ProjectionOnCone and ProjectionOnConeWithLocalIteration with the 6D shift
+  and projection; ONECONTACT_NSN with the natural map
+  F = R − P_K(R − ρ(v + (μ‖v_T‖ + μ_r‖v_R‖ + μ_s|v_S|)e_N)) and its Jacobian
+  dF = A dv + B dR, A = H ρ(I + D), B = I − H, H the Jacobian of the projection, D the
+  derivative of the shift (row 0: μ s_T, μ_r s_R, μ_s sign(v_S), with s = (1, 0) and
+  sign = 1 at 0, the 5D conventions) (`rolling_spinning_friction_3D_computeNaturalMap`).
+  The 6×6 dense operations are in `rolling_friction_3d_local_dense.h` (internal), which calls
+  the 5×5 routines for dimension 5; the spectral ρ = 1/λ_max uses a power iteration on the
+  symmetric part of W_cc in dimension 6.
+- RFC3D_ADMM (symmetric and [M; I]): the 6D projection and dual projection.
+- GRFC3D_NSGS_WR: the reduction is generic in the dimension. GRFC3D_IPM refuses
+  dimension 6 (its change of variables is written for two cones): use NSGS_WR.
+
+The results of dimension 5 do not change: NSGS with NSN, PLI and POC, ADMM symmetric and
+[M; I] on RFC3D_sphere_1/2, RFC3D_cube_1, rockfall_14_9756 and spheres_pile_42_1720, and
+NSGS_WR on GRFC3D_spheres_pile, give bit-identical reactions and iteration counts to the
+library before the change (f1517f2cd). For PLI/POC this needed the same summation order of
+v_N + μ‖v_T‖ + μ_r‖v_R‖ (the first version, v_N + (shift), differed in the last bits).
+
+### Test data and checks
+
+Until the kernel produces dimension-6 problems, the test data are built from
+GRFC3D_spheres_pile-ndof-60-nc-12-575 (10 spheres, 12 contacts, one between two spheres):
+the spinning row of a contact is the relative angular velocity along the normal,
+n = t₁ × t₂ in the body frame, from the angular blocks c₁, c₂ of the two rolling rows of H
+(dofs 3–5 of each 6-dof body); the sign of the second body comes from the translational parts
+of the first tangent row; b_S = 0, μ_s = μ_r = 10⁻³
+(`GRFC3D_spin_spheres_pile-ndof-60-nc-12-575.dat`, and its reduction
+`spin_spheres_pile_12_575.dat`). Results (per-block error, tol 1e-8):
+
+- NSGS-NSN 30 sweeps, NSGS-PLI 238 sweeps, NSGS_WR 30 sweeps; spin sliding where
+  |r_S| = μ_s r_N, u_S = 0 (≤ 6e-12) where it sticks.
+- With μ_s = 0, NSN and NSGS_WR give r_S = 0 and the 5D solution to 7e-12 (relative).
+  PLI converges to another solution of the 5D problem (its 5D error is 1e-8): the pile has
+  redundant contacts and the solution is not unique.
+- POC (no local iterations) and ADMM do not converge on this problem, as on its 5D version.
+
+In the collections: `rolling_fc3d_TEST_FIRST_ORDER_COLLECTION` (d = 3; expected failures
+POC and ADMM as for the 5D pile), `grfc3d_TEST_IPM_COLLECTION_1` (IPM refused, NSGS_WR
+converges).
+
+### Open
+
+- Kernel: NSL with μ_s and size 6, the relation row of the spin
+  (NewtonEulerVelocityAngularVelocityR), OSNS, Bullet manager, io, then real test data and
+  a tutorial example.
+- GRFC3D_IPM in dimension 6 (three cones in the change of variables).
+- FCLIB: dimension 6 is not in the format (`.dat` only).
