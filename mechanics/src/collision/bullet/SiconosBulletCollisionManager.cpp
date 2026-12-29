@@ -797,7 +797,9 @@ void siconos::collision::bullet::SiconosBulletCollisionManager::updateInteractio
         }
 
       } else if (nslaw && nslaw_NewtonImpactRollingFrictionNSL) {
-        if (nslaw && nslaw->size() == 5) {
+        // 5: rolling friction, 6: rolling and spinning friction (the relation has the size
+        // of the interaction)
+        if (nslaw && (nslaw->size() == 5 || nslaw->size() == 6)) {
           DEBUG_PRINT("Creation of a relation for 3D Rolling frictional contact\n");
           auto rbdsA = std::static_pointer_cast<RigidBodyDS>(pairA->ds);
           auto rbdsB = std::static_pointer_cast<RigidBodyDS>(pairB->ds);
