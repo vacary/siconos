@@ -74,11 +74,14 @@ class GlobalRollingFrictionContact : public GlobalFrictionContact {
  protected:
   ACCEPT_SERIALIZATION(GlobalRollingFrictionContact);
 
-  /** Type (dimension) of the contact problem (2D or 3D) */
-  int _contactProblemDim = 5;
+  /* the dimension of the problem (5 or 6) is GlobalFrictionContact::_contactProblemDim, set
+     by the constructor (a member of the same name, always 5, hid it before 2026-12-29) */
 
   /** rolling friction coefficients */
   std::shared_ptr<std::vector<double>> _mu_r{nullptr};
+
+  /** spinning friction coefficients (dimension 6) */
+  std::shared_ptr<std::vector<double>> _mu_s{nullptr};
 
   /** Pointer to the function used to call the Numerics driver to solve the problem */
   GRFC3D_Driver _global_rolling_driver;
@@ -87,7 +90,8 @@ class GlobalRollingFrictionContact : public GlobalFrictionContact {
  public:
   /** constructor (solver id and dimension)
    *
-   *  \param dimPb dimension (2D or 3D) of the friction-contact problem
+   *  \param dimPb dimension of the problem: 5 (rolling friction) or 6 (rolling and spinning
+   *  friction; GRFC3D_NSGS_WR only, GRFC3D_IPM refuses it)
    *  \param numericsSolverId id of the solver to be used, optional,
    *  default : SICONOS_GLOBAL_FRICTION_3D_NSGS
    */
@@ -121,6 +125,12 @@ class GlobalRollingFrictionContact : public GlobalFrictionContact {
    *  \return pointer on a std::vector<double>
    */
   inline std::shared_ptr<std::vector<double>> mur() const { return _mu_r; }
+
+  /** get a pointer to the spinning friction coefficients (dimension 6, empty otherwise)
+   *
+   *  \return pointer on a std::vector<double>
+   */
+  inline std::shared_ptr<std::vector<double>> mus() const { return _mu_s; }
 
   /** get the value of the component number i of mu, the vector of the friction coefficients
    *

@@ -6,8 +6,8 @@
 // of non smooth dynamical systems.
 
 /*! \file NewtonEulerVelocityAngularVelocityR.hpp
- *  \brief Contact relation between Newton-Euler bodies: relative velocity and tangential
- *  relative angular velocity in the contact frame (Coulomb friction and rolling resistance).
+ *  \brief Contact relation between Newton-Euler bodies: relative velocity and relative
+ *  angular velocity in the contact frame (Coulomb friction, rolling and spinning resistance).
  */
 #ifndef NEWTONEULERVELOCITYANGULARVELOCITYR_HPP
 #define NEWTONEULERVELOCITYANGULARVELOCITYR_HPP
@@ -16,9 +16,9 @@
 
 namespace siconos::modeling {
 
-/** Unilateral contact with friction and rolling resistance between body 1 and body 2 (or
-  body 1 and a fixed obstacle): relative velocity at the contact point and tangential
-  components of the relative angular velocity, in the contact frame.
+/** Unilateral contact with friction, rolling resistance and (size 6) spinning resistance
+  between body 1 and body 2 (or body 1 and a fixed obstacle): relative velocity at the contact
+  point and components of the relative angular velocity, in the contact frame.
 
   The geometry (contact points \f$ P_1, P_2 \f$, normal \f$ n \f$, gap \f$ g \f$), the
   contact frame \f$ R_c = [\, n \;\; t_1 \;\; t_2 \,]^\top \f$ and the matrix \f$ H_c(q) \f$
@@ -33,8 +33,12 @@ namespace siconos::modeling {
       0 & (R_c R_1)_{2:3,:} & 0 & -(R_c R_2)_{2:3,:}
     \end{bmatrix},
   \f]
-  where \f$ (R_c R_i)_{2:3,:} \f$ denotes the last two rows of \f$ R_c R_i \f$. The
-  rotation about the normal (spin) is not taken into account. The first component of
+  where \f$ (R_c R_i)_{2:3,:} \f$ denotes the last two rows of \f$ R_c R_i \f$. With an
+  interaction of size \f$ m = 6 \f$ (NewtonImpactRollingFrictionNSL of size 6), a sixth row
+  gives the rotation about the normal (spin),
+  \f$ \dot y_6 = n^\top (\omega_1 - \omega_2) \f$, i.e. the row
+  \f$ [\, 0 \;\; n^\top R_1 \;\; 0 \;\; -n^\top R_2 \,] \f$ of \f$ H \f$; with
+  \f$ m = 5 \f$ the spin is not taken into account. The first component of
   \f$ y \f$ is the gap \f$ g \f$, to be set by the derived class (e.g.
   ContactVelocityAngularVelocityR in mechanics). The impulse applied to the bodies is
   \f$ H^\top \lambda \f$, for a NewtonImpactRollingFrictionNSL.
@@ -54,7 +58,8 @@ class NewtonEulerVelocityAngularVelocityR : public NewtonEulerNormalVelocityR {
    */
   virtual ~NewtonEulerVelocityAngularVelocityR() noexcept = default;
 
-  /** allocate \f$ G \f$ (5 rows) and the operators of NewtonEulerR.
+  /** allocate \f$ G \f$ (5 or 6 rows, the size of the interaction) and the operators of
+   *  NewtonEulerR.
    *
    *  \param inter the interaction using this relation
    */

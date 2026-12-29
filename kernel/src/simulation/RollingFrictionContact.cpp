@@ -31,17 +31,18 @@ siconos::nonsmooth_formulations::RollingFrictionContact::RollingFrictionContact(
                                    solver_options_delete);
   }
 
-  if (dimPb == 5) {
+  if (dimPb == 5 || dimPb == 6) { /* 6: rolling and spinning friction */
     _rolling_frictionContact_driver = &rolling_friction_3d_driver;
   } else if (dimPb == 3) {
     _rolling_frictionContact_driver = &rolling_friction_2d_driver;
   } else
     THROW_EXCEPTION(
-        "Wrong dimension value (only 5 (3D) or 3 (2D) are allowed for RollingFrictionContact "
-        "constructor.");
+        "Wrong dimension value (only 5 or 6 (3D) or 3 (2D) are allowed for "
+        "RollingFrictionContact constructor.");
 
   _mu = std::make_shared<std::vector<double>>();
   _muR = std::make_shared<std::vector<double>>();
+  _muS = std::make_shared<std::vector<double>>();
 }
 
 void siconos::nonsmooth_formulations::RollingFrictionContact::initialize(
@@ -66,6 +67,7 @@ void siconos::nonsmooth_formulations::RollingFrictionContact::initialize(
   auto sizeMu = simulation()->nonSmoothDynamicalSystem()->topology()->indexSet(0)->size();
   _mu->reserve(sizeMu);
   _muR->reserve(sizeMu);
+  if (_contactProblemDim == 6) _muS->reserve(sizeMu);
 
   // If the topology is TimeInvariant ie if M structure does not
   // change during simulation:
@@ -80,6 +82,7 @@ void siconos::nonsmooth_formulations::RollingFrictionContact::initialize(
       assert(nsl);
       _mu->push_back(nsl->mu());
       _muR->push_back(nsl->muR());
+      if (_contactProblemDim == 6) _muS->push_back(nsl->muS());
     }
   }
 }
@@ -87,6 +90,7 @@ void siconos::nonsmooth_formulations::RollingFrictionContact::initialize(
 void siconos::nonsmooth_formulations::RollingFrictionContact::updateMu() {
   _mu->clear();
   _muR->clear();
+  _muS->clear();
   auto indexSet = simulation()->indexSet(indexSetLevel());
   siconos::graphs::InteractionsGraph::VIterator ui, uiend;
   for (std::tie(ui, uiend) = indexSet->vertices(); ui != uiend; ++ui) {
@@ -95,6 +99,7 @@ void siconos::nonsmooth_formulations::RollingFrictionContact::updateMu() {
     assert(nsl);
     _mu->push_back(nsl->mu());
     _muR->push_back(nsl->muR());
+    if (_contactProblemDim == 6) _muS->push_back(nsl->muS());
   }
 }
 
@@ -107,6 +112,7 @@ siconos::nonsmooth_formulations::RollingFrictionContact::frictionContactProblem(
   numerics_problem->q = &*_q->data();
   numerics_problem->mu = _mu->data();
   numerics_problem->mu_r = _muR->data();
+  numerics_problem->mu_s = (_contactProblemDim == 6) ? _muS->data() : nullptr;
   return numerics_problem;
 }
 
@@ -130,6 +136,12 @@ bool siconos::nonsmooth_formulations::RollingFrictionContact::checkCompatibleNSL
                       Compatible siconos::modeling::NonSmoothLaw are: NewtonImpactRollingFrictionNSL (2D or 3D) \n");
     return false;
   }
+  if (static_cast<int>(nslaw.size()) != _contactProblemDim)
+    THROW_EXCEPTION(
+        "siconos::nonsmooth_formulations::RollingFrictionContact::checkCompatibleNSLaw - the "
+        "size of the NewtonImpactRollingFrictionNSL must be the dimension of the problem (3, "
+        "5 "
+        "or 6)");
   NSLTypeKey nsltype{siconos::types::type_value(nslaw), nslaw.size()};
   _nslawtype.insert(nsltype);
 

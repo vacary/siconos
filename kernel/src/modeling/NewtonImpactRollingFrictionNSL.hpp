@@ -15,8 +15,20 @@
 #include "NonSmoothLaw.hpp"
 
 namespace siconos::modeling {
-/** Newton Impact-Friction Non Smooth Law
- *
+/** Newton impact law with Coulomb friction, rolling friction and, in 3D, spinning friction.
+
+  The local variables of a contact are, in the contact frame (normal, tangents):
+  - size 3 (2D): normal and tangential velocities, rolling (angular) velocity;
+  - size 5 (3D): normal velocity, 2 tangential velocities, the 2 tangential components of the
+    relative angular velocity (rolling);
+  - size 6 (3D): the same and the normal component of the relative angular velocity
+    (spinning, or twisting).
+
+  The reactions lie in the cone
+  \f$ \|r_T\| \leq \mu r_N, \|r_R\| \leq \mu_r r_N \f$ (and \f$ |r_S| \leq \mu_s r_N \f$
+  for size 6), with the maximal dissipation of each friction law; \f$ \mu_r \f$ and
+  \f$ \mu_s \f$ are lengths. The Newton restitution coefficients en, et act on the normal
+  and the tangential velocities only. See docs/devel/FRICTION_CONTACT.md#spinning-friction.
  */
 class NewtonImpactRollingFrictionNSL : public NonSmoothLaw {
  private:
@@ -29,8 +41,11 @@ class NewtonImpactRollingFrictionNSL : public NonSmoothLaw {
   /** friction coefficient */
   double _mu{0.};
 
-  /** friction coefficient */
+  /** rolling friction coefficient (a length) */
   double _muR{0.};
+
+  /** spinning friction coefficient (a length, used when size() == 6) */
+  double _muS{0.};
 
   /** default constructor
    */
@@ -55,6 +70,20 @@ class NewtonImpactRollingFrictionNSL : public NonSmoothLaw {
   NewtonImpactRollingFrictionNSL(double en, double et, double mu, double muR,
                                  siconos::algebra::Index size)
       : NonSmoothLaw(size), _en(en), _et(et), _mu(mu), _muR(muR) {};
+
+  /** constructor with the spinning friction coefficient (size 6: rolling and spinning
+   *  friction in 3D)
+   *
+   *  \param en double : normal e coefficient
+   *  \param et double tangent e coefficient
+   *  \param mu double : friction coefficient
+   *  \param muR double : rolling friction coefficient
+   *  \param muS double : spinning friction coefficient
+   *  \param size size of the ns law (6)
+   */
+  NewtonImpactRollingFrictionNSL(double en, double et, double mu, double muR, double muS,
+                                 siconos::algebra::Index size)
+      : NonSmoothLaw(size), _en(en), _et(et), _mu(mu), _muR(muR), _muS(muS) {};
 
   /** Destructor */
   ~NewtonImpactRollingFrictionNSL() noexcept = default;
@@ -91,9 +120,13 @@ class NewtonImpactRollingFrictionNSL : public NonSmoothLaw {
    */
   inline double mu() const { return _mu; };
 
-  /** \return the value of mu
+  /** \return the value of muR (rolling friction coefficient)
    */
   inline double muR() const { return _muR; };
+
+  /** \return the value of muS (spinning friction coefficient)
+   */
+  inline double muS() const { return _muS; };
 
   /** setter of mu
    *
@@ -106,6 +139,12 @@ class NewtonImpactRollingFrictionNSL : public NonSmoothLaw {
    *  \param newVal a double to set muR
    */
   inline void setMuR(double newVal) { _muR = newVal; };
+
+  /** setter of muS
+   *
+   *  \param newVal a double to set muS
+   */
+  inline void setMuS(double newVal) { _muS = newVal; };
 
   // OTHER FUNCTIONS
 

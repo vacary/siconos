@@ -370,6 +370,16 @@ def call_ds_copy(dstype, ndof):
     assert not np.allclose(mass.toarray(), ds.mass_view.toarray())
 
 
+def test_rolling_friction_nsl():
+    """Rolling friction law (size 5) and rolling + spinning friction law (size 6)."""
+    law5 = sm.NewtonImpactRollingFrictionNSL(0.5, 0.0, 0.3, 0.01, 5)
+    assert law5.size == 5
+    assert (law5.en(), law5.mu(), law5.muR(), law5.muS()) == (0.5, 0.3, 0.01, 0.0)
+    law6 = sm.NewtonImpactRollingFrictionNSL(0.5, 0.0, 0.3, 0.01, 0.002, 6)
+    assert law6.size == 6
+    assert law6.muS() == 0.002
+
+
 def test_lagrangianSparseDS_copy():
     ndof = 3
     call_ds_copy(sm.LagrangianSparseDS, ndof)

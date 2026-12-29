@@ -35,9 +35,11 @@ siconos::nonsmooth_formulations::GlobalRollingFrictionContact::GlobalRollingFric
     int dimPb, std::shared_ptr<SolverOptions> options)
     : GlobalFrictionContact(dimPb, options),
       _global_rolling_driver(&global_rolling_friction_3d_driver) {
-  // Only rolling fc3d for the moment.
-  if (_contactProblemDim != 5)
-    THROW_EXCEPTION("GlobalRollingFrictionContact No solver for 2 dimensional problems");
+  // Only rolling fc3d for the moment: 5, or 6 with spinning friction (NSGS_WR only)
+  if (_contactProblemDim != 5 && _contactProblemDim != 6)
+    THROW_EXCEPTION(
+        "GlobalRollingFrictionContact: dimension 5 (rolling friction) or 6 (rolling and "
+        "spinning friction) only");
 
   // Reset default storage type for numerics matrices.
   _numericsMatrixStorageType = NM_SPARSE;
@@ -53,6 +55,8 @@ void siconos::nonsmooth_formulations::GlobalRollingFrictionContact::initialize(
   auto I0 = topology->indexSet0();
   _mu_r = std::make_shared<std::vector<double>>();
   _mu_r->reserve(I0->size());
+  _mu_s = std::make_shared<std::vector<double>>();
+  if (_contactProblemDim == 6) _mu_s->reserve(I0->size());
 }
 
 std::shared_ptr<GlobalRollingFrictionContactProblem> siconos::nonsmooth_formulations::
@@ -65,7 +69,8 @@ std::shared_ptr<GlobalRollingFrictionContactProblem> siconos::nonsmooth_formulat
   numerics_problem->numberOfContacts = _sizeOutput / _contactProblemDim;
   numerics_problem->mu = _mu->data();
   numerics_problem->mu_r = _mu_r->data();
-  numerics_problem->dimension = 5;
+  numerics_problem->mu_s = (_contactProblemDim == 6) ? _mu_s->data() : nullptr;
+  numerics_problem->dimension = _contactProblemDim;
   return numerics_problem;
 }
 
@@ -79,6 +84,12 @@ bool siconos::nonsmooth_formulations::GlobalRollingFrictionContact::checkCompati
                       Compatible siconos::modeling::NonSmoothLaw is NewtonImpactRollingFrictionNSL (3D) \n");
     return false;
   }
+  if (static_cast<int>(nslaw.size()) != _contactProblemDim)
+    THROW_EXCEPTION(
+        "siconos::nonsmooth_formulations::GlobalRollingFrictionContact::checkCompatibleNSLaw "
+        "- "
+        "the size of the NewtonImpactRollingFrictionNSL must be the dimension of the problem "
+        "(5 or 6)");
   NSLTypeKey nsltype{siconos::types::type_value(nslaw), nslaw.size()};
   _nslawtype.insert(nsltype);
 
@@ -285,24 +296,26 @@ int siconos::nonsmooth_formulations::GlobalRollingFrictionContact::solve(
 
 void siconos::nonsmooth_formulations::GlobalRollingFrictionContact::updateMur() {
   _mu_r->clear();
+  _mu_s->clear();
   auto indexSet = simulation()->indexSet(indexSetLevel());
   siconos::graphs::InteractionsGraph::VIterator ui, uiend;
   for (std::tie(ui, uiend) = indexSet->vertices(); ui != uiend; ++ui) {
-    _mu_r->push_back(
-        std::static_pointer_cast<siconos::modeling::NewtonImpactRollingFrictionNSL>(
-            indexSet->bundle(*ui)->nonSmoothLaw())
-            ->muR());
+    auto nsl = std::static_pointer_cast<siconos::modeling::NewtonImpactRollingFrictionNSL>(
+        indexSet->bundle(*ui)->nonSmoothLaw());
+    _mu_r->push_back(nsl->muR());
+    if (_contactProblemDim == 6) _mu_s->push_back(nsl->muS());
   }
 }
+/* the friction coefficients mu (it filled _mu_r with them before 2026-12-29, overwritten by
+   updateMur right after) */
 void siconos::nonsmooth_formulations::GlobalRollingFrictionContact::updateMu() {
-  _mu_r->clear();
+  _mu->clear();
   auto indexSet = simulation()->indexSet(indexSetLevel());
   siconos::graphs::InteractionsGraph::VIterator ui, uiend;
   for (std::tie(ui, uiend) = indexSet->vertices(); ui != uiend; ++ui) {
-    _mu_r->push_back(
-        std::static_pointer_cast<siconos::modeling::NewtonImpactRollingFrictionNSL>(
-            indexSet->bundle(*ui)->nonSmoothLaw())
-            ->mu());
+    _mu->push_back(std::static_pointer_cast<siconos::modeling::NewtonImpactRollingFrictionNSL>(
+                       indexSet->bundle(*ui)->nonSmoothLaw())
+                       ->mu());
   }
 }
 

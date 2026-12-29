@@ -938,11 +938,111 @@ void setupFrictionSimulation(Case& c, int dim, bool global, double h, double the
   c.simulation = ts;
 }
 
+/* Contact of a sphere (radius R, center q.head<3>()) with the plane z = 0, for the rolling
+   friction relation NewtonEulerVelocityAngularVelocityR: contact point below the center. */
+class SphereOnPlaneR : public mod::NewtonEulerVelocityAngularVelocityR {
+  double radius_;
+
+ public:
+  explicit SphereOnPlaneR(double radius) : radius_{radius} {}
+
+  void computeh(const Eigen::Ref<const siconos::algebra::SiconosVector7>& q,
+                const std::optional<Eigen::Ref<const siconos::algebra::SiconosVector7>>&,
+                Eigen::Ref<SiconosVector> y) override {
+    contactPoint1_ << q(0), q(1), q(2) - radius_;
+    contactPoint2_ << q(0), q(1), 0.0;
+    nc_ << 0.0, 0.0, 1.0;
+    y.setZero();
+    y(0) = q(2) - radius_;
+  }
+};
+
+/* Sphere resting on the plane z = 0 and spinning about the vertical axis (omega_z = w0),
+   rolling friction law of size dim (5: no spinning friction, 6: |r_S| <= mu_s r_N), local
+   (RollingFrictionContact, MoreauJeanOSI) or global (GlobalRollingFrictionContact,
+   MoreauJeanGOSI) formulation. The spin decreases linearly,
+   I dw/dt = -mu_s m g, until it stops at t* = I w0 / (mu_s m g) and stays 0 (dim 6), or
+   stays w0 (dim 5).
+   Returns the largest error of omega_z over the run, relative to w0, and checks that the
+   sphere neither slides nor rolls. */
+double spinningSphereError(int dim, bool global) {
+  auto nsds = std::make_shared<NonSmoothDynamicalSystem>(0.0, 1.0);
+  const double R = 0.1, m = 1.0, I = 0.4 * m * R * R;
+  const double mu = 0.3, mu_r = 0.01, mu_s = 0.01, h = 1e-3;
+  // the spin stops at t_stop = I w0 / (mu_s m g) = 0.4 (a multiple of h), then sticks
+  const double t_stop = 0.4, w0 = mu_s * m * g * t_stop / I;
+  siconos::algebra::SiconosVector7 q;
+  q << 0.0, 0.0, R, 1.0, 0.0, 0.0, 0.0;
+  siconos::algebra::SiconosVector6 v;
+  v << 0.0, 0.0, 0.0, 0.0, 0.0, w0;
+  auto ds = std::make_shared<mod::NewtonEulerDS>(
+      q, v, m, (I * siconos::algebra::SiconosMatrix33::Identity()).eval(),
+      siconos::algebra::copy_t);
+  siconos::algebra::SiconosVector3 weight(0.0, 0.0, -m * g);
+  ds->setConstantFext(weight, siconos::algebra::copy_t);
+  nsds->insertDynamicalSystem(ds);
+  auto nslaw =
+      (dim == 6)
+          ? std::make_shared<mod::NewtonImpactRollingFrictionNSL>(0.0, 0.0, mu, mu_r, mu_s, 6)
+          : std::make_shared<mod::NewtonImpactRollingFrictionNSL>(0.0, 0.0, mu, mu_r, 5);
+  auto inter = std::make_shared<Interaction>(nslaw, std::make_shared<SphereOnPlaneR>(R));
+  nsds->link(inter, ds);
+
+  auto td = std::make_shared<TimeDiscretisation>(0.0, h);
+  std::shared_ptr<osns::OneStepNSProblem> pb;
+  std::shared_ptr<integ::OneStepIntegrator> osi;
+  if (global) {
+    pb = std::make_shared<osns::GlobalRollingFrictionContact>(
+        dim, SICONOS_GLOBAL_ROLLING_FRICTION_3D_NSGS_WR);
+    auto mj = std::make_shared<integ::MoreauJeanGOSI>(0.5);
+    mj->setConstraintActivationThreshold(1e-10);  // round-off gap of the resting sphere
+    osi = mj;
+  } else {
+    pb = std::make_shared<osns::RollingFrictionContact>(dim, SICONOS_ROLLING_FRICTION_3D_NSGS);
+    auto mj = std::make_shared<integ::MoreauJeanOSI>(0.5);
+    mj->setConstraintActivationThreshold(1e-10);
+    osi = mj;
+  }
+  setTolerance(*pb, 1e-12, 10000);
+  auto ts = std::make_shared<sim::TimeStepping>(nsds, td, osi, pb);
+  ts->setNewtonTolerance(1e-12);
+  ts->setNewtonMaxIteration(50);
+
+  double err = 0.0;
+  while (ts->hasNextEvent()) {
+    ts->computeOneStep();
+    ts->nextStep();
+    const double t = ts->startingTime();
+    const auto& vel = ds->velocity_read();
+    const double w_ref = (dim == 6) ? std::max(0.0, w0 * (1.0 - t / t_stop)) : w0;
+    err = std::max(err, std::abs(vel(5) - w_ref) / w0);
+    // no sliding, no rolling, no rebound
+    err = std::max(err, vel.head<5>().lpNorm<Eigen::Infinity>());
+  }
+  return err;
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------------------
+
+/* Rolling and spinning friction (NewtonImpactRollingFrictionNSL of size 6): the spin of a
+   sphere resting on a plane decreases linearly and stops (analytical solution), with the
+   local and the global formulations; with the law of size 5 (no spinning friction) it is
+   kept. */
+void TimeSteppingSchemesTest::sphereSpinningFriction() {
+  for (int dim : {6, 5})
+    for (bool global : {false, true}) {
+      const double err = spinningSphereError(dim, global);
+      std::ostringstream msg;
+      msg << "spinning sphere, dimension " << dim << (global ? ", global" : ", local")
+          << ": relative error " << err;
+      std::cout << msg.str() << std::endl;
+      CPPUNIT_ASSERT_MESSAGE(msg.str(), err < 1e-8);
+    }
+}
 
 void TimeSteppingSchemesTest::beadsMoreauJean() {
   auto c = beads();

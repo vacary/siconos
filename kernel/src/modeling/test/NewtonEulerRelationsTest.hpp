@@ -21,7 +21,8 @@
  *      u = v1 + (R1 Omega1) x (pc1 - G1) - v2 - (R2 Omega2) x (pc1 - G2),
  *
  *    followed, for NewtonEulerVelocityAngularVelocityR, by the tangential components of the
- *    relative angular velocity R1 Omega1 - R2 Omega2.
+ *    relative angular velocity R1 Omega1 - R2 Omega2 (size 5), and its normal component
+ *    (spin, size 6).
  *  - J_h (G, first row): with pc1 - pc2 parallel to n, it must be equal to the gradient
  *    of the gap (finite differences), and J_h T v must be equal to the first row of H v.
  *

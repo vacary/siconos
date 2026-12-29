@@ -44,6 +44,7 @@ class TimeSteppingSchemesTest : public CppUnit::TestFixture {
   // Sphere with Coulomb friction in 3D (local and global formulations)
   CPPUNIT_TEST(sphere3DFrictionMoreauJean);
   CPPUNIT_TEST(sphere3DFrictionMoreauJeanGOSI);
+  CPPUNIT_TEST(sphereSpinningFriction);
 
   // Rocking block (nonlinear relations, 2 contacts)
   CPPUNIT_TEST(rockingBlockMoreauJean);
@@ -108,6 +109,7 @@ class TimeSteppingSchemesTest : public CppUnit::TestFixture {
   void disk2DFrictionMoreauJean();
   void sphere3DFrictionMoreauJean();
   void sphere3DFrictionMoreauJeanGOSI();
+  void sphereSpinningFriction();
   void rockingBlockMoreauJean();
   void rockingBlockCombinedProjection();
   void rockingBlockCombinedProjectionFromOrigin();

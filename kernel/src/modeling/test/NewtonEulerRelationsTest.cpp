@@ -115,10 +115,11 @@ double jacobianError(std::shared_ptr<NonSmoothLaw> nslaw, bool twoBodies, std::m
     yRef(1) = t1.dot(u);
     yRef(2) = t2.dot(u);
   }
-  if (ySize == 5) {
+  if (ySize >= 5) {
     yRef(3) = t1.dot(omegaRel);
     yRef(4) = t2.dot(omegaRel);
   }
+  if (ySize == 6) yRef(5) = n.dot(omegaRel);  // spin
   return (yH - yRef).norm();
 }
 
@@ -255,6 +256,10 @@ void NewtonEulerRelationsTest::testNewtonEulerVelocityAngularVelocityRJacobian()
   checkJacobian<NewtonEulerVelocityAngularVelocityR>(
       "NewtonEulerVelocityAngularVelocityR",
       std::make_shared<NewtonImpactRollingFrictionNSL>(0., 0., 0.5, 0.1, 5));
+  // size 6: rolling and spinning friction, sixth row n^T (omega1 - omega2)
+  checkJacobian<NewtonEulerVelocityAngularVelocityR>(
+      "NewtonEulerVelocityAngularVelocityR (size 6)",
+      std::make_shared<NewtonImpactRollingFrictionNSL>(0., 0., 0.5, 0.1, 0.05, 6));
 }
 
 void NewtonEulerRelationsTest::testNewtonEuler1DRGapGradient() {
@@ -271,6 +276,9 @@ void NewtonEulerRelationsTest::testNewtonEulerVelocityAngularVelocityRGapGradien
   checkGapGradient<NewtonEulerVelocityAngularVelocityR>(
       "NewtonEulerVelocityAngularVelocityR",
       std::make_shared<NewtonImpactRollingFrictionNSL>(0., 0., 0.5, 0.1, 5));
+  checkGapGradient<NewtonEulerVelocityAngularVelocityR>(
+      "NewtonEulerVelocityAngularVelocityR (size 6)",
+      std::make_shared<NewtonImpactRollingFrictionNSL>(0., 0., 0.5, 0.1, 0.05, 6));
 }
 
 void NewtonEulerRelationsTest::testNewtonEulerRSecondOrderTerms() {

@@ -24,5 +24,6 @@ void siconos::modeling::NewtonImpactRollingFrictionNSL::display() const {
   std::cout << " Tangential Newton coefficient of restitution: " << _et << std::endl;
   std::cout << "Friction coefficient: " << _mu << std::endl;
   std::cout << "Rolling friction coefficient: " << _muR << std::endl;
+  if (size() == 6) std::cout << "Spinning friction coefficient: " << _muS << std::endl;
   std::cout << "==========================================================" << std::endl;
 }

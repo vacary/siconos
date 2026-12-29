@@ -61,7 +61,20 @@ void wrap_nonsmoothlaws(py::module_& m) {
       .def(py::init<siconos::algebra::Index>(), py::arg("size") = 1)
       .def(py::init<double, double, double, double, siconos::algebra::Index>(),
            py::arg("en") = 0., py::arg("et") = 0., py::arg("mu") = 0., py::arg("muR") = 0.,
-           py::arg("size") = 1);
+           py::arg("size") = 1)
+      .def(py::init<double, double, double, double, double, siconos::algebra::Index>(),
+           py::arg("en"), py::arg("et"), py::arg("mu"), py::arg("muR"), py::arg("muS"),
+           py::arg("size"), "rolling and spinning friction (size 6)")
+      .def("en", &siconos::modeling::NewtonImpactRollingFrictionNSL::en,
+           "normal restitution coefficient")
+      .def("et", &siconos::modeling::NewtonImpactRollingFrictionNSL::et,
+           "tangential restitution coefficient")
+      .def("mu", &siconos::modeling::NewtonImpactRollingFrictionNSL::mu,
+           "friction coefficient")
+      .def("muR", &siconos::modeling::NewtonImpactRollingFrictionNSL::muR,
+           "rolling friction coefficient")
+      .def("muS", &siconos::modeling::NewtonImpactRollingFrictionNSL::muS,
+           "spinning friction coefficient (size 6)");
 
   py::class_<siconos::modeling::FremondImpactFrictionNSL, siconos::modeling::NonSmoothLaw,
              py::smart_holder>(m, "FremondImpactFrictionNSL")

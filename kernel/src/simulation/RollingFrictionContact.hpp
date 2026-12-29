@@ -44,7 +44,8 @@ namespace siconos::nonsmooth_formulations {
    velocity is accessed with "w()" method of LinearOSNS and reaction with "z()" method.
 
 
-   The dimension of the problem (3 for 2D or 5 for 3D) is given by the variable
+   The dimension of the problem (3 for 2D, 5 for 3D, 6 for 3D with spinning friction) is
+   given by the variable
    contactProblemDim and the proper Numerics driver will be called according to
    this value.
 
@@ -73,8 +74,11 @@ class RollingFrictionContact : public LinearOSNS {
   /** * friction coefficients */
   std::shared_ptr<std::vector<double>> _mu{nullptr};
 
-  /** * friction coefficients */
+  /** * rolling friction coefficients */
   std::shared_ptr<std::vector<double>> _muR{nullptr};
+
+  /** spinning friction coefficients (dimension 6) */
+  std::shared_ptr<std::vector<double>> _muS{nullptr};
 
   /** Pointer to the function used to call the Numerics driver to solve the
    * problem */
@@ -85,7 +89,7 @@ class RollingFrictionContact : public LinearOSNS {
  public:
   /** constructor (solver id and dimension)
    *
-   *  \param dimPb dimension, default = 5
+   *  \param dimPb dimension: 3 (2D), 5 (3D, default) or 6 (3D with spinning friction)
    *  \param numericsSolverId id of the solver to be used, optional,
    *  default : SICONOS_ROLLING_FRICTION_3D_NSGS
    */
@@ -94,7 +98,7 @@ class RollingFrictionContact : public LinearOSNS {
 
   /** constructor from a pre-defined solver options set.
    *
-   *  \param dim pb dimension, 5 only
+   *  \param dimPb dimension: 3, 5 or 6
    *  \param options the options set
    */
   RollingFrictionContact(int dimPb, std::shared_ptr<SolverOptions> options);
@@ -120,6 +124,12 @@ class RollingFrictionContact : public LinearOSNS {
    *
    *  \return pointer on a std::vector<double>
    */
+
+  /** get a pointer to the spinning friction coefficients (dimension 6, empty otherwise)
+   *
+   *  \return pointer on a std::vector<double>
+   */
+  inline std::shared_ptr<std::vector<double>> muS() const { return _muS; }
 
   inline std::shared_ptr<std::vector<double>> mu() const { return _mu; }
 
