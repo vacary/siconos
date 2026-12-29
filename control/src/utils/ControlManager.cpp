@@ -59,7 +59,9 @@ void siconos::control::ControlManager::initialize(
   // init the control terms, if any
   // OSISet& allOSI = *m.simulation()->oneStepIntegrators();
   auto& allOSI = *_sim->oneStepIntegrators();
-  auto& DSG0 = *nsds.dynamicalSystems();
+  // graph of the simulation; the terms find the graph of the model in nsds
+  _sim->topology().sync();
+  auto& DSG0 = *_sim->topology().dSG(0);
   for (auto itosi : allOSI) {
     if (itosi->extraAdditionalTerms()) {
       // would be nice to check is those are for Control

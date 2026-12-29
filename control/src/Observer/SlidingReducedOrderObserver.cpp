@@ -41,7 +41,7 @@ void siconos::control::SlidingReducedOrderObserver::initialize(
   }
   bool isDSinDSG0 = true;
   auto& originalDSG0 = *nsds.dynamicalSystems();
-  siconos::graphs::DynamicalSystemsGraph::VDescriptor originaldsgVD;
+  siconos::graphs::ModelGraph::VDescriptor originaldsgVD;
   if (!_DS)  // No DynamicalSystem was given
   {
     // We can only work with FirstOrderNonLinearDS and FirstOrderLinearDS

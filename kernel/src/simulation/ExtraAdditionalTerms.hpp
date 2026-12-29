@@ -12,6 +12,7 @@
 #ifndef ExtraAdditionalTerms_hpp
 #define ExtraAdditionalTerms_hpp
 
+#include "ModelGraph.hpp"
 #include "SimulationGraphs.hpp"
 
 namespace siconos::modeling {
@@ -27,8 +28,8 @@ namespace siconos::integrators {
 /** Pure virtual class useful to define extra terms in the one-step integrators.
  *
  *  Two graphs of dynamical systems are involved:
- *  - the graph of the simulation, argument DSG0 of the functions, for the work data (Ad, Bd,
- *    Ld, tmpXdot, jacgx);
+ *  - the graph of the simulation, argument DSG0 of the functions, for the work data
+ *    (tmpXdot, jacgx);
  *  - the graph of the model, nsds.dynamicalSystems(), for the control data (B, L, u, eVector
  *    and the plugins), set by the actuators and the observers. init() must keep it in
  *    _modelGraph if they are used.
@@ -41,13 +42,13 @@ struct ExtraAdditionalTerms {
 
  protected:
   /** graph of the model (control data) */
-  std::shared_ptr<siconos::graphs::DynamicalSystemsGraph> _modelGraph{nullptr};
+  std::shared_ptr<siconos::graphs::ModelGraph> _modelGraph{nullptr};
 
   /** \return the vertex of a dynamical system in the graph of the model
    *  \param DSG0 the graph of the simulation
    *  \param dsgVD its vertex in DSG0
    */
-  siconos::graphs::DynamicalSystemsGraph::VDescriptor modelVertex(
+  siconos::graphs::ModelGraph::VDescriptor modelVertex(
       const siconos::graphs::DynamicalSystemsGraph& DSG0,
       const siconos::graphs::DynamicalSystemsGraph::VDescriptor& dsgVD) const {
     return _modelGraph->descriptor(DSG0.bundle(dsgVD));

@@ -55,22 +55,19 @@ void siconos::integrators::ZeroOrderHoldOSI::initializeWorkVectorsForDS(
   unsigned int indxIter = 0;
   siconos::graphs::DynamicalSystemsGraph::AVIterator avi, aviend;
   auto dsgVD = DSG0.descriptor(ds);
-  if (!DSG0.Ad.hasKey(dsgVD)) {
-    DSG0.Ad[dsgVD] = std::make_shared<siconos::simulation::MatrixIntegrator>(
-        *ds, *sim->nonSmoothDynamicalSystem(), sim->eventsManager()->timeDiscretisation());
-    if (DSG0.Ad.at(dsgVD)->isConst()) DSG0.Ad.at(dsgVD)->integrate();
-  } else
-    THROW_EXCEPTION(
-        "siconos::integrators::ZeroOrderHoldOSI::initialize - Ad MatrixIntegrator is already "
-        "initialized for ds the DS");
+  // new operators, also if the system is initialized again
+  auto& operators = _operators[ds.get()];
+  operators = DiscreteOperators{};
+  operators.Ad = std::make_shared<siconos::simulation::MatrixIntegrator>(
+      *ds, *sim->nonSmoothDynamicalSystem(), sim->eventsManager()->timeDiscretisation());
+  if (operators.Ad->isConst()) operators.Ad->integrate();
 
   if ((static_cast<const siconos::modeling::FirstOrderLinearDS&>(*ds)).hasbVector()) {
     siconos::algebra::SiconosMatrix E{ds->dimension(), ds->dimension()};
     E.setIdentity();
-    DSG0.AdInt.insert(dsgVD, std::make_shared<siconos::simulation::MatrixIntegrator>(
-                                 *ds, *sim->nonSmoothDynamicalSystem(),
-                                 sim->eventsManager()->timeDiscretisation(), E));
-    if (DSG0.AdInt.at(dsgVD)->isConst()) DSG0.AdInt.at(dsgVD)->integrate();
+    operators.AdInt = std::make_shared<siconos::simulation::MatrixIntegrator>(
+        *ds, *sim->nonSmoothDynamicalSystem(), sim->eventsManager()->timeDiscretisation(), E);
+    if (operators.AdInt->isConst()) operators.AdInt->integrate();
   }
 
   // init extra term, usually to add control terms
@@ -95,14 +92,14 @@ void siconos::integrators::ZeroOrderHoldOSI::initializeWorkVectorsForDS(
       if (indxIter == 0) {
         indxIter++;
         if (relR.hasConstantJacobiangOver_lambda()) {
-          DSG0.Bd[dsgVD] = std::make_shared<siconos::simulation::MatrixIntegrator>(
+          operators.Bd = std::make_shared<siconos::simulation::MatrixIntegrator>(
               *ds, *sim->nonSmoothDynamicalSystem(),
               sim->eventsManager()->timeDiscretisation(), relR.jacobiangOver_lambda());
-          if (DSG0.Bd.at(dsgVD)->isConst()) DSG0.Bd.at(dsgVD)->integrate();
+          if (operators.Bd->isConst()) operators.Bd->integrate();
         } else {  // user defined function for jacobiangOver_lambda
           THROW_EXCEPTION(
               "siconos::integrators::ZeroOrderHoldOSI::initialize - Case not implemented");
-          // DSG0.Bd[dsgVD] = std::make_shared<siconos::simulation::MatrixIntegrator>(
+          // operators.Bd = std::make_shared<siconos::simulation::MatrixIntegrator>(
           //     *ds, *sim->nonSmoothDynamicalSystem(),
           //     sim->eventsManager()->timeDiscretisation(), relR.getPluging(),
           //     inter.dimension());
@@ -254,18 +251,18 @@ void siconos::integrators::ZeroOrderHoldOSI::computeFreeState() {
     auto& ds_work_vectors = *DSG0.properties(dsgVD).workVectors;
     if (auto d = std::dynamic_pointer_cast<siconos::modeling::FirstOrderLinearDS>(ds)) {
       // Check whether we have to recompute things
-      if (!DSG0.Ad.at(dsgVD)->isConst()) DSG0.Ad.at(dsgVD)->integrate();
-      if (d->hasbVector() && !DSG0.AdInt.at(dsgVD)->isConst())
-        DSG0.AdInt.at(dsgVD)->integrate();
+      const auto& operators = _operatorsOf(*ds);
+      if (!operators.Ad->isConst()) operators.Ad->integrate();
+      assert(!d->hasbVector() || operators.AdInt);
+      if (d->hasbVector() && !operators.AdInt->isConst()) operators.AdInt->integrate();
 
       auto& xfree = *ds_work_vectors[siconos::integrators::ZeroOrderHoldOSI::FREE];
       DEBUG_EXPR(siconos::algebra::print(xfree););
 
-      xfree = DSG0.Ad.at(dsgVD)->mat() * *d->x();  // xfree = Ad*xold
+      xfree = operators.Ad->mat() * *d->x();  // xfree = Ad*xold
       DEBUG_EXPR(siconos::algebra::print(xfree););
       if (d->hasbVector()) {
-        assert(DSG0.AdInt.hasKey(dsgVD));
-        xfree += DSG0.AdInt.at(dsgVD)->mat() * d->bVector();  // xfree += AdInt*b
+        xfree += operators.AdInt->mat() * d->bVector();  // xfree += AdInt*b
         DEBUG_EXPR(siconos::algebra::print(xfree););
       }
 
@@ -472,11 +469,13 @@ void siconos::integrators::ZeroOrderHoldOSI::updateState(const unsigned int leve
         }
         if (interC) {
           DEBUG_PRINT("A control interaction is found\n");
-          auto& Bd = *DSG0.Bd[dsgVD];
-          if (!Bd.isConst()) {
-            Bd.integrate();
-          }
-          x += Bd.mat() * *interC->lambda(0);  // x += Bd*\lambda
+          const auto& Bd = _operatorsOf(*ds).Bd;
+          if (!Bd)
+            THROW_EXCEPTION(
+                "siconos::integrators::ZeroOrderHoldOSI::updateState - the control property "
+                "of the interaction must be set before the initialization of the simulation");
+          if (!Bd->isConst()) Bd->integrate();
+          x += Bd->mat() * *interC->lambda(0);  // x += Bd*\lambda
         }
       }
       DEBUG_EXPR(ds->display(););
@@ -515,18 +514,30 @@ bool siconos::integrators::ZeroOrderHoldOSI::removeInteractionFromIndexSet(
   return !(addInteractionInIndexSet(inter, i));
 }
 
+const siconos::integrators::ZeroOrderHoldOSI::DiscreteOperators&
+siconos::integrators::ZeroOrderHoldOSI::_operatorsOf(
+    const siconos::modeling::DynamicalSystem& ds) const {
+  auto it = _operators.find(&ds);
+  if (it == _operators.end())
+    THROW_EXCEPTION(
+        "siconos::integrators::ZeroOrderHoldOSI: the dynamical system is not initialized with "
+        "this integrator");
+  return it->second;
+}
+
 const siconos::algebra::SiconosMatrix& siconos::integrators::ZeroOrderHoldOSI::Ad(
     std::shared_ptr<siconos::modeling::DynamicalSystem> ds) const {
-  auto& DSG0 = *simulation()->topology().dSG(0);
-  auto dsgVD = DSG0.descriptor(ds);
-  return DSG0.Ad.at(dsgVD)->mat();
+  return _operatorsOf(*ds).Ad->mat();
 }
 
 const siconos::algebra::SiconosMatrix& siconos::integrators::ZeroOrderHoldOSI::Bd(
     std::shared_ptr<siconos::modeling::DynamicalSystem> ds) const {
-  auto& DSG0 = *simulation()->topology().dSG(0);
-  auto dsgVD = DSG0.descriptor(ds);
-  return DSG0.Bd.at(dsgVD)->mat();
+  const auto& Bd = _operatorsOf(*ds).Bd;
+  if (!Bd)
+    THROW_EXCEPTION(
+        "siconos::integrators::ZeroOrderHoldOSI::Bd - no control interaction on this "
+        "dynamical system");
+  return Bd->mat();
 }
 
 void siconos::integrators::ZeroOrderHoldOSI::display() const {
@@ -539,14 +550,16 @@ void siconos::integrators::ZeroOrderHoldOSI::display() const {
     if (!checkOSI(dsi)) continue;
 
     auto ds = _dynamicalSystemsGraph->bundle(*dsi);
-    if (_dynamicalSystemsGraph->Ad[*dsi]) {
+    auto it = _operators.find(ds.get());
+    if (it == _operators.end()) continue;
+    if (it->second.Ad) {
       std::cout << "--> Phi of dynamical system number: \n";
-      siconos::algebra::print(_dynamicalSystemsGraph->Ad[*dsi]->mat());
+      siconos::algebra::print(it->second.Ad->mat());
     }
 
-    if (_dynamicalSystemsGraph->Bd[*dsi]) {
+    if (it->second.Bd) {
       std::cout << "--> Psi of dynamical system number: \n";
-      siconos::algebra::print(_dynamicalSystemsGraph->Bd[*dsi]->mat());
+      siconos::algebra::print(it->second.Bd->mat());
     }
   }
   std::cout << "================================" << std::endl;

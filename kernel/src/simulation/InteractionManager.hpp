@@ -26,7 +26,7 @@ class Relation;
 
 namespace siconos::graphs {
 
-struct DynamicalSystemsGraph;
+struct ModelGraph;
 }  // namespace siconos::graphs
 
 namespace siconos::simulation {
@@ -83,17 +83,17 @@ namespace interactions_manager {
 /** \return true if an interaction between two given dynamical systems exists
  * \param[in] ds1  first system
  * \param[in] ds1  second system
- * \param[in] DSG0 dynamical systems graph
+ * \param[in] DSG0 graph of the model, nsds.dynamicalSystems()
  */
 bool is_interaction_present(std::shared_ptr<siconos::modeling::DynamicalSystem> ds1,
                             std::shared_ptr<siconos::modeling::DynamicalSystem> ds2,
-                            std::shared_ptr<siconos::graphs::DynamicalSystemsGraph> DSG0);
+                            std::shared_ptr<siconos::graphs::ModelGraph> DSG0);
 
 /** Build an interaction between two dynamical systems and add it to the simulation
  *  (Only if it does not exist)
  * \param[in] ds1  first system
  * \param[in] ds1  second system
- * \param[in] DSG0 dynamical systems graph
+ * \param[in] DSG0 graph of the model, nsds.dynamicalSystems()
  * \param[in] rel the relation used to build the interaction
  * \param[in] sim the concerned simulation
  * \param[in] parent an interaction manager
@@ -101,7 +101,7 @@ bool is_interaction_present(std::shared_ptr<siconos::modeling::DynamicalSystem> 
 void build_and_link_interaction(
     std::shared_ptr<siconos::modeling::DynamicalSystem> ds1,
     std::shared_ptr<siconos::modeling::DynamicalSystem> ds2,
-    std::shared_ptr<siconos::graphs::DynamicalSystemsGraph> DSG0,
+    std::shared_ptr<siconos::graphs::ModelGraph> DSG0,
     std::shared_ptr<siconos::modeling::Relation> rel,
     std::shared_ptr<siconos::simulation::Simulation> sim,
     std::shared_ptr<siconos::simulation::InteractionManager> parent);
@@ -109,12 +109,12 @@ void build_and_link_interaction(
 /** If it exists, remove an interaction between two dynamical from the NSDS (simulation)
  * \param[in] ds1  first system
  * \param[in] ds1  second system
- * \param[in] DSG0 dynamical systems graph
+ * \param[in] DSG0 graph of the model, nsds.dynamicalSystems()
  * \param[in] sim the concerned simulation
  */
 void remove_interaction_if_exists(std::shared_ptr<siconos::modeling::DynamicalSystem> ds1,
                                   std::shared_ptr<siconos::modeling::DynamicalSystem> ds2,
-                                  std::shared_ptr<siconos::graphs::DynamicalSystemsGraph> DSG0,
+                                  std::shared_ptr<siconos::graphs::ModelGraph> DSG0,
                                   std::shared_ptr<siconos::simulation::Simulation> sim);
 
 }  // namespace interactions_manager

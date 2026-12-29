@@ -9,6 +9,7 @@
 
 #include "MatrixIntegrator.hpp"
 #include "NonSmoothDynamicalSystem.hpp"
+#include "SiconosException.hpp"
 #include "SiconosVector.hpp"
 // #define DEBUG_WHERE_MESSAGES
 
@@ -29,21 +30,23 @@ void siconos::control::ControlZOHAdditionalTerms::init(
   for (std::tie(dsvi, dsvdend) = DSG0.vertices(); dsvi != dsvdend; ++dsvi) {
     const auto mvd = modelVertex(DSG0, *dsvi);
     auto& ds = *DSG0.bundle(*dsvi);
+    auto& operators = _operators[&ds];
+    operators = InputOperators{};
     if (MG.B.hasKey(mvd)) {
-      DSG0.Bd[*dsvi] =
+      operators.Bd =
           std::make_shared<siconos::simulation::MatrixIntegrator>(ds, nsds, td, *MG.B[mvd]);
-      if (DSG0.Bd.at(*dsvi)->isConst()) DSG0.Bd.at(*dsvi)->integrate();
+      if (operators.Bd->isConst()) operators.Bd->integrate();
     }
     if (MG.L.hasKey(mvd)) {
-      DSG0.Ld[*dsvi] =
+      operators.Ld =
           std::make_shared<siconos::simulation::MatrixIntegrator>(ds, nsds, td, *MG.L[mvd]);
-      if (DSG0.Ld.at(*dsvi)->isConst()) DSG0.Ld.at(*dsvi)->integrate();
+      if (operators.Ld->isConst()) operators.Ld->integrate();
     }
     if (MG.pluginB.hasKey(mvd))
-      DSG0.Bd[*dsvi] = std::make_shared<siconos::simulation::MatrixIntegrator>(
+      operators.Bd = std::make_shared<siconos::simulation::MatrixIntegrator>(
           ds, nsds, td, MG.pluginB[mvd], MG.u[mvd]->size());
     if (MG.pluginL.hasKey(mvd))
-      DSG0.Ld[*dsvi] = std::make_shared<siconos::simulation::MatrixIntegrator>(
+      operators.Ld = std::make_shared<siconos::simulation::MatrixIntegrator>(
           ds, nsds, td, MG.pluginL[mvd], MG.eVector[mvd]->size());
   }
   DEBUG_END("void siconos::control::ControlZOHAdditionalTerms::init(...)\n")
@@ -59,22 +62,21 @@ void siconos::control::ControlZOHAdditionalTerms::addSmoothTerms(
   // check whether we have a system with a control input
   if (MG.u.hasKey(mvd)) {
     DEBUG_PRINT("a system has a control input\n");
-    assert(DSG0.Bd.hasKey(dsgVD));
-    if (!DSG0.Bd.at(dsgVD)->isConst()) {
-      DSG0.Bd.at(dsgVD)->integrate();
-    }
-    DEBUG_EXPR(siconos::algebra::print(DSG0.Bd.at(dsgVD)->mat()));
+    const auto& Bd = _operators.at(DSG0.bundle(dsgVD).get()).Bd;
+    if (!Bd)
+      THROW_EXCEPTION("ControlZOHAdditionalTerms: control input u without B nor pluginB");
+    if (!Bd->isConst()) Bd->integrate();
+    DEBUG_EXPR(siconos::algebra::print(Bd->mat()));
     DEBUG_EXPR(siconos::algebra::print(xfree));
     DEBUG_EXPR(siconos::algebra::print(*MG.u.at(mvd)));
-    xfree.noalias() += DSG0.Bd.at(dsgVD)->mat() * *MG.u.at(mvd);  // xfree += Bd*u
+    xfree.noalias() += Bd->mat() * *MG.u.at(mvd);  // xfree += Bd*u
   }
   // check whether the DynamicalSystem is an Observer
   if (MG.eVector.hasKey(mvd)) {
-    assert(DSG0.Ld.hasKey(dsgVD));
-    if (!DSG0.Ld.at(dsgVD)->isConst()) {
-      DSG0.Ld.at(dsgVD)->integrate();
-    }
-    xfree.noalias() += DSG0.Ld.at(dsgVD)->mat() * *MG.eVector.at(mvd);  // xfree += -Ld*e
+    const auto& Ld = _operators.at(DSG0.bundle(dsgVD).get()).Ld;
+    if (!Ld) THROW_EXCEPTION("ControlZOHAdditionalTerms: observer without L nor pluginL");
+    if (!Ld->isConst()) Ld->integrate();
+    xfree.noalias() += Ld->mat() * *MG.eVector.at(mvd);  // xfree += -Ld*e
   }
   DEBUG_END("void siconos::control::ControlZOHAdditionalTerms::addSmoothTerms(...)\n");
 }

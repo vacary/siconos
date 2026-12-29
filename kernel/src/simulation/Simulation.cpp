@@ -13,6 +13,7 @@
 #include "InteractionManager.hpp"
 #include "OneStepIntegrator.hpp"
 #include "OneStepNSProblem.hpp"
+#include "Relation.hpp"
 #include "SiconosConst.hpp"  // siconos::internal::LEVELMAX
 #include "SiconosException.hpp"
 #include "SiconosVector.hpp"
@@ -607,6 +608,16 @@ void siconos::simulation::Simulation::updateOutput(unsigned int) {
     }
   }
   DEBUG_END("siconos::simulation::Simulation::updateOutput()\n");
+}
+
+void siconos::simulation::Simulation::computeInteractionJacobians(
+    double time, siconos::graphs::InteractionsGraph& indexSet) {
+  siconos::graphs::InteractionsGraph::VIterator ui, uiend;
+  for (std::tie(ui, uiend) = indexSet.vertices(); ui != uiend; ++ui) {
+    auto inter = indexSet.bundle(*ui);
+    inter->relation()->computeJach(time, *inter);
+    inter->relation()->computeJacg(time, *inter);
+  }
 }
 
 void siconos::simulation::Simulation::updateInteractionInternalState() {

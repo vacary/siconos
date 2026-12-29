@@ -20,6 +20,7 @@
 #include "NonSmoothLaw.hpp"
 #include "Relation.hpp"
 #include "SiconosException.hpp"
+#include "SimulationGraphs.hpp"
 #include "StorageTools.hpp"
 
 namespace py = pybind11;

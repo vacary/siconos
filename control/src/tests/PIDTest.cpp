@@ -7,14 +7,25 @@
 
 #include "PIDTest.hpp"
 
+#include <algorithm>
+#include <cmath>
+
 #include "ControlCvodeSimulation.hpp"
+#include "ControlManager.hpp"
+#include "ControlZOHAdditionalTerms.hpp"
 #include "ControlZOHSimulation.hpp"
+#include "Event.hpp"
+#include "EventsManager.hpp"
 #include "FirstOrderLinearDS.hpp"
 #include "LinearSensor.hpp"
+#include "NonSmoothDynamicalSystem.hpp"
 #include "PID.hpp"
 #include "SiconosMatrix.hpp"
 #include "SiconosVector.hpp"
 #include "StorageTools.hpp"
+#include "TimeDiscretisation.hpp"
+#include "TimeStepping.hpp"
+#include "ZeroOrderHoldOSI.hpp"
 #include "io.hpp"
 
 #define CPPUNIT_ASSERT_NOT_EQUAL(message, alpha, omega) \
@@ -97,4 +108,38 @@ void PIDTest::testPIDCvode() {
             << " -------" << std::endl;
   CPPUNIT_ASSERT_EQUAL_MESSAGE("testPIDCvode : ", siconos::algebra::normInf(diff) < _tol,
                                true);
+}
+
+void PIDTest::testPIDZOHControlInitializedLast() {
+  init();
+  auto nsds = std::make_shared<siconos::modeling::NonSmoothDynamicalSystem>(_t0, _T);
+  nsds->insertDynamicalSystem(_DS);
+  auto td = std::make_shared<siconos::simulation::TimeDiscretisation>(_t0, _h);
+  auto osi = std::make_shared<siconos::integrators::ZeroOrderHoldOSI>();
+  osi->setExtraAdditionalTerms(
+      std::make_shared<siconos::control::ControlZOHAdditionalTerms>());
+  auto sim = std::make_shared<siconos::simulation::TimeStepping>(nsds, td, 0);
+  sim->insertIntegrator(osi);
+  siconos::control::ControlManager control{sim};
+  control.addSensorPtr(_sensor,
+                       std::make_shared<siconos::simulation::TimeDiscretisation>(_t0, _h));
+  control.addActuatorPtr(_PIDcontroller,
+                         std::make_shared<siconos::simulation::TimeDiscretisation>(_t0, _h));
+  // the input matrix of the actuator is not known yet
+  sim->initialize();
+  control.initialize(*nsds);
+
+  auto& events = *sim->eventsManager();
+  while (sim->hasNextEvent()) {
+    if (events.nextEvent()->getType() == siconos::simulation::EventType::TD)
+      sim->computeOneStep();
+    sim->nextStep();
+  }
+  auto dataRef = siconos::algebra::io::readDenseMatrix("PID.ref");
+  const auto last = dataRef.rows() - 1;
+  const auto& x = *_DS->x();
+  const auto error =
+      std::max(std::abs(x(0) - dataRef(last, 1)), std::abs(x(1) - dataRef(last, 2)));
+  std::cout << "------- Integration done, error = " << error << " -------\n";
+  CPPUNIT_ASSERT_MESSAGE("testPIDZOHControlInitializedLast", error < _tol);
 }

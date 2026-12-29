@@ -15,7 +15,6 @@
 #include "Relation.hpp"
 #include "SiconosMemory.hpp"
 #include "Simulation.hpp"
-#include "SimulationGraphs.hpp"
 
 // #define DEBUG_NOCOLOR
 // #define DEBUG_STDOUT
@@ -53,7 +52,7 @@ siconos::simulation::InteractionManager::nonSmoothLaw(long unsigned int group1,
 bool siconos::simulation::interactions_manager::is_interaction_present(
     std::shared_ptr<siconos::modeling::DynamicalSystem> ds1,
     std::shared_ptr<siconos::modeling::DynamicalSystem> ds2,
-    std::shared_ptr<siconos::graphs::DynamicalSystemsGraph> DSG0) {
+    std::shared_ptr<siconos::graphs::ModelGraph> DSG0) {
   for (auto [oei, oeiend] = DSG0->out_edges(DSG0->descriptor(ds1)); oei != oeiend; ++oei) {
     if (DSG0->bundle(DSG0->target(*oei)) == ds2) return true;
   }
@@ -63,7 +62,7 @@ bool siconos::simulation::interactions_manager::is_interaction_present(
 void siconos::simulation::interactions_manager::build_and_link_interaction(
     std::shared_ptr<siconos::modeling::DynamicalSystem> ds1,
     std::shared_ptr<siconos::modeling::DynamicalSystem> ds2,
-    std::shared_ptr<siconos::graphs::DynamicalSystemsGraph> DSG0,
+    std::shared_ptr<siconos::graphs::ModelGraph> DSG0,
     std::shared_ptr<siconos::modeling::Relation> rel,
     std::shared_ptr<siconos::simulation::Simulation> sim,
     std::shared_ptr<siconos::simulation::InteractionManager> parent) {
@@ -79,7 +78,7 @@ void siconos::simulation::interactions_manager::build_and_link_interaction(
 void siconos::simulation::interactions_manager::remove_interaction_if_exists(
     std::shared_ptr<siconos::modeling::DynamicalSystem> ds1,
     std::shared_ptr<siconos::modeling::DynamicalSystem> ds2,
-    std::shared_ptr<siconos::graphs::DynamicalSystemsGraph> DSG0,
+    std::shared_ptr<siconos::graphs::ModelGraph> DSG0,
     std::shared_ptr<siconos::simulation::Simulation> sim) {
   for (auto [oei, oeiend] = DSG0->out_edges(DSG0->descriptor(ds1)); oei != oeiend; ++oei) {
     if (DSG0->bundle(DSG0->target(*oei)) == ds2) {

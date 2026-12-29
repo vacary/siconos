@@ -22,7 +22,7 @@ static inline std::pair<size_t, std::string> getNumberOfStates(
     const siconos::modeling::NonSmoothDynamicalSystem& nsds) {
   auto& DSG0 = *nsds.dynamicalSystems();
   std::string legend;
-  siconos::graphs::DynamicalSystemsGraph::VIterator dsvi, dsvdend;
+  siconos::graphs::ModelGraph::VIterator dsvi, dsvdend;
   size_t nb = 0;
   int counter = 0;
   for (std::tie(dsvi, dsvdend) = DSG0.vertices(); dsvi != dsvdend; ++dsvi) {
@@ -92,7 +92,7 @@ static inline size_t storeAllStates(size_t indx, size_t startColumn,
                                     const siconos::modeling::NonSmoothDynamicalSystem& nsds,
                                     siconos::algebra::SiconosMatrix& data) {
   auto& DSG0 = *nsds.dynamicalSystems();
-  siconos::graphs::DynamicalSystemsGraph::VIterator dsvi, dsvdend;
+  siconos::graphs::ModelGraph::VIterator dsvi, dsvdend;
   auto column = startColumn;
   for (std::tie(dsvi, dsvdend) = DSG0.vertices(); dsvi != dsvdend; ++dsvi) {
     auto i = column;

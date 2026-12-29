@@ -14,7 +14,6 @@
 
 #include <memory>
 
-#include "FunctionTypes.hpp"
 #include "Interaction.hpp"
 #include "SiconosGraph.hpp"
 #include "SiconosMatrix.hpp"
@@ -29,11 +28,6 @@ namespace siconos::modeling {
 
 class DynamicalSystem;
 }  // namespace siconos::modeling
-
-namespace siconos::simulation {
-
-class MatrixIntegrator;
-}  // namespace siconos::simulation
 
 namespace siconos::integrators {
 
@@ -57,6 +51,8 @@ namespace siconos::graphs {
  * strategy. It avoids to burden the modeling classes that should be as independent as possible
  * from the simulation choices.
  *
+ * The graph of the model, with the names and the control data, has another type: ModelGraph.
+ *
  * There are mainly two types of properties
  * <ul>
  * <li>  Mandatory properties DynamicalSystemProperties and InteractionProperties .
@@ -76,8 +72,8 @@ namespace siconos::graphs {
  * std::shared_ptr<DynamicalSystemsGraph> DSG
  *
  *      DynamicalSystemsGraph::VDescriptor dsv = DSG->descriptor(ds);
- *      DSG->name.insert(dsv, name); // insert the name in the property
- *      const std::string& name =  DSG[*dsv]->name;
+ *      DSG->jacgx.insert(dsv, matrix); // insert the matrix in the property
+ *      if (DSG->jacgx.hasKey(dsv)) auto matrix = DSG->jacgx.at(dsv);
  *
  *
  * </li>
@@ -173,58 +169,19 @@ class _InteractionsGraph
 struct DynamicalSystemsGraph : public _DynamicalSystemsGraph {
   /** optional properties : memory is allocated only on first access */
   INSTALL_GRAPH_PROPERTIES(
-      DynamicalSystems, ((siconos::graphs::VertexSP, siconos::simulation::MatrixIntegrator,
-                          Ad))  // for ZOH Integration
-      ((siconos::graphs::VertexSP, siconos::simulation::MatrixIntegrator,
-        AdInt))  // for ZOH Integration
-      ((siconos::graphs::VertexSP, siconos::simulation::MatrixIntegrator,
-        Ld))  // For Observer (ZOH Integration)
-      ((siconos::graphs::VertexSP, siconos::simulation::MatrixIntegrator,
-        Bd))  // For Controlled System (ZOH Integration)
-      ((siconos::graphs::VertexSP, siconos::algebra::SiconosMatrix,
-        B))  // For Controlled System
-      ((siconos::graphs::VertexSP, siconos::algebra::SiconosMatrix, L))  // For Observer
-      ((Vertex, siconos::modeling::func_prototypes::FunctionS_M,
-        pluginB))  // For Controlled System
-      ((Vertex, siconos::modeling::func_prototypes::FunctionS_M,
-        pluginL))                                                              // For Observer
-      ((siconos::graphs::VertexSP, siconos::algebra::SiconosVector, eVector))  // For Observer
-      ((siconos::graphs::VertexSP, siconos::algebra::SiconosVector,
-        u))  // For Controlled System
-      ((Vertex, siconos::modeling::func_prototypes::FunctionBVSV_BV,
-        pluginU))  // For Controlled System (nonlinear w.r.t u)
-      ((Vertex, siconos::modeling::func_prototypes::FunctionBVSV_M,
-        pluginJacgx))  // For Controlled System (nonlinear w.r.t u); compute nabla_x g(x, u)
+      DynamicalSystems,
       ((siconos::graphs::VertexSP, siconos::algebra::SiconosVector,
         tmpXdot))  // For Controlled System (nonlinear w.r.t u); tmpXdot = g(x, u)
       ((siconos::graphs::VertexSP, siconos::algebra::SiconosMatrix,
-        jacgx))  // For Controlled System (nonlinear w.r.t u); jacgx = nabla_x g(x, u)
-      ((Vertex, std::string, name))        // a name for a dynamical system
-      ((Vertex, unsigned int, groupId)));  // For group manipulations (example assign
-                                           // a material id for contact law
-                                           // determination
+        jacgx)));  // For Controlled System (nonlinear w.r.t u); jacgx = nabla_x g(x, u)
   // always needed -> DynamicalSystemProperties
 
   ACCEPT_SERIALIZATION(DynamicalSystemsGraph);
 
   // to be installed with INSTALL_GRAPH_PROPERTIES
   void eraseProperties(_DynamicalSystemsGraph::VDescriptor vd) {
-    Ad._store->erase(vd);
-    AdInt._store->erase(vd);
-    Ld._store->erase(vd);
-    Bd._store->erase(vd);
-    B._store->erase(vd);
-    L._store->erase(vd);
-    pluginB._store->erase(vd);
-    pluginL._store->erase(vd);
-    eVector._store->erase(vd);
-    u._store->erase(vd);
-    pluginU._store->erase(vd);
-    pluginJacgx._store->erase(vd);
     tmpXdot._store->erase(vd);
     jacgx._store->erase(vd);
-    name._store->erase(vd);
-    groupId._store->erase(vd);
   }
 };
 

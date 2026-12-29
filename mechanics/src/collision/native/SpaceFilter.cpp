@@ -362,7 +362,7 @@ struct siconos::collision::native::SpaceFilter::SphereNEDSFilterVisitor_
     } else {
       // is interaction in graph ?
       bool found = false;
-      siconos::graphs::DynamicalSystemsGraph::OEIterator oei, oeiend;
+      siconos::graphs::ModelGraph::OEIterator oei, oeiend;
       for (std::tie(oei, oeiend) = DSG0->out_edges(DSG0->descriptor(ds1)); oei != oeiend;
            ++oei) {
         if (DSG0->bundle(DSG0->target(*oei)) == ds2) {
@@ -505,7 +505,7 @@ void siconos::collision::native::SpaceFilter::_PlanCircularFilter(
   if (relp->distance(ds->getQ(0), ds->getQ(1), ds->getRadius()) < tol) {
     // is interaction in graph ?
     bool found = false;
-    siconos::graphs::DynamicalSystemsGraph::OEIterator oei, oeiend;
+    siconos::graphs::ModelGraph::OEIterator oei, oeiend;
     for (std::tie(oei, oeiend) = DSG0->out_edges(DSG0->descriptor(ds)); oei != oeiend; ++oei) {
       DSG0->bundle(*oei)->relation()->accept(isSameDiskPlanR);
       if (DSG0->bundle(DSG0->target(*oei)) == ds && isSameDiskPlanR.flag) {
@@ -526,7 +526,7 @@ void siconos::collision::native::SpaceFilter::_PlanCircularFilter(
     }
   } else {
     // is interaction in graph ?
-    siconos::graphs::DynamicalSystemsGraph::OEIterator oei, oeiend;
+    siconos::graphs::ModelGraph::OEIterator oei, oeiend;
     for (std::tie(oei, oeiend) = DSG0->out_edges(DSG0->descriptor(ds)); oei != oeiend; ++oei) {
       DSG0->bundle(*oei)->relation()->accept(isSameDiskPlanR);
 
@@ -573,7 +573,7 @@ void siconos::collision::native::SpaceFilter::_MovingPlanCircularFilter(
   {
     // is interaction in graph ?
     bool found = false;
-    siconos::graphs::DynamicalSystemsGraph::OEIterator oei, oeiend;
+    siconos::graphs::ModelGraph::OEIterator oei, oeiend;
     for (std::tie(oei, oeiend) = DSG0->out_edges(DSG0->descriptor(ds)); oei != oeiend; ++oei) {
       DSG0->bundle(*oei)->relation()->accept(isSameDiskMovingPlanR);
       if (DSG0->bundle(DSG0->target(*oei)) == ds && isSameDiskMovingPlanR.flag) {
@@ -592,7 +592,7 @@ void siconos::collision::native::SpaceFilter::_MovingPlanCircularFilter(
     }
   } else {
     // is interaction in graph ?
-    siconos::graphs::DynamicalSystemsGraph::OEIterator oei, oeiend;
+    siconos::graphs::ModelGraph::OEIterator oei, oeiend;
     for (std::tie(oei, oeiend) = DSG0->out_edges(DSG0->descriptor(ds)); oei != oeiend; ++oei) {
       DSG0->bundle(*oei)->relation()->accept(isSameDiskMovingPlanR);
 
@@ -627,7 +627,7 @@ void siconos::collision::native::SpaceFilter::_PlanSphereLDSFilter(
   {
     // is interaction in graph ?
     bool found = false;
-    siconos::graphs::DynamicalSystemsGraph::OEIterator oei, oeiend;
+    siconos::graphs::ModelGraph::OEIterator oei, oeiend;
     for (std::tie(oei, oeiend) = DSG0->out_edges(DSG0->descriptor(ds)); oei != oeiend; ++oei) {
       DSG0->bundle(*oei)->relation()->accept(isSameSpherePlanR);
       if (DSG0->bundle(DSG0->target(*oei)) == ds && isSameSpherePlanR.flag) {
@@ -646,7 +646,7 @@ void siconos::collision::native::SpaceFilter::_PlanSphereLDSFilter(
     }
   } else {
     // is interaction in graph ?
-    siconos::graphs::DynamicalSystemsGraph::OEIterator oei, oeiend;
+    siconos::graphs::ModelGraph::OEIterator oei, oeiend;
     for (std::tie(oei, oeiend) = DSG0->out_edges(DSG0->descriptor(ds)); oei != oeiend; ++oei) {
       DSG0->bundle(*oei)->relation()->accept(isSameSpherePlanR);
 
@@ -681,7 +681,7 @@ void siconos::collision::native::SpaceFilter::_PlanSphereNEDSFilter(
   {
     // is interaction in graph ?
     bool found = false;
-    siconos::graphs::DynamicalSystemsGraph::OEIterator oei, oeiend;
+    siconos::graphs::ModelGraph::OEIterator oei, oeiend;
     for (std::tie(oei, oeiend) = DSG0->out_edges(DSG0->descriptor(ds)); oei != oeiend; ++oei) {
       DSG0->bundle(*oei)->relation()->accept(isSameSpherePlanR);
       if (DSG0->bundle(DSG0->target(*oei)) == ds && isSameSpherePlanR.flag) {
@@ -700,7 +700,7 @@ void siconos::collision::native::SpaceFilter::_PlanSphereNEDSFilter(
     }
   } else {
     // is interaction in graph ?
-    siconos::graphs::DynamicalSystemsGraph::OEIterator oei, oeiend;
+    siconos::graphs::ModelGraph::OEIterator oei, oeiend;
     for (std::tie(oei, oeiend) = DSG0->out_edges(DSG0->descriptor(ds)); oei != oeiend; ++oei) {
       DSG0->bundle(*oei)->relation()->accept(isSameSpherePlanR);
 
@@ -931,7 +931,7 @@ void siconos::collision::native::SpaceFilter::updateInteractions(
   _hash_table->clear();
 
   // 1: rehash DS
-  siconos::graphs::DynamicalSystemsGraph::VIterator vi, viend;
+  siconos::graphs::ModelGraph::VIterator vi, viend;
   for (std::tie(vi, viend) = DSG0->vertices(); vi != viend; ++vi) {
     // to avoid cast see dual dispatch, visitor pattern
     DSG0->bundle(*vi)->acceptSP(hasher);

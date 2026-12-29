@@ -195,7 +195,7 @@ double siconos::integrators::D1MinusLinearOSI::computeResiduHalfExplicitVelocity
 
   if (!allOSNS->empty()) {
     if (indexSet1->size() > 0) {
-      // sim->nonSmoothDynamicalSystem()->computeInteractionJacobians(t, *indexSet1);
+      // sim->computeInteractionJacobians(t, *indexSet1);
       siconos::graphs::InteractionsGraph::VIterator ui, uiend;
       std::shared_ptr<siconos::modeling::Interaction> inter;
       for (std::tie(ui, uiend) = indexSet1->vertices(); ui != uiend; ++ui) {
@@ -487,7 +487,7 @@ double siconos::integrators::D1MinusLinearOSI::computeResiduHalfExplicitVelocity
       DEBUG_PRINT("We compute lambda^-_{k+1} \n");
       DEBUG_PRINTF("indexSet1->size() = %i\n", (int)indexSet1->size());
 
-      sim->nonSmoothDynamicalSystem()->computeInteractionJacobians(t, *indexSet1);
+      sim->computeInteractionJacobians(t, *indexSet1);
 
       if (sim->topology().hasChanged()) {
         for (auto osns : *allOSNS) {

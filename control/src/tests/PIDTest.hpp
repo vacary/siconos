@@ -25,12 +25,15 @@ class PIDTest : public CppUnit::TestFixture {
 
   CPPUNIT_TEST(testPIDZOH);
   CPPUNIT_TEST(testPIDCvode);
+  CPPUNIT_TEST(testPIDZOHControlInitializedLast);
 
   CPPUNIT_TEST_SUITE_END();
 
   void init();
   void testPIDZOH();
   void testPIDCvode();
+  /** simulation initialized before the control manager: same result */
+  void testPIDZOHControlInitializedLast();
   // Members
 
   size_t _n;

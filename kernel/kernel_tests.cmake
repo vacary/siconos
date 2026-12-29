@@ -55,6 +55,22 @@ if(WITH_TESTING)
   new_test(SOURCES SiconosVisitorTest.cpp  ${SIMPLE_TEST_MAIN})
   new_test(SOURCES BoundaryConditionTest.cpp  ${SIMPLE_TEST_MAIN})
 
+  # The model must not depend on the simulation: its sources are compiled a second time without
+  # src/simulation in the include directories (docs/devel/KERNEL_MODEL_SIMULATION_SPLIT.md).
+  # Nothing is linked: a failure is a build error of this target.
+  file(GLOB _modeling_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/modeling/*.cpp)
+  add_library(kernel-modeling-alone OBJECT ${_modeling_sources})
+  target_compile_features(kernel-modeling-alone PRIVATE cxx_std_20)
+  target_compile_options(kernel-modeling-alone PRIVATE $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-O0>)
+  target_compile_definitions(kernel-modeling-alone PRIVATE
+    $<TARGET_PROPERTY:kernel,INTERFACE_COMPILE_DEFINITIONS>)
+  foreach(_dir src src/algebra src/utils src/modeling)
+    target_include_directories(kernel-modeling-alone PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/${_dir})
+  endforeach()
+  target_include_directories(kernel-modeling-alone PRIVATE ${CMAKE_SOURCE_DIR}/externals/tools)
+  target_link_libraries(kernel-modeling-alone PRIVATE
+    siconos_config externals numerics Eigen3::Eigen Boost::boost nlohmann_json::nlohmann_json)
+
   # # ---- Simulation tools ---
   begin_tests(src/simulation/test DEPS "externals;numerics;CPPUNIT::CPPUNIT")
   if(WITH_SUNDIALS)

@@ -1,6 +1,6 @@
 # Kernel: separating the model graph from the simulation graphs
 
-**Status: stages 0 to 3 of step 3 done, stage 4 (clean-up) not started** (2026-12-28); steps 1 and 2 of the
+**Status: step 3 done (stages 0 to 4)** (2026-12-28); steps 1 and 2 of the
 [roadmap](#roadmap) are done on the branch `feature/kernel_split_adaptive_hybrid` (see
 [TIME_STEPPING_SCHEMES.md](TIME_STEPPING_SCHEMES.md#operators)). Written from a reading of the sources at
 `e82e6cfcf` (branch `features/FEM_contact_python`); line numbers refer to that commit. The
@@ -63,7 +63,7 @@ What does not:
 |---|---|---|
 | 1 (done) | The OSI provides its operators to the OSNS (`applyInverseIterationMatrix(ds, X)`, input scaling, compliance term): no more tests on the OSI type in the OSNSs | modest |
 | 2 (done) | Common operator interface of the second-order DSs (`addMassTimes`, `addForces`, `assembleIterationMatrix(cM, cC, cK)`): merges most branches of `MoreauJeanOSI`, makes the FEM solid an ordinary DS | medium |
-| **3** | **Split `Topology` (this page)** | medium, wide |
+| 3 (done) | Split `Topology` (this page) | medium, wide |
 | 4 | Move the history (`SiconosMemory`) and the levels to the simulation; only if several interleaved simulations, restart or adaptive steps need it | high, touches the Python API |
 
 Step 3 does not depend on steps 1 and 2. Full purity is not a goal: nonsmooth laws and schemes
@@ -89,7 +89,7 @@ blocks, work vectors). Consequences:
 namespace siconos::modeling {
 
 class NonSmoothDynamicalSystem {
-  std::shared_ptr<DynamicalSystemsGraph> _dsGraph;  // vertices: DSs, edges: interactions
+  std::shared_ptr<ModelGraph> _dsGraph;  // vertices: DSs, edges: interactions
   std::unordered_map<const Interaction*, Link> _links;  // edge, revision of the link, name
   std::deque<Change> _changeLog;
   // NO edges between interactions, NO index set, NO OSI, NO matrix
@@ -101,7 +101,7 @@ namespace siconos::simulation {
 class Topology {  // owned by Simulation, one per simulation
   std::shared_ptr<NonSmoothDynamicalSystem> _model;
   size_t _revision;                                      // of the model, applied
-  std::shared_ptr<DynamicalSystemsGraph> _dsGraph;       // same type as the model graph
+  std::shared_ptr<DynamicalSystemsGraph> _dsGraph;       // OSI, W, work vectors
   std::vector<std::shared_ptr<InteractionsGraph>> _indexSets;  // I0, I1, ...
  public:
   void sync();  // see below
@@ -128,7 +128,7 @@ Where the content of `Topology` and of the graph properties goes:
 | `osi_`, `osi1`, `osi2` | simulation |
 | `iterationMatrix*`, `LUW`, `block`, `upper_block`, `lower_block`, `blockProj*` | simulation |
 | `workVectors`, `workMatrices`, `workBlockVectors`, `absolute_position*` | simulation |
-| `Ad`, `AdInt`, `Ld`, `Bd` (ZOH) | simulation; `ZeroOrderHoldOSI` in stage 4 |
+| `Ad`, `AdInt`, `Ld`, `Bd` (ZOH) | `ZeroOrderHoldOSI` (`Ad`, `AdInt`, `Bd` of the control interaction), `ControlZOHAdditionalTerms` (`Bd`, `Ld` of the actuators and observers) |
 | `numberOfConstraints` | model, computed at each call ([defects](#defects)) |
 
 ### Why a second graph and not side tables
@@ -301,14 +301,43 @@ chains of balls, `BuckledBouquetins`, and `shear_wall` (1 run out of 12 at stage
 20 that the comparison script does not build, 2 stopped by its time limit, 2 without output file.
 Not checked: Linux, the OCC and MBTB code (compiled only), the python tutorials.
 
-### Stage 4: clean-up
+<a name="stage4"></a>
+### Stage 4: clean-up (done)
 
-- Model graph with its own light property types; new types of the return values of
-  `NonSmoothDynamicalSystem::dynamicalSystems()` and `interactions()`.
-- `Ad`, `AdInt`, `Ld`, `Bd` in `ZeroOrderHoldOSI`.
-- No simulation include in `modeling/`; a test target compiling `modeling/` without
-  `simulation/` in its include path keeps it so.
-- Serialization: the headers of io are already out of date and not built; nothing to preserve.
+- The graph of the model has its own type, `ModelGraph` (`modeling/ModelGraph.hpp`). Its edges carry
+  `LinkProperties` (source, target, positions, `forControl`), its vertices nothing but the optional
+  properties: name, `groupId`, control data. `DynamicalSystemsGraph` keeps the simulation data and
+  loses these optional properties: reading a property in the wrong graph, or passing the wrong
+  graph, no longer compiles.
+- The discretized matrices of the zero-order hold are no longer properties of a graph. `Ad`, `AdInt`
+  and the `Bd` of the control interaction belong to `ZeroOrderHoldOSI`; the `Bd` and `Ld` of the
+  actuators and observers to `ControlZOHAdditionalTerms`. The two `Bd` had the same storage: the
+  second one built replaced the first. A DS initialized again gets new matrices (it was an error).
+- No simulation header in `modeling/`. The target `kernel-modeling-alone` (built with the tests)
+  compiles the sources of `modeling/` without `src/simulation` in the include directories.
+- `computeInteractionJacobians(time, indexSet)` moves from the NSDS to `Simulation`: an index set is
+  a simulation object.
+- Serialization: the headers of io were already out of date and not built; not updated.
+
+The new types showed a defect of stage 3: `ControlManager::initialize` gave the graph of the model
+to `ExtraAdditionalTerms::init`, which expects the one of the simulation. A simulation initialized
+before its control manager then failed at the first step (`testPIDZOHControlInitializedLast`).
+
+**API break**, for the user code:
+
+| Before (stage 3) | After |
+|---|---|
+| `DynamicalSystemsGraph::VIterator` and other types, on `nsds->dynamicalSystems()` | `ModelGraph::VIterator` |
+| `InteractionProperties` returned by `nsds->linkProperties(inter)` | `LinkProperties`, same fields |
+| `nsds->computeInteractionJacobians(t, indexSet)` | `simulation->computeInteractionJacobians(t, indexSet)` |
+| `graph.Ad`, `graph.Bd` | `zoh->Ad(ds)`, `zoh->Bd(ds)` |
+| `zoh->Bd(ds)` for the input of an actuator | exception: only for a control interaction |
+
+Checked on the Mac, against stage 3: 216 tests in Release, 42 tests of the kernel, control, mechanics
+and io with assertions and ASAN; the 74 trajectories of `TimeSteppingSchemesTest` and two Bullet runs
+bitwise identical; 124 of the 149 C++ tutorials write identical files. The others are those of
+[stage 3](#stage3): not reproducible, not built by the comparison script, or without output.
+Not checked: Linux, the OCC and MBTB code (compiled only), the python tutorials.
 
 <a name="call-sites"></a>
 ## Call sites to migrate
@@ -425,6 +454,9 @@ These steps have no contact detection, one Newton iteration and one NSGS iterati
 contact with 100 iterations): the shares should be lower in real runs. It is not all additional
 cost: at stage 2 the model updated I0 and its edges itself.
 
+Stage 4, same benchmark: 680 MB, 11.80 kB per contact, 3 % more than stage 2. The time of a step does not
+change measurably (11.4-11.8 us per contact, 11.5-12.1 at stage 3, 4 alternated runs).
+
 The edges between interactions cost about 1.5 kB per contact in *each* index set, a quarter of the
 memory here with I0 and I1. The `REDUCED_DIRECT` assembly does not need them: making it the default
 when possible (see `TODO.md`) would save several times the cost of the split.
@@ -444,7 +476,7 @@ the model objects (step 4 of the [roadmap](#roadmap)).
 ## Open decisions
 
 1. **API break at stage 2**: accepted (2026-12-28), see [stage 2](#stage2).
-2. **How far to go**: stage 3 done (2026-12-28); stage 4 undecided.
+2. **How far to go**: stages 3 and 4 done (2026-12-28).
 3. **Control data** (`B`, `L`, `u`, `eVector`): on the model graph (done at stage 3); they could
    still move to the control component.
 4. **Interactions in the model graph**: only the DS graph, whose edges are the interactions

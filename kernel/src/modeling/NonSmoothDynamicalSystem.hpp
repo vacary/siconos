@@ -20,14 +20,8 @@
 #include <vector>
 
 #include "DynamicalSystemVisitor.hpp"
+#include "ModelGraph.hpp"
 #include "SiconosSerialization.hpp"
-#include "SimulationGraphs.hpp"
-
-namespace siconos::graphs {
-
-struct DynamicalSystemsGraph;
-struct InteractionsGraph;
-}  // namespace siconos::graphs
 
 namespace siconos::modeling {
 
@@ -117,11 +111,11 @@ class NonSmoothDynamicalSystem {
   size_t _changeLogStart{0};
 
   /** graph of the model: the vertices are the dynamical systems, the edges the interactions */
-  std::shared_ptr<siconos::graphs::DynamicalSystemsGraph> _dsGraph{nullptr};
+  std::shared_ptr<siconos::graphs::ModelGraph> _dsGraph{nullptr};
 
   /** data of an interaction of the model */
   struct Link {
-    siconos::graphs::DynamicalSystemsGraph::EDescriptor edge; /**< its edge in _dsGraph */
+    siconos::graphs::ModelGraph::EDescriptor edge; /**< its edge in _dsGraph */
     size_t revision{0}; /**< revision of the model when it was linked */
     std::string name{}; /**< see setName() */
   };
@@ -293,9 +287,9 @@ class NonSmoothDynamicalSystem {
    *  \warning the integrators, the iteration matrices and the work vectors are in the graph of
    *  the simulation: simulation->topology().dSG(0)
    *
-   *  \return a std::shared_ptr<DynamicalSystemsGraph>
+   *  \return a std::shared_ptr<ModelGraph>
    */
-  const std::shared_ptr<siconos::graphs::DynamicalSystemsGraph> dynamicalSystems() const;
+  const std::shared_ptr<siconos::graphs::ModelGraph> dynamicalSystems() const;
 
   /** get all the dynamical systems declared in the NonSmoothDynamicalSystem.
    *  into a std::vector<std::shared_ptr<DynamicalSystem>>
@@ -412,14 +406,13 @@ class NonSmoothDynamicalSystem {
     return interactions();
   }
 
-  /** link of an interaction with its dynamical systems. Only source, target, source_pos,
-   *  target_pos and forControl are set; source and target are the same if there is only one
-   *  dynamical system.
+  /** link of an interaction with its dynamical systems; source and target are the same if
+   *  there is only one dynamical system.
    *
    *  \param inter the interaction, exception if it is not in the model
    *  \return the properties of the edge of dynamicalSystems()
    */
-  const siconos::graphs::InteractionProperties& linkProperties(
+  const siconos::graphs::LinkProperties& linkProperties(
       std::shared_ptr<siconos::modeling::Interaction> inter) const;
 
   /** \return the revision of the model (see revision()) when the interaction was linked
@@ -542,13 +535,6 @@ class NonSmoothDynamicalSystem {
    *  \param time
    */
   void computeInteractionJacobians(double time);
-
-  /** compute Jacobians for all the interactions of a given index set
-   *
-   *  \param time
-   *  \param indexSet InteractionsGraph of interest
-   */
-  void computeInteractionJacobians(double time, siconos::graphs::InteractionsGraph& indexSet);
 
   /** visit all dynamical systems in this system
    *

@@ -518,7 +518,7 @@ double siconos::integrators::D1MinusLinearOSI::computeResiduHalfExplicitAccelera
       // sim->updateIndexSets();
       DEBUG_PRINT("We compute lambda^-_{k+1} \n");
 
-      sim->nonSmoothDynamicalSystem()->computeInteractionJacobians(t, *indexSet2);
+      sim->computeInteractionJacobians(t, *indexSet2);
 
       if (sim->topology().hasChanged()) {
         for (auto osns : *allOSNS) {

@@ -452,7 +452,7 @@ void siconos::collision::bullet::SiconosBulletCollisionManager::updateInteractio
 
   //  update collision objects from all RigidBodyDS dynamical systems
   auto dsg = simulation->nonSmoothDynamicalSystem()->dynamicalSystems();
-  siconos::graphs::DynamicalSystemsGraph::VIterator dsi, dsiend;
+  siconos::graphs::ModelGraph::VIterator dsi, dsiend;
   std::tie(dsi, dsiend) = dsg->vertices();
 
   // for (; dsi != dsiend; ++dsi) {
@@ -594,7 +594,7 @@ void siconos::collision::bullet::SiconosBulletCollisionManager::updateInteractio
       const auto dsg = nsds->dynamicalSystems();
       const auto vdB = dsg->descriptor(pairB->ds);
       bool match = false;
-      siconos::graphs::DynamicalSystemsGraph::OEIterator oei, oeiend;
+      siconos::graphs::ModelGraph::OEIterator oei, oeiend;
       for (std::tie(oei, oeiend) = dsg->out_edges(dsg->descriptor(pairA->ds)); oei != oeiend;
            ++oei) {
         if (dsg->target(*oei) == vdB) {

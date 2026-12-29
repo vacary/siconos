@@ -13,7 +13,14 @@
 #ifndef ZEROORDERHOLD_H
 #define ZEROORDERHOLD_H
 
+#include <memory>
+#include <unordered_map>
+
 #include "OneStepIntegrator.hpp"
+
+namespace siconos::simulation {
+class MatrixIntegrator;
+}  // namespace siconos::simulation
 
 namespace siconos::integrators {
 /**
@@ -43,6 +50,25 @@ class ZeroOrderHoldOSI : public OneStepIntegrator {
 
   /** Unused for now */
   bool _useGammaForRelation{false};
+
+  /** matrices of the exact discretization of a dynamical system over a time step */
+  struct DiscreteOperators {
+    /** \f$ \Phi = e^{Ah} \f$ */
+    std::shared_ptr<siconos::simulation::MatrixIntegrator> Ad{nullptr};
+    /** integral of \f$ e^{A(h-s)} \f$, factor of b: null if the system has no b */
+    std::shared_ptr<siconos::simulation::MatrixIntegrator> AdInt{nullptr};
+    /** integral of \f$ e^{A(h-s)}B \f$, B Jacobian of the input of the control interaction
+     *  (NonSmoothDynamicalSystem::setControlProperty()): null if there is none */
+    std::shared_ptr<siconos::simulation::MatrixIntegrator> Bd{nullptr};
+  };
+
+  /** the discrete operators of the dynamical systems, built by initializeWorkVectorsForDS() */
+  std::unordered_map<const siconos::modeling::DynamicalSystem*, DiscreteOperators> _operators;
+
+  /** \return the discrete operators of ds, exception if it is not initialized
+   *  \param ds the dynamical system
+   */
+  const DiscreteOperators& _operatorsOf(const siconos::modeling::DynamicalSystem& ds) const;
 
  public:
   enum ZeroOrderHoldOSI_ds_workVector_id {
@@ -76,7 +102,9 @@ class ZeroOrderHoldOSI : public OneStepIntegrator {
   const siconos::algebra::SiconosMatrix& Ad(
       std::shared_ptr<siconos::modeling::DynamicalSystem> ds) const;
 
-  /** get \f$ B_d \f$ corresponding to DynamicalSystem ds
+  /** get \f$ B_d \f$ corresponding to DynamicalSystem ds: discretized input matrix of its
+   *  control interaction, exception if it has none. The input matrix of an actuator is in the
+   *  extra additional terms (siconos::control::ControlZOHAdditionalTerms).
    *
    *  \param ds the DynamicalSystem
    *  \return pointer to a SiconosMatrix

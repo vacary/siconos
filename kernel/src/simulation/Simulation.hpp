@@ -449,6 +449,14 @@ class Simulation : public std::enable_shared_from_this<Simulation> {
    */
   virtual void updateOutput(unsigned int level = 0);
 
+  /** compute the Jacobians of the relations of the interactions of an index set
+   *  (NonSmoothDynamicalSystem::computeInteractionJacobians(time) for all the interactions)
+   *
+   *  \param time
+   *  \param indexSet the index set
+   */
+  void computeInteractionJacobians(double time, siconos::graphs::InteractionsGraph& indexSet);
+
   /** update output, state, and input
    *
    *  \param level lambda order used to compute input
