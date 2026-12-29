@@ -551,8 +551,16 @@ converges at 1e-4 in 705 iterations (it failed with the constant rho); rockfall_
 | SYMMETRIZE | residual balancing | none | 818 it. | 412 it. |
 | SYMMETRIZE | residual balancing | restart | 433 it. | 431 it. |
 
-The asymmetric formulation (ADMM on [M; I]) does not converge on this problem in either
-version: open.
+(rockfall_14_25792, the problem used before 2026-12-29.) The asymmetric formulation (ADMM
+on [M; I]) did not converge on any problem: its projection on the dual of the rolling cone,
+`rolling_cone_dual_projection`, was an empty stub (the vector left unchanged). Since
+2026-12-29 it is computed by Moreau's decomposition, P_{K*}(u) = u + P_K(−u), with
+K* = {u_N ≥ μ‖u_T‖ + μ_r‖w_R‖} (the dual of the intersection of the friction and rolling cones
+is the sum of their duals); checked in `tools/test/test_projection.c` (membership, polar
+residual in K, orthogonality, idempotence, equal to `soc_dual_projection_3d` when w_R = 0).
+On [M; I], at 1e-3: RFC3D_sphere_2 11 iterations, RFC3D_cube_1 48 (no convergence before);
+rockfall_21_26008 (non-symmetric W) 1.7 after 1000 iterations, 0.19 after 5000, where
+SYMMETRIZE converges: the asymmetric formulation is still slow there.
 
 ### GRFC3D_NSGS_WR
 
