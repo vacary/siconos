@@ -332,6 +332,9 @@ class LagrangianLinearDiagonalDS : public LagrangianDS {
   /** nothing: the mass is constant */
   void updateMass() override {}
 
+  /** see LagrangianDS::solveMass (division by the diagonal) */
+  void solveMass(Eigen::Ref<siconos::algebra::SiconosVector> x) override;
+
   bool hasDiagonalOperators() const override { return true; }
 
   /** print the data of the dynamical system on the standard output

@@ -246,7 +246,7 @@ matching.
 | A2 | Copy of the state, two half steps, estimate | the two examples of the paper: numbers of solves and errors of the [trial](#trial); impact in the last quarter of a step detected |
 | A3 | Two W kept, h among powers of two | same errors; number of factorizations and time measured on a FEM case |
 | A4 | Rigid bodies in 3D, friction, Bullet; `mechanics_run.py` with `output_dt` | stack at rest stays at rest without a fall of h to `h_min`; time compared with a constant step at the same error |
-| A5 (separate) | Algorithm 1: Runge-Kutta on the smooth parts, Moreau around the events | to be designed: needs a Runge-Kutta integrator for the index-1 problem, absent from the kernel |
+| A5 (separate) | Algorithm 1: Runge-Kutta on the smooth parts, Moreau around the events | design note: [HYBRID_TIME_STEPPING.md](HYBRID_TIME_STEPPING.md) |
 
 A1 already gives the useful part when impacts dominate. Tests: extension of `TimeSteppingSchemesTest`;
 example: the bouncing ball of the tutorials. Documentation: `TIME_STEPPING_SCHEMES.md`, Doxygen.

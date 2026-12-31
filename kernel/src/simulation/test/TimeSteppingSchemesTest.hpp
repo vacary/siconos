@@ -111,6 +111,9 @@ class TimeSteppingSchemesTest : public CppUnit::TestFixture {
   CPPUNIT_TEST(adaptiveStepFailures);
   CPPUNIT_TEST(adaptiveStepHalvingRejection);
   CPPUNIT_TEST(adaptiveStepHalving);
+  CPPUNIT_TEST(hybridSmoothOrder);
+  CPPUNIT_TEST(hybridAdaptiveStep);
+  CPPUNIT_TEST(hybridErrors);
   // comparison with a dense linear system, or with an analytical solution
   CPPUNIT_TEST(diagonalSystemsMoreauJean);
   CPPUNIT_TEST(impactsNewMarkAlpha);
@@ -199,6 +202,9 @@ class TimeSteppingSchemesTest : public CppUnit::TestFixture {
   void adaptiveStepFailures();
   void adaptiveStepHalvingRejection();
   void adaptiveStepHalving();
+  void hybridSmoothOrder();
+  void hybridAdaptiveStep();
+  void hybridErrors();
   void diagonalSystemsMoreauJean();
   void impactsNewMarkAlpha();
   void restingContactNewMarkAlpha();

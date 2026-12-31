@@ -106,6 +106,12 @@ void siconos::modeling::LagrangianDS::init_lu_mass() {
   }
 }
 
+void siconos::modeling::LagrangianDS::solveMass(
+    Eigen::Ref<siconos::algebra::SiconosVector> x) {
+  init_lu_mass();
+  if (hasLUMass_) x = LUMass_->solve(x).eval();
+}
+
 void siconos::modeling::LagrangianDS::initRhs(double time) {
   DEBUG_BEGIN("siconos::modeling::LagrangianDS::initRhs(double time)\n");
   // dim

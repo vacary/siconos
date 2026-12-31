@@ -4,7 +4,7 @@
 #
 # Siconos is a program dedicated to modeling, simulation and control
 # of non smooth dynamical systems.
-"""Python tests of the rejection of a step and of AdaptiveTimeStepping."""
+"""Python tests of the rejection of a step, of AdaptiveTimeStepping and of HybridTimeStepping."""
 
 import math
 
@@ -105,3 +105,54 @@ def test_halving():
     options.position_tolerance = math.nan
     with pytest.raises(Exception, match="position_tolerance"):
         ss.AdaptiveTimeStepping(nsds, 0.05, options)
+
+
+def test_hybrid_time_stepping():
+    # q'' + q = 0, order of the Runge-Kutta method
+    def error(table, n):
+        oscillator = sm.LagrangianLinearTIDS(
+            np.ones(1), np.zeros(1), np.eye(1), sm.copy_t
+        )
+        oscillator.setStiffnessMatrix(np.eye(1), sm.copy_t)
+        nsds = sm.NonSmoothDynamicalSystem(0.0, 2.0)
+        nsds.insertDynamicalSystem(oscillator)
+        td = ss.TimeDiscretisation(0.0, 2.0 / n)
+        s = ss.HybridTimeStepping(nsds, td, table, si.MoreauJeanOSI(0.5))
+        while s.hasNextEvent():
+            s.computeOneStep()
+            s.nextStep()
+        assert s.statistics.runge_kutta_steps == n
+        return abs(oscillator.q()[0] - math.cos(2.0))
+
+    heun = ss.ButcherTable([[0, 0], [1, 0]], [0.5, 0.5], [0, 1], 2)
+    for table in (ss.explicitMidpoint(), heun, ss.classicalRK4(), ss.fehlberg45()):
+        order = math.log2(error(table, 20) / error(table, 40))
+        assert order == pytest.approx(table.order, abs=0.3)
+
+    # step chosen from the estimate of an embedded pair
+    assert ss.classicalRK4().b_embedded.size == 0
+    for table in (ss.fehlberg45(), ss.dormandPrince54()):
+        oscillator = sm.LagrangianLinearTIDS(
+            np.ones(1), np.zeros(1), np.eye(1), sm.copy_t
+        )
+        oscillator.setStiffnessMatrix(np.eye(1), sm.copy_t)
+        nsds = sm.NonSmoothDynamicalSystem(0.0, 2.0)
+        nsds.insertDynamicalSystem(oscillator)
+        options = ss.RungeKuttaStepOptions(1e-8, 1.0, 1e-8)
+        options.velocity_tolerance = 1e-8
+        s = ss.HybridTimeStepping(nsds, 1e-3, options, table, si.MoreauJeanOSI(0.5))
+        while s.hasNextEvent():
+            s.computeOneStep()
+            s.nextStep()
+        assert abs(oscillator.q()[0] - math.cos(2.0)) < 1e-6
+        assert s.statistics.largest_step > 1e-2
+
+    nsds, _, _ = bouncing_ball(1.0)  # contacts: not implemented yet
+    s = ss.HybridTimeStepping(
+        nsds,
+        ss.TimeDiscretisation(0.0, 0.01),
+        ss.classicalRK4(),
+        si.MoreauJeanOSI(0.5),
+    )
+    with pytest.raises(Exception, match="contacts"):
+        s.computeOneStep()

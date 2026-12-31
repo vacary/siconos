@@ -730,7 +730,7 @@ Case rockingBlock() {
 
 /* Double pendulum (angles from the vertical, nonlinear mass, gyroscopic and gravity
    forces) released against a wall x = 0 hit by both masses (e = 0.8 and e = 0). */
-Case doublePendulum() {
+Case doublePendulum(bool walls = true) {
   Case c;
   c.nsds = std::make_shared<NonSmoothDynamicalSystem>(0.0, 1.0);
   constexpr double m1 = 1.0, m2 = 1.0, l1 = 1.0, l2 = 1.0;
@@ -787,6 +787,7 @@ Case doublePendulum() {
   });
   c.nsds->insertDynamicalSystem(ds);
   c.dss.push_back(ds);
+  if (!walls) return c;
   // wall x = 0 (x = l1 sin q0 for the first mass, + l2 sin q1 for the second)
   for (int k = 0; k < 2; ++k) {
     auto r = std::make_shared<mod::LagrangianScleronomousR>();
@@ -2813,6 +2814,333 @@ void TimeSteppingSchemesTest::adaptiveStepHalving() {
   auto options = stepOptions(1e-5, 1e-2, 1e-3);
   options.halving = true;
   CPPUNIT_ASSERT_THROW(makeAdaptive(c, 1e-3, options), siconos::exception);
+}
+
+/* Same model as c, with the hybrid scheme and a constant step. */
+std::shared_ptr<sim::HybridTimeStepping> makeHybrid(
+    Case& c, const sim::runge_kutta::ButcherTable& table, double h,
+    std::shared_ptr<integ::OneStepIntegrator> osi =
+        std::make_shared<integ::MoreauJeanOSI>(0.5)) {
+  auto s = std::make_shared<sim::HybridTimeStepping>(
+      c.nsds, std::make_shared<TimeDiscretisation>(0.0, h), table, osi);
+  c.simulation = s;
+  return s;
+}
+
+void TimeSteppingSchemesTest::hybridSmoothOrder() {
+  // Smooth motion: the order of the Runge-Kutta method must be found, for the positions and
+  // for the velocities
+  using Exact = std::function<SiconosVector(double)>;  // positions, then velocities
+  struct Model {
+    std::string name;
+    std::function<Case()> build;
+    Exact exact;  // empty: computed with a small step
+    double h;     // largest step: small enough to observe the order...
+    double h5;    // ... and large enough to stay above round-off with order 5
+  };
+  // q'' + 4 q = cos(t), q(0) = 1, v(0) = 0
+  auto forced = [](bool diagonal) {
+    Case c;
+    c.nsds = std::make_shared<NonSmoothDynamicalSystem>(0.0, 2.0);
+    const SiconosVector q = SiconosVector::Ones(1), v = SiconosVector::Zero(1);
+    std::shared_ptr<mod::LagrangianDS> ds;
+    if (diagonal) {
+      auto linear = std::make_shared<mod::LagrangianLinearDiagonalDS>(
+          q, v, SiconosVector::Constant(1, 12.0), siconos::algebra::copy_t);
+      linear->setMassMatrix(SiconosVector::Constant(1, 3.0), siconos::algebra::copy_t);
+      ds = linear;
+    } else {
+      auto linear = std::make_shared<mod::LagrangianLinearTIDS>(
+          q, v, SiconosDenseMatrix::Constant(1, 1, 3.0), siconos::algebra::copy_t);
+      linear->setStiffnessMatrix(SiconosDenseMatrix::Constant(1, 1, 12.0),
+                                 siconos::algebra::copy_t);
+      ds = linear;
+    }
+    ds->setComputeFextFunction([](double t, Eigen::Ref<siconos::algebra::MapVectorType> f) {
+      f(0) = 3.0 * std::cos(t);
+    });
+    c.nsds->insertDynamicalSystem(ds);
+    c.dss.push_back(ds);
+    return c;
+  };
+  const Exact forced_exact = [](double t) {
+    SiconosVector x(2);
+    x << (2.0 * std::cos(2.0 * t) + std::cos(t)) / 3.0,
+        -(4.0 * std::sin(2.0 * t) + std::sin(t)) / 3.0;
+    return x;
+  };
+  // two masses, forces which depend on the position of the other one: each stage needs the
+  // state of both. Modes q0 + q1 (pulsation 1) and q0 - q1 (pulsation 3).
+  auto coupled = [] {
+    Case c;
+    c.nsds = std::make_shared<NonSmoothDynamicalSystem>(0.0, 2.0);
+    std::weak_ptr<mod::LagrangianDS> others[2];
+    std::shared_ptr<mod::LagrangianDS> masses[2];
+    for (int i = 0; i < 2; ++i) {
+      const SiconosVector q = SiconosVector::Constant(1, i == 0 ? 1.0 : 0.0),
+                          v = SiconosVector::Zero(1);
+      masses[i] = std::make_shared<mod::LagrangianDS>(q, v, siconos::algebra::copy_t);
+      others[1 - i] = masses[i];
+      c.nsds->insertDynamicalSystem(masses[i]);
+      c.dss.push_back(masses[i]);
+    }
+    for (int i = 0; i < 2; ++i)
+      masses[i]->setComputeFintFunction(
+          [other = others[i]](const Eigen::Ref<const SiconosVector>&,
+                              const Eigen::Ref<const SiconosVector>& q, double,
+                              Eigen::Ref<siconos::algebra::MapVectorType> f) {
+            f(0) = 5.0 * q(0) - 4.0 * other.lock()->q_read()(0);
+          });
+    return c;
+  };
+  const Exact coupled_exact = [](double t) {
+    SiconosVector x(4);
+    x << 0.5 * (std::cos(t) + std::cos(3.0 * t)), 0.5 * (std::cos(t) - std::cos(3.0 * t)),
+        -0.5 * (std::sin(t) + 3.0 * std::sin(3.0 * t)),
+        -0.5 * (std::sin(t) - 3.0 * std::sin(3.0 * t));
+    return x;
+  };
+  auto final_state = [](const Case& c) {
+    SiconosVector q(0), v(0);
+    for (auto& ds : c.dss) {
+      auto second = std::dynamic_pointer_cast<mod::SecondOrderDS>(ds);
+      const auto n = q.size(), size = second->dimension();
+      q.conservativeResize(n + size);
+      v.conservativeResize(n + size);
+      q.tail(size) = second->q_read();
+      v.tail(size) = second->velocity_read();
+    }
+    SiconosVector x(q.size() + v.size());
+    x << q, v;
+    return x;
+  };
+  auto run = [&](Case c, const sim::runge_kutta::ButcherTable& table, double h) {
+    auto s = makeHybrid(c, table, h);
+    unsigned int n = 0;
+    while (s->hasNextEvent()) {
+      s->computeOneStep();
+      CPPUNIT_ASSERT(s->stepSucceeded());
+      s->nextStep();
+      ++n;
+    }
+    CPPUNIT_ASSERT_DOUBLES_EQUAL(c.nsds->finalT(), s->startingTime(), 1e-12);
+    CPPUNIT_ASSERT_EQUAL(n, s->statistics().runge_kutta_steps);
+    CPPUNIT_ASSERT_EQUAL(n * static_cast<unsigned int>(table.b.size()),
+                         s->statistics().evaluations);
+    return final_state(c);
+  };
+  using namespace sim::runge_kutta;
+  for (const auto& model :
+       {Model{"forced oscillator", [&] { return forced(false); }, forced_exact, 0.05, 0.05},
+        Model{"forced oscillator, diagonal", [&] { return forced(true); }, forced_exact, 0.05,
+              0.05},
+        Model{"coupled masses", coupled, coupled_exact, 0.05, 0.05},
+        Model{
+            "double pendulum, M(q)", [] { return doublePendulum(false); }, {}, 0.01, 0.04}}) {
+    const SiconosVector exact = model.exact
+                                    ? model.exact(model.build().nsds->finalT())
+                                    : run(model.build(), dormandPrince54(), model.h / 8.0);
+    // the embedded methods are checked as the others
+    auto embedded = [](ButcherTable table) {
+      std::swap(table.b, table.b_embedded);
+      std::swap(table.order, table.embedded_order);
+      return table;
+    };
+    for (const auto& table :
+         {explicitMidpoint(), classicalRK4(), fehlberg45(), embedded(fehlberg45()),
+          dormandPrince54(), embedded(dormandPrince54())}) {
+      const double h0 = table.order == 5 ? model.h5 : model.h;
+      double errors[3];
+      for (int i = 0; i < 3; ++i)
+        errors[i] =
+            (run(model.build(), table, h0 / (1 << i)) - exact).lpNorm<Eigen::Infinity>();
+      const double order = std::log2(errors[1] / errors[2]);
+      std::cout << "\n  hybrid, " << model.name << ", Runge-Kutta " << table.order << " ("
+                << table.b.size() << " stages): errors " << errors[0] << ", " << errors[1]
+                << ", " << errors[2] << ", order " << order;
+      CPPUNIT_ASSERT_DOUBLES_EQUAL_MESSAGE(model.name + ": order", table.order, order, 0.3);
+    }
+  }
+
+  // A rejected step does not change the trajectory. Same result with a longer trial step.
+  auto reference = doublePendulum(false), c = doublePendulum(false);
+  const double h = 1e-2;
+  auto expected = makeHybrid(reference, classicalRK4(), h);
+  auto s = makeHybrid(c, classicalRK4(), h);
+  for (int k = 0; k < 50; ++k) {
+    expected->computeOneStep();
+    s->setNextTimeStep(1.5 * h);
+    s->computeOneStep();
+    CPPUNIT_ASSERT((final_state(c) - final_state(reference)).cwiseAbs().maxCoeff() > 0.0);
+    s->rejectStep(h);
+    s->computeOneStep();
+    CPPUNIT_ASSERT((final_state(c) - final_state(reference)).cwiseAbs().maxCoeff() < 1e-12);
+    expected->nextStep();
+    s->nextStep();
+  }
+}
+
+void TimeSteppingSchemesTest::hybridAdaptiveStep() {
+  // Orbit of eccentricity 0.9 (Kepler): fast near the center, slow far from it. After one
+  // period, the initial state is found again.
+  using namespace sim::runge_kutta;
+  const double eccentricity = 0.9, period = 2.0 * std::numbers::pi;
+  SiconosVector q0(2), v0(2);
+  q0 << 1.0 - eccentricity, 0.0;
+  v0 << 0.0, std::sqrt((1.0 + eccentricity) / (1.0 - eccentricity));
+  auto orbit = [&] {
+    Case c;
+    c.nsds = std::make_shared<NonSmoothDynamicalSystem>(0.0, period);
+    auto ds = std::make_shared<mod::LagrangianDS>(q0, v0, siconos::algebra::copy_t);
+    ds->setComputeFintFunction(
+        [](const Eigen::Ref<const SiconosVector>&, const Eigen::Ref<const SiconosVector>& q,
+           double,
+           Eigen::Ref<siconos::algebra::MapVectorType> f) { f = q / std::pow(q.norm(), 3); });
+    c.nsds->insertDynamicalSystem(ds);
+    c.dss.push_back(ds);
+    return c;
+  };
+  auto adaptive = [&](Case& c, const ButcherTable& table, sim::RungeKuttaStepOptions options,
+                      double h0 = 1e-2) {
+    auto s = std::make_shared<sim::HybridTimeStepping>(
+        c.nsds, h0, options, table, std::make_shared<integ::MoreauJeanOSI>(0.5));
+    c.simulation = s;
+    return s;
+  };
+  auto options = [](double tol) {
+    sim::RungeKuttaStepOptions o;
+    o.h_min = 1e-10;
+    o.h_max = 1.0;
+    o.position_tolerance = o.velocity_tolerance = tol;
+    return o;
+  };
+  auto finish = [&](const Case& c, sim::HybridTimeStepping& s) {
+    unsigned int accepted = 0;
+    double time = 0.0;
+    while (s.hasNextEvent()) {
+      s.computeOneStep();
+      time += s.timeStep();
+      s.nextStep();
+      ++accepted;
+    }
+    CPPUNIT_ASSERT_DOUBLES_EQUAL(period, s.startingTime(), 1e-12);
+    CPPUNIT_ASSERT_DOUBLES_EQUAL(period, time, 1e-11);
+    const auto& stat = s.statistics();
+    CPPUNIT_ASSERT_EQUAL(accepted + stat.rejected, stat.runge_kutta_steps);
+    // the first stage is not computed again after a rejection
+    CPPUNIT_ASSERT_EQUAL(
+        stat.runge_kutta_steps * static_cast<unsigned int>(s.table().b.size()) - stat.rejected,
+        stat.evaluations);
+    return (std::dynamic_pointer_cast<mod::SecondOrderDS>(c.dss[0])->q_read() - q0).norm();
+  };
+  for (const auto& table : {fehlberg45(), dormandPrince54()}) {
+    double previous = 1.0;
+    for (double tol : {1e-5, 1e-7, 1e-9}) {
+      auto c = orbit(), d = orbit();
+      auto s = adaptive(c, table, options(tol));
+      const double error = finish(c, *s);
+      const auto stat = s->statistics();
+      // constant step, same number of evaluations
+      const auto n = stat.evaluations / static_cast<unsigned int>(table.b.size());
+      const double constant = finish(d, *makeHybrid(d, table, period / n));
+      std::cout << "\n  orbit, order " << table.order << "(" << table.embedded_order
+                << "), tolerance " << tol << ": " << stat.runge_kutta_steps << " steps, "
+                << stat.rejected << " rejected, " << stat.evaluations << " evaluations, steps "
+                << stat.smallest_step << " to " << stat.largest_step << ", error " << error
+                << ", with a constant step " << constant;
+      CPPUNIT_ASSERT(stat.rejected > 0 && stat.forced == 0);
+      CPPUNIT_ASSERT(stat.largest_step > 20.0 * stat.smallest_step);
+      CPPUNIT_ASSERT_MESSAGE("adaptive Runge-Kutta: convergence", error < 0.1 * previous);
+      CPPUNIT_ASSERT_MESSAGE("adaptive Runge-Kutta: better than constant",
+                             error < 0.1 * constant);
+      previous = error;
+    }
+  }
+
+  // very large tolerance and h_min = h_max: the constant step, bit for bit
+  auto fixed = options(1e10);
+  const double h = period / 200;
+  fixed.h_min = fixed.h_max = h;
+  auto c = orbit(), d = orbit();
+  auto s = adaptive(c, dormandPrince54(), fixed, h);
+  auto reference = makeHybrid(d, dormandPrince54(), h);
+  for (int k = 0; k < 100; ++k) {
+    s->computeOneStep();
+    reference->computeOneStep();
+    CPPUNIT_ASSERT(state(c) == state(d));
+    s->nextStep();
+    reference->nextStep();
+  }
+
+  // the length given by the user after a rejection is kept
+  auto e = orbit();
+  auto t = adaptive(e, dormandPrince54(), options(1e-3));
+  t->computeOneStep();
+  t->rejectStep(1e-3);
+  t->computeOneStep();
+  CPPUNIT_ASSERT_DOUBLES_EQUAL(1e-3, t->timeStep(), 1e-15);
+
+  // h_min rejected: exception, or accepted and counted
+  auto strict = options(1e-12);
+  strict.h_min = 1e-2;
+  auto f = orbit(), g = orbit();
+  CPPUNIT_ASSERT_THROW(adaptive(f, dormandPrince54(), strict)->computeOneStep(),
+                       siconos::exception);
+  strict.stop_at_h_min = false;
+  auto forced = adaptive(g, dormandPrince54(), strict);
+  forced->computeOneStep();
+  CPPUNIT_ASSERT_EQUAL(1u, forced->statistics().forced);
+
+  // parameters
+  auto r = orbit();
+  CPPUNIT_ASSERT_THROW(adaptive(r, classicalRK4(), options(1e-6)), siconos::exception);
+  CPPUNIT_ASSERT_THROW(adaptive(r, dormandPrince54(), {}), siconos::exception);
+  CPPUNIT_ASSERT_THROW(adaptive(r, dormandPrince54(), options(-1.0)), siconos::exception);
+}
+
+void TimeSteppingSchemesTest::hybridErrors() {
+  // what is not implemented must not give a silent wrong result
+  using namespace sim::runge_kutta;
+  const double h = 1e-3;
+  auto refused = [&](Case c, std::shared_ptr<integ::OneStepIntegrator> osi =
+                                 std::make_shared<integ::MoreauJeanOSI>(0.5)) {
+    auto s = makeHybrid(c, classicalRK4(), h, osi);
+    CPPUNIT_ASSERT_THROW(s->computeOneStep(), siconos::exception);
+  };
+  refused(doublePendulum(true));  // contacts
+  refused(doublePendulum(false), std::make_shared<integ::MoreauJeanGOSI>(0.5));
+  auto pendulum = doublePendulum(false);
+  std::dynamic_pointer_cast<mod::SecondOrderDS>(pendulum.dss[0])
+      ->setBoundaryConditions(
+          std::make_shared<mod::BoundaryCondition>(mod::BoundaryCondition::Indices{0}));
+  refused(pendulum);
+  Case solid;
+  solid.nsds = std::make_shared<NonSmoothDynamicalSystem>(0.0, 1.0);
+  siconos::algebra::SiconosVector7 q = siconos::algebra::SiconosVector7::Zero();
+  q(3) = 1.0;
+  solid.nsds->insertDynamicalSystem(std::make_shared<mod::NewtonEulerDS>(
+      q, siconos::algebra::SiconosVector6::Zero(), 1.0, SiconosDenseMatrix::Identity(3, 3),
+      siconos::algebra::copy_t));
+  refused(solid);
+
+  // tables
+  checkExplicit(explicitMidpoint());
+  checkExplicit(classicalRK4());
+  auto implicit = explicitMidpoint(), weights = implicit, instants = implicit, size = implicit,
+       order = implicit;
+  implicit.a(0, 0) = 0.5;
+  weights.b(0) = 0.5;
+  instants.c(1) = 1.0;
+  size.c.resize(3);
+  order.order = 0;
+  auto embedded = dormandPrince54(), same = embedded;
+  checkExplicit(embedded);
+  checkExplicit(fehlberg45());
+  embedded.b_embedded(0) += 0.1;
+  same.b_embedded = same.b;
+  for (const auto& table :
+       {implicit, weights, instants, size, order, ButcherTable{}, embedded, same})
+    CPPUNIT_ASSERT_THROW(checkExplicit(table), siconos::exception);
 }
 
 void TimeSteppingSchemesTest::diagonalSystemsMoreauJean() {

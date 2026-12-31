@@ -165,6 +165,11 @@ void siconos::modeling::LagrangianLinearDiagonalDS::addMassTimes(
     out += v;
 }
 
+void siconos::modeling::LagrangianLinearDiagonalDS::solveMass(
+    Eigen::Ref<siconos::algebra::SiconosVector> x) {
+  if (hasMassMatrix()) use_massMatrix([&](const auto& M) { x.array() /= M.array(); });
+}
+
 siconos::algebra::SiconosVector
 siconos::modeling::LagrangianLinearDiagonalDS::iterationMatrixDiagonal(double cM, double cC,
                                                                        double cK) const {

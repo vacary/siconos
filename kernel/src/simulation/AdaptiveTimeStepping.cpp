@@ -100,6 +100,12 @@ double siconos::simulation::step_control::stepFactor(double error, int order, do
   return std::clamp(safety * std::pow(error, -1. / (order + 1)), f_min, f_max);
 }
 
+double siconos::simulation::step_control::fitToEnd(double h, double remaining) {
+  if (remaining > h * (1. + same_step) && remaining < 2. * h * (1. - same_step))
+    return 0.5 * remaining;
+  return h;
+}
+
 siconos::simulation::AdaptiveTimeStepping::AdaptiveTimeStepping(
     std::shared_ptr<siconos::modeling::NonSmoothDynamicalSystem> nsds, double h0,
     const AdaptiveStepOptions& options,
@@ -288,12 +294,9 @@ void siconos::simulation::AdaptiveTimeStepping::advanceToEvent() {
   // before the multipliers are reset
   saveClosedContacts();
 
-  // the last two steps have the same length, rather than a very short last step
   const double remaining = _eventsManager->finalTime() - startingTime();
   const unsigned int k = _eventsManager->index();
-  double h = next_step_;
-  if (remaining > h * (1. + same_step) && remaining < 2. * h * (1. - same_step))
-    h = 0.5 * remaining;
+  double h = step_control::fitToEnd(next_step_, remaining);
   TimeStepping::setNextTimeStep(h);
 
   std::shared_ptr<const siconos::modeling::NonSmoothDynamicalSystem::Memories> start;

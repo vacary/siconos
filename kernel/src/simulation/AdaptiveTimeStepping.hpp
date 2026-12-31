@@ -81,6 +81,15 @@ double rotationAngle(const Eigen::Ref<const Eigen::Vector4d>& a,
  */
 double stepFactor(double error, int order, double safety, double f_min, double f_max);
 
+/** Length of the next step near the final time: the last two steps have the same length,
+ * rather than a very short last step.
+ *
+ *  \param h length wanted
+ *  \param remaining time until the end
+ *  \return h, or half of the remaining time if it is between h and 2h
+ */
+double fitToEnd(double h, double remaining);
+
 }  // namespace step_control
 
 /** Parameters of AdaptiveTimeStepping. The three first have no default value: they are

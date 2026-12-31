@@ -25,6 +25,7 @@ This should be used only by final user.
 #include "GlobalFrictionContact.hpp"
 #include "GlobalRollingFrictionContact.hpp"
 #include "Hem5OSI.hpp"  // deprecated shell (removed), use CvodeOSI
+#include "HybridTimeStepping.hpp"
 #include "InteractionManager.hpp"
 #include "LCP.hpp"
 #include "LsodarOSI.hpp"  // deprecated shell (removed), use CvodeOSI
@@ -42,6 +43,7 @@ This should be used only by final user.
 #include "QP.hpp"
 #include "Relay.hpp"
 #include "RollingFrictionContact.hpp"
+#include "RungeKutta.hpp"
 #include "SchatzmanPaoliOSI.hpp"
 #include "TimeDiscretisation.hpp"
 #include "TimeDiscretisationEvent.hpp"

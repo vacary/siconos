@@ -17,6 +17,7 @@
 #include "Event.hpp"
 #include "EventDriven.hpp"
 #include "EventsManager.hpp"
+#include "HybridTimeStepping.hpp"
 #include "InteractionManager.hpp"
 #include "NonSmoothDynamicalSystem.hpp"
 #include "OneStepIntegrator.hpp"
@@ -289,6 +290,91 @@ PYBIND11_MODULE(simulation, m) {
       .def("acceptedTimeStep", &AdaptiveTimeStepping::acceptedTimeStep,
            "length of the last accepted step (the sum of the two steps h/2 with halving)")
       .def_property_readonly("statistics", &AdaptiveTimeStepping::statistics,
+                             py::return_value_policy::copy);
+
+  // --- Runge-Kutta method in the smooth parts ---
+  using siconos::simulation::HybridStatistics;
+  using siconos::simulation::HybridTimeStepping;
+  using siconos::simulation::runge_kutta::ButcherTable;
+  py::class_<ButcherTable>(m, "ButcherTable", "coefficients of a Runge-Kutta method")
+      .def(py::init([](const siconos::algebra::SiconosDenseMatrix& a,
+                       const siconos::algebra::SiconosVector& b,
+                       const siconos::algebra::SiconosVector& c, int order,
+                       const siconos::algebra::SiconosVector& b_embedded, int embedded_order) {
+             return ButcherTable{a, b, c, order, b_embedded, embedded_order};
+           }),
+           py::arg("a"), py::arg("b"), py::arg("c"), py::arg("order"),
+           py::arg("b_embedded") = siconos::algebra::SiconosVector(),
+           py::arg("embedded_order") = 0)
+      .def_readonly("a", &ButcherTable::a)
+      .def_readonly("b", &ButcherTable::b)
+      .def_readonly("c", &ButcherTable::c)
+      .def_readonly("order", &ButcherTable::order)
+      .def_readonly("b_embedded", &ButcherTable::b_embedded)
+      .def_readonly("embedded_order", &ButcherTable::embedded_order);
+  m.def("explicitMidpoint", &siconos::simulation::runge_kutta::explicitMidpoint,
+        "explicit midpoint method, order 2");
+  m.def("classicalRK4", &siconos::simulation::runge_kutta::classicalRK4,
+        "classical Runge-Kutta method, order 4");
+  m.def("fehlberg45", &siconos::simulation::runge_kutta::fehlberg45,
+        "pair of Fehlberg: order 4, error estimate with the method of order 5");
+  m.def("dormandPrince54", &siconos::simulation::runge_kutta::dormandPrince54,
+        "pair of Dormand and Prince: order 5, error estimate with the method of order 4");
+
+  using siconos::simulation::RungeKuttaStepOptions;
+  py::class_<RungeKuttaStepOptions>(m, "RungeKuttaStepOptions",
+                                    "choice of the step of HybridTimeStepping, from the error "
+                                    "estimate of an embedded Runge-Kutta pair")
+      .def(py::init([](double h_min, double h_max, double position_tolerance) {
+             RungeKuttaStepOptions options;
+             options.h_min = h_min;
+             options.h_max = h_max;
+             options.position_tolerance = position_tolerance;
+             return options;
+           }),
+           py::arg("h_min"), py::arg("h_max"), py::arg("position_tolerance"))
+      .def_readwrite("h_min", &RungeKuttaStepOptions::h_min)
+      .def_readwrite("h_max", &RungeKuttaStepOptions::h_max)
+      .def_readwrite("position_tolerance", &RungeKuttaStepOptions::position_tolerance,
+                     "absolute tolerance on the positions, for the error of one step")
+      .def_readwrite("velocity_tolerance", &RungeKuttaStepOptions::velocity_tolerance,
+                     "absolute tolerance on the velocities (default: not used)")
+      .def_readwrite("relative_tolerance", &RungeKuttaStepOptions::relative_tolerance)
+      .def_readwrite("safety_factor", &RungeKuttaStepOptions::safety_factor)
+      .def_readwrite("decrease_factor", &RungeKuttaStepOptions::decrease_factor)
+      .def_readwrite("increase_factor", &RungeKuttaStepOptions::increase_factor)
+      .def_readwrite("stop_at_h_min", &RungeKuttaStepOptions::stop_at_h_min,
+                     "exception (True) or step accepted (False) when h_min is rejected");
+
+  py::class_<HybridStatistics>(m, "HybridStatistics")
+      .def_readonly("runge_kutta_steps", &HybridStatistics::runge_kutta_steps)
+      .def_readonly("evaluations", &HybridStatistics::evaluations)
+      .def_readonly("rejected", &HybridStatistics::rejected)
+      .def_readonly("forced", &HybridStatistics::forced)
+      .def_readonly("smallest_step", &HybridStatistics::smallest_step)
+      .def_readonly("largest_step", &HybridStatistics::largest_step);
+
+  py::class_<HybridTimeStepping, siconos::simulation::TimeStepping, py::smart_holder>(
+      m, "HybridTimeStepping",
+      "time-stepping with an explicit Runge-Kutta method in the smooth parts of the motion. "
+      "Contacts are not implemented yet: a model with interactions raises an exception")
+      .def(py::init<std::shared_ptr<siconos::modeling::NonSmoothDynamicalSystem>,
+                    std::shared_ptr<siconos::simulation::TimeDiscretisation>,
+                    const ButcherTable&,
+                    std::shared_ptr<siconos::integrators::OneStepIntegrator>,
+                    std::shared_ptr<siconos::nonsmooth_formulations::OneStepNSProblem>>(),
+           py::arg("nsds"), py::arg("td"), py::arg("table"), py::arg("osi"),
+           py::arg("osnspb") = nullptr, "constant step, or steps of the time discretisation")
+      .def(py::init<std::shared_ptr<siconos::modeling::NonSmoothDynamicalSystem>, double,
+                    const RungeKuttaStepOptions&, const ButcherTable&,
+                    std::shared_ptr<siconos::integrators::OneStepIntegrator>,
+                    std::shared_ptr<siconos::nonsmooth_formulations::OneStepNSProblem>>(),
+           py::arg("nsds"), py::arg("h0"), py::arg("options"), py::arg("table"),
+           py::arg("osi"), py::arg("osnspb") = nullptr,
+           "step chosen from the error estimate of an embedded pair")
+      .def_property_readonly("table", &HybridTimeStepping::table,
+                             py::return_value_policy::copy)
+      .def_property_readonly("statistics", &HybridTimeStepping::statistics,
                              py::return_value_policy::copy);
 
   py::class_<siconos::simulation::TimeSteppingDirectProjection,

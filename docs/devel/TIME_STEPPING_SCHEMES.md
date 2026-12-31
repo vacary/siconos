@@ -9,6 +9,7 @@ Contents:
 - [projected Moreau–Jean schemes](#projection)
 - [Schatzman–Paoli scheme](#schatzman-paoli)
 - [variable time step](#variable-step)
+- [Runge-Kutta in the smooth parts](#hybrid)
 - [event-driven scheme with the generalized-α integrator](#newmark-alpha)
 - [linear diagonal systems and constant forcing terms](#diagonal-constant-b)
 
@@ -56,6 +57,7 @@ With `C = −∂F/∂v` and `K = −∂F/∂q` (`−∂F/∂q T(q)` for a `Newto
 |---|---|
 | `velocity()`, `velocityMemory()` | `q̇` or the twist |
 | `updateMass()`, `addMassTimes(v, out)` | `out += M v` |
+| `solveMass(x)` (`LagrangianDS` only) | `x = M(q)⁻¹ x` |
 | `addDampingTimes(v, c, out)`, `addStiffnessTimes(q, c, out)`, `addExternalForces(t, c, out)` | linear systems (`isLinear()`) |
 | `computeForces(v, q, t)`, `addForces(c, out)`, `hasForces()` | `out += c F(v, q, t)` |
 | `computePosition(a, v, b, q)` | `q = q_k ⊕ (a v + b v_k)`: a sum, or a composition of rigid motions |
@@ -950,7 +952,14 @@ options.rotation_tolerance = 1e-4;   // rad, required if there is a NewtonEulerD
 - *On the positions only* (`x` for the first order systems): after an impact attributed to another
   step, the difference of the velocities does not decrease with `h`. For a `NewtonEulerDS`, the
   difference of the orientations is the angle between them, with its own tolerance.
-- *Order*: `p = 2` if `theta = 1/2` for all the integrators, 1 otherwise.
+- *Order*: `p = 2` if `theta = 1/2` for all the integrators, 1 otherwise. It is the exponent of the
+  difference of the positions over one step, in `h^(p+1)`.
+- *Mass depending on the position*: the scheme uses `M(q_{k+1}) (v_{k+1} - v_k)`, and the error at a given
+  time is of order 1 for any `theta` (slider-crank without contact, `theta = 1/2`: error halved with `h`).
+  It comes from the velocities, in `h^2` at each step. The difference of the positions over one step
+  stays in `h^3` (measured exponents 2.91, 2.96, 2.98), so `p = 2` is right for the choice of the step, but this
+  difference does not show the error on the velocities: the error at the end is much larger than the
+  tolerance. Reduce `h_max` or the tolerance, or add a criterion with `setStepCriterion`.
 - *At the impacts*: the comparison is not used if a contact closes in one of the three
   computations; the violation of each step `h/2` controls it. `halving_at_impacts = true` uses both,
   with `p = 0`. The comparison alone does not see an impact in the last quarter of a step
@@ -995,6 +1004,24 @@ Tests: `TimeSteppingSchemesTest::adaptiveStep*`, `kernel/python/tests/test_adapt
   `violation_tolerance`, or infinity to keep the failures of the solvers only.
 - A lasting contact created again by the contact detection counts as a closing one. Not tested with
   Bullet: the adaptive step is not recommended with a contact detection yet.
+
+<a id="hybrid"></a>
+
+## Runge-Kutta in the smooth parts (`HybridTimeStepping`)
+
+First stage of a hybrid scheme: Moreau's scheme around the events, a Runge-Kutta method elsewhere. **Only the
+smooth motion is implemented**: a model with contacts throws an exception. Each step is one step of an explicit
+Runge-Kutta method for
+
+    M(q) v' = F(t, q, v),    q' = v
+
+computed for all the systems together. The order is the one of the method, also with a mass depending on
+the position, where `MoreauJeanOSI` is of order 1. The method is explicit: h is limited by the stability with
+stiff forces.
+
+The step is constant, or chosen from the error estimate of an embedded pair (`fehlberg45()`,
+`dormandPrince54()`) with `RungeKuttaStepOptions`: see [the result](HYBRID_TIME_STEPPING.md#h5). Plan and
+measurements: [HYBRID_TIME_STEPPING.md](HYBRID_TIME_STEPPING.md).
 
 <a id="newmark-alpha"></a>
 
