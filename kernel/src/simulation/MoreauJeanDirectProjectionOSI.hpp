@@ -84,6 +84,9 @@ class MoreauJeanDirectProjectionOSI : public MoreauJeanOSI {
    */
   virtual ~MoreauJeanDirectProjectionOSI() noexcept = default;
 
+  /** not implemented for the projection schemes */
+  bool canRejectStep() const override { return false; }
+
   inline double deactivateYPosThreshold() { return _deactivateYPosThreshold; };
 
   inline void setDeactivateYPosThreshold(double newValue) {

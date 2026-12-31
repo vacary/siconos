@@ -423,10 +423,17 @@ class FirstOrderNonLinearDS : public DynamicalSystem {
   */
   void initMemory(siconos::algebra::blocks::size_type steps) override;
 
-  /** push the current values of x and r in memory (index 0 of memory is the last inserted
-   *  vector) xMemory and rMemory,
-   */
+  /** see DynamicalSystem::visitState */
+  void visitState(const StateVisitor& visitor) override;
+
+  /** push the current values of x and r in memory, and save the value of f */
   void swapInMemory() override;
+
+  /** the memories, and the value of f at the beginning of the step */
+  std::vector<siconos::algebra::SiconosMemory> copyMemories() override;
+
+  /** see DynamicalSystem::restoreMemories */
+  void restoreMemories(const std::vector<siconos::algebra::SiconosMemory>& copy) override;
 
   /**
      Call all plugged-function to initialize plugged-object values

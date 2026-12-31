@@ -183,6 +183,9 @@ class EulerMoreauOSI : public OneStepIntegrator {
    */
   virtual ~EulerMoreauOSI() noexcept = default;
 
+  /** see OneStepIntegrator::canRejectStep */
+  bool canRejectStep() const override { return true; }
+
   // -- IterationMatrixBoundaryConditions --
 
   /** get IterationMatrixBoundaryConditions corresponding to DynamicalSystem ds

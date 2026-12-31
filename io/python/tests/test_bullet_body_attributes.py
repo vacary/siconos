@@ -7,10 +7,11 @@
 """The attributes of a bullet body given to add_object are applied by the runner:
 fext replaces the constant external force (the weight), as setConstantFext;
 allow_self_collide: the bodies jointed to a body that does not allow it do not
-collide with it."""
+collide with it. Rejection of a step with contacts detected by Bullet."""
 
 import numpy as np
 import pytest
+import siconos.simulation as ss
 
 has_bullet = False
 try:
@@ -172,3 +173,44 @@ def test_spinning_friction(tmp_path, mu_s):
         assert spin_reaction == pytest.approx(
             -np.sign(spin_velocity) * mu_s * cf[-1, 20], rel=1e-6
         )
+
+
+def test_rejected_steps(tmp_path, monkeypatch):
+    """Each step computed, rejected and computed again: same trajectory, bit for bit. The
+    contact points of Bullet are not detected again. The step is rejected with its
+    nominal length h: timeStep() = t_{k+1} - t_k differs from it by round-off."""
+    h = 5e-3
+
+    def build(io):
+        io.add_convex_shape(
+            "Box", [(x, y, z) for x in (-1, 1) for y in (-1, 1) for z in (-0.5, 0.5)]
+        )
+        io.add_primitive_shape("Ground", "Box", (10, 10, 1))
+        io.add_Newton_impact_friction_nsl("contact", mu=0.3, e=0.3)
+        io.add_object("ground", [smct.Contactor("Ground")], translation=[0, 0, -0.5])
+        for i in range(2):
+            io.add_object(
+                f"box{i}",
+                [smct.Contactor("Box")],
+                translation=[0.3 * i, 0, 0.6 + 1.1 * i],
+                velocity=[1, 0, 0, 0, 0.2, 0],
+                mass=1,
+            )
+
+    dynamic, velocities, contacts = run(str(tmp_path / "ref.hdf5"), build, T=0.5, h=h)
+    assert len(contacts) > 0
+    compute = ss.TimeStepping.computeOneStep
+    rejections = []
+
+    def compute_twice(simulation):
+        compute(simulation)
+        simulation.rejectStep(h)
+        rejections.append(simulation.nextTime())
+        compute(simulation)
+
+    monkeypatch.setattr(ss.TimeStepping, "computeOneStep", compute_twice)
+    again = run(str(tmp_path / "rejected.hdf5"), build, T=0.5, h=h)
+    assert len(rejections) >= 99
+    assert np.array_equal(dynamic, again[0])
+    assert np.array_equal(velocities, again[1])
+    assert np.array_equal(contacts, again[2])

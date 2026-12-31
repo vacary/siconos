@@ -13,6 +13,7 @@
 #include <deque>
 #include <filesystem>
 #include <functional>
+#include <limits>
 #include <numbers>
 #include <sstream>
 #include <string>
@@ -482,14 +483,14 @@ std::shared_ptr<mod::SecondOrderDS> linearSystem(
   return nullptr;
 }
 
-/* Unilateral contact y = H q + b >= 0 (restitution 0.6). */
+/* Unilateral contact y = H q + b >= 0 (restitution e). */
 void addContact(Case& c, const SiconosDenseMatrix& H0, double b0,
                 std::shared_ptr<mod::DynamicalSystem> ds1,
-                std::shared_ptr<mod::DynamicalSystem> ds2 = nullptr) {
+                std::shared_ptr<mod::DynamicalSystem> ds2 = nullptr, double e = 0.6) {
   auto& H = c.matrices.emplace_back(H0);
   auto& b = c.vectors.emplace_back(1);
   b << b0;
-  auto inter = std::make_shared<Interaction>(std::make_shared<mod::NewtonImpactNSL>(0.6),
+  auto inter = std::make_shared<Interaction>(std::make_shared<mod::NewtonImpactNSL>(e),
                                              std::make_shared<mod::LagrangianLinearTIR>(H, b));
   if (ds2)
     c.nsds->link(inter, ds1, ds2);
@@ -2257,6 +2258,561 @@ void TimeSteppingSchemesTest::variableStepNewMarkAlpha() {
             << " (variable step), " << uneven2 << " (variable step, h / 2)";
   CPPUNIT_ASSERT_MESSAGE("NewMarkAlphaOSI: variable step", uneven < 2.0 * constant);
   CPPUNIT_ASSERT_MESSAGE("NewMarkAlphaOSI: convergence", uneven2 < 0.5 * uneven);
+}
+
+void TimeSteppingSchemesTest::variableStepBouncingBall() {
+  // Ball dropped from q = 1 (restitution 0.9), 4 impacts. The scheme is of order 0 at the
+  // impacts: the step is chosen with the violation of the constraints y >= 0 and y p = 0, not
+  // with an estimate of the error. The steps whose violation is too large are cut in two, and
+  // the simulation is done again. The exact solution is used only to check the result.
+  const double g = 9.81, e = 0.9, T = 3.0;
+  std::vector<double> impacts{std::sqrt(2.0 / g)};
+  for (double v = e * g * impacts[0]; impacts.back() < T; v *= e)
+    impacts.push_back(impacts.back() + 2.0 * v / g);
+  auto exact = [&](double t) {
+    if (t < impacts[0]) return 1.0 - 0.5 * g * t * t;
+    double v = e * g * impacts[0];
+    std::size_t k = 0;
+    for (; impacts[k + 1] <= t; ++k) v *= e;
+    const double s = t - impacts[k];
+    return v * s - 0.5 * g * s * s;
+  };
+  struct Result {
+    std::vector<double> violation;  // of each step
+    double error{0.0};              // on the position
+  };
+  auto simulate = [&](std::vector<double> tk) {
+    const auto n = tk.size() - 1;
+    for (int i = 1; i <= 2; ++i) tk.push_back(T + 0.05 * i);  // the events manager looks ahead
+    Case c;
+    c.nsds = std::make_shared<NonSmoothDynamicalSystem>(0.0, T);
+    const SiconosVector q = SiconosVector::Ones(1), v = SiconosVector::Zero(1);
+    const SiconosVector weight = SiconosVector::Constant(1, -g);
+    auto ball = std::make_shared<mod::LagrangianLinearTIDS>(
+        q, v, SiconosDenseMatrix::Identity(1, 1), siconos::algebra::copy_t);
+    ball->setConstantFext(weight, siconos::algebra::copy_t);
+    c.nsds->insertDynamicalSystem(ball);
+    c.dss.push_back(ball);
+    addContact(c, SiconosDenseMatrix::Identity(1, 1), 0.0, ball, nullptr, e);
+    setupSimulation(c, Scheme::moreau_jean, std::make_shared<TimeDiscretisation>(tk));
+    Result r;
+    double y = 1.0;  // gap at the beginning of the step
+    while (c.simulation->hasNextEvent()) {
+      c.simulation->advanceToEvent();
+      const double t = c.simulation->nextTime();
+      const double ynew = ball->q_read()(0);
+      const bool impact = ball->p_read(1)(0) > 0.0;
+      r.violation.push_back(std::max(-ynew, impact ? std::abs(y) : 0.0));
+      CPPUNIT_ASSERT_DOUBLES_EQUAL(tk[r.violation.size()], t, 1e-14);
+      const double error = std::abs(ynew - exact(t));
+      if (t < impacts[0] && !impact)
+        CPPUNIT_ASSERT_MESSAGE("bouncing ball: free fall", error < 1e-12);
+      r.error = std::max(r.error, error);
+      y = ynew;
+      c.simulation->processEvents();
+    }
+    CPPUNIT_ASSERT_EQUAL(n, r.violation.size());
+    return r;
+  };
+  auto constant = [&](std::size_t n) {
+    std::vector<double> tk;
+    for (std::size_t k = 0; k <= n; ++k)
+      tk.push_back(T * static_cast<double>(k) / static_cast<double>(n));
+    return tk;
+  };
+  double previous = 0.0;
+  for (double tol : {1e-3, 1e-4, 1e-5}) {
+    auto tk = constant(60);
+    auto r = simulate(tk);
+    int passes = 1;
+    for (; *std::max_element(r.violation.begin(), r.violation.end()) > tol; ++passes) {
+      CPPUNIT_ASSERT_MESSAGE("bouncing ball: too many refinements", passes < 40);
+      std::vector<double> refined{tk[0]};
+      for (std::size_t k = 0; k + 1 < tk.size(); ++k) {
+        // the impact is in this step or in the previous one
+        if (r.violation[k] > tol || (k + 1 < r.violation.size() && r.violation[k + 1] > tol))
+          refined.push_back(0.5 * (tk[k] + tk[k + 1]));
+        refined.push_back(tk[k + 1]);
+      }
+      tk = refined;
+      r = simulate(tk);
+    }
+    const auto n = tk.size() - 1;
+    const double reference = simulate(constant(n)).error;
+    std::cout << "\n  bouncing ball, violation <= " << tol << ": " << n << " steps, " << passes
+              << " simulations, error " << r.error << " (constant step: " << reference << ")";
+    CPPUNIT_ASSERT_MESSAGE("bouncing ball: error bounded by the violation",
+                           r.error < 20.0 * tol);
+    CPPUNIT_ASSERT_MESSAGE("bouncing ball: gain of the variable step",
+                           r.error < 0.2 * reference);
+    if (previous > 0.0)
+      CPPUNIT_ASSERT_MESSAGE("bouncing ball: convergence", r.error < 0.2 * previous);
+    previous = r.error;
+  }
+}
+
+/* The cases whose steps can be rejected: name, step, number of steps, constructor. */
+struct RejectionCase {
+  std::string name;
+  double h;
+  int nsteps;
+  std::function<Case()> build;
+};
+
+std::vector<RejectionCase> rejectionCases() {
+  auto velocity = [](auto system, double h, bool mixed = false) {
+    return [=]() {
+      Case c = system();
+      setupSimulation(c, Scheme::moreau_jean, h, 0.5, mixed);
+      return c;
+    };
+  };
+  auto friction = [](auto system, int dim, bool global, double h) {
+    return [=]() {
+      Case c = system();
+      setupFrictionSimulation(c, dim, global, h);
+      return c;
+    };
+  };
+  auto rlcd = []() {
+    auto c = circuit();
+    c.simulation = std::make_shared<sim::TimeStepping>(
+        c.nsds, std::make_shared<TimeDiscretisation>(0.0, 1e-5),
+        std::make_shared<integ::EulerMoreauOSI>(0.5), std::make_shared<osns::LCP>());
+    return c;
+  };
+  return {
+      {"beads", 2e-3, 300, velocity([] { return beads(); }, 2e-3)},
+      {"springChain, dense", 2e-3, 400,
+       velocity([] { return springChain(false, true); }, 2e-3)},
+      {"springChain, sparse, clamped", 2e-3, 400,
+       velocity([] { return springChain(true); }, 2e-3)},
+      {"diagonalSystems", 2e-3, 400, velocity([] { return diagonalSystems(true); }, 2e-3)},
+      {"compliantContact", 2e-3, 400, velocity([] { return compliantContact(true); }, 2e-3)},
+      {"disk2D", 5e-3, 200, friction([] { return disk2D(); }, 2, false, 5e-3)},
+      {"sphere3D", 5e-3, 200, friction([] { return sphere3D(); }, 3, false, 5e-3)},
+      {"sphere3D, GOSI", 5e-3, 200, friction([] { return sphere3D(); }, 3, true, 5e-3)},
+      {"frictionOscillator, sparse", 5e-3, 200,
+       friction([] { return frictionOscillator(true); }, 3, false, 5e-3)},
+      {"frictionOscillator, sparse, GOSI", 5e-3, 200,
+       friction([] { return frictionOscillator(true); }, 3, true, 5e-3)},
+      {"rockingBlock", 5e-3, 200, velocity([] { return rockingBlock(); }, 5e-3)},
+      {"doublePendulum", 2e-3, 400, velocity([] { return doublePendulum(); }, 2e-3)},
+      {"bilateralPendulum", 2e-3, 400,
+       velocity([] { return bilateralPendulum(); }, 2e-3, true)},
+      {"cube", 4e-3, 200, velocity([] { return cube(false); }, 4e-3)},
+      {"cube with friction", 4e-3, 125, friction([] { return cube(true); }, 3, false, 4e-3)},
+      {"stack", 4e-3, 200, velocity([] { return stack(false); }, 4e-3)},
+      {"circuitRLCD", 1e-5, 500, rlcd},
+  };
+}
+
+void TimeSteppingSchemesTest::rejectedStep() {
+  // Each step is computed with the length `trial` h, rejected, and computed again with h: same
+  // trajectory as without rejection. Bit for bit when the trial has the same length; the
+  // order of the active contacts may differ otherwise.
+  for (auto& test : rejectionCases()) {
+    for (double trial : {1.0, 2.0, 0.5}) {
+      auto reference = test.build(), c = test.build();
+      auto ts = std::dynamic_pointer_cast<sim::TimeStepping>(c.simulation);
+      auto position = [&]() -> const double* {
+        if (auto ds = std::dynamic_pointer_cast<mod::SecondOrderDS>(c.dss[0]))
+          return ds->q_read().data();
+        return std::dynamic_pointer_cast<mod::FirstOrderNonLinearDS>(c.dss[0])
+            ->x_read()
+            .data();
+      };
+      const double* address = position();
+      double difference = 0.0, scale = 1.0, effect = 0.0;
+      for (int k = 0; k + 1 < test.nsteps; ++k) {
+        reference.simulation->advanceToEvent();
+        const auto expected = state(reference);
+        reference.simulation->processEvents();
+        const auto before = k > 0 ? state(c) : expected;
+        if (trial != 1.0) ts->setNextTimeStep(trial * test.h);
+        ts->computeOneStep();
+        effect = std::max(effect, (state(c) - before).cwiseAbs().maxCoeff());
+        ts->rejectStep(test.h);
+        CPPUNIT_ASSERT_THROW(ts->nextStep(), siconos::exception);
+        ts->computeOneStep();
+        CPPUNIT_ASSERT_DOUBLES_EQUAL(reference.simulation->startingTime(), ts->nextTime(),
+                                     1e-12);
+        difference = std::max(difference, (state(c) - expected).cwiseAbs().maxCoeff());
+        scale = std::max(scale, expected.cwiseAbs().maxCoeff());
+        ts->nextStep();
+      }
+      std::cout << "\n  " << test.name << ", trial step " << trial
+                << " h: relative difference " << difference / scale;
+      CPPUNIT_ASSERT_MESSAGE(test.name + ": nothing computed", effect > 0.0);
+      CPPUNIT_ASSERT_MESSAGE(test.name + ": rejected step, address of the state",
+                             address == position());
+      CPPUNIT_ASSERT_MESSAGE(test.name + ": rejected step",
+                             trial == 1.0 ? difference == 0.0 : difference <= 1e-9 * scale);
+    }
+  }
+}
+
+void TimeSteppingSchemesTest::rejectedStepErrors() {
+  // no silent wrong result
+  auto h = 2e-3;
+  for (auto scheme :
+       {Scheme::direct_projection, Scheme::combined_projection, Scheme::schatzman_paoli}) {
+    auto c = beads();
+    setupSimulation(c, scheme, h);
+    auto ts = std::dynamic_pointer_cast<sim::TimeStepping>(c.simulation);
+    ts->advanceToEvent();
+    CPPUNIT_ASSERT_THROW(ts->rejectStep(h / 2), siconos::exception);
+  }
+  auto c = beads();
+  setupSimulation(c, Scheme::moreau_jean, h);
+  auto ts = std::dynamic_pointer_cast<sim::TimeStepping>(c.simulation);
+  CPPUNIT_ASSERT(!ts->stepSucceeded());
+  CPPUNIT_ASSERT_THROW(ts->rejectStep(h), siconos::exception);  // nothing computed
+  ts->computeOneStep();
+  CPPUNIT_ASSERT(ts->stepSucceeded());
+  CPPUNIT_ASSERT_THROW(ts->setNextTimeStep(h), siconos::exception);  // step not accepted
+  ts->nextStep();
+  CPPUNIT_ASSERT_THROW(ts->rejectStep(h), siconos::exception);  // already accepted
+  CPPUNIT_ASSERT_THROW(ts->setNextTimeStep(-h), siconos::exception);
+  ts->computeOneStep();
+  ts->setNewtonOptions(sim::TimeSteppingType::NONLINEAR_FULL);
+  CPPUNIT_ASSERT_THROW(ts->rejectStep(h), siconos::exception);
+
+  // instants fixed in advance
+  auto d = beads();
+  setupSimulation(d, Scheme::moreau_jean,
+                  std::make_shared<TimeDiscretisation>(instants({h}, 5)));
+  auto fixed = std::dynamic_pointer_cast<sim::TimeStepping>(d.simulation);
+  CPPUNIT_ASSERT_THROW(fixed->setNextTimeStep(h), siconos::exception);
+}
+
+/* Same model and integrator as c, with an adaptive simulation. */
+std::shared_ptr<sim::AdaptiveTimeStepping> makeAdaptive(
+    Case& c, double h0, const sim::AdaptiveStepOptions& options,
+    std::shared_ptr<osns::OneStepNSProblem> pb = std::make_shared<osns::LCP>()) {
+  auto s = std::make_shared<sim::AdaptiveTimeStepping>(
+      c.nsds, h0, options, std::make_shared<integ::MoreauJeanOSI>(0.5), pb);
+  s->setNewtonTolerance(1e-12);
+  s->setNewtonMaxIteration(50);
+  c.simulation = s;
+  return s;
+}
+
+sim::AdaptiveStepOptions stepOptions(double h_min, double h_max, double tol) {
+  sim::AdaptiveStepOptions options;
+  options.h_min = h_min;
+  options.h_max = h_max;
+  options.violation_tolerance = tol;
+  return options;
+}
+
+constexpr double no_tolerance = std::numeric_limits<double>::infinity();
+
+void TimeSteppingSchemesTest::adaptiveStepConstant() {
+  // h_min = h_max: the trajectory of TimeStepping, bit for bit, instants included
+  const double h = 2e-3;
+  for (auto system : {std::function<Case()>([] { return beads(); }),
+                      std::function<Case()>([] { return doublePendulum(); })}) {
+    auto reference = system(), c = system();
+    setupSimulation(reference, Scheme::moreau_jean, h);
+    auto s = makeAdaptive(c, h, stepOptions(h, h, no_tolerance));
+    unsigned int n = 0;
+    while (reference.simulation->hasNextEvent()) {
+      CPPUNIT_ASSERT(s->hasNextEvent());
+      reference.simulation->advanceToEvent();
+      s->computeOneStep();
+      const auto expected = record(reference), row = record(c);
+      for (std::size_t i = 0; i < row.size(); ++i) CPPUNIT_ASSERT_EQUAL(expected[i], row[i]);
+      reference.simulation->processEvents();
+      s->nextStep();
+      ++n;
+    }
+    CPPUNIT_ASSERT(!s->hasNextEvent());
+    CPPUNIT_ASSERT_EQUAL(n, s->statistics().accepted);
+    CPPUNIT_ASSERT_EQUAL(0u, s->statistics().rejected());
+  }
+}
+
+void TimeSteppingSchemesTest::adaptiveStepBouncingBall() {
+  // The ball of variableStepBouncingBall, in one simulation: the steps are rejected on the
+  // violation of the constraints. Then restitution 1/2: infinite number of impacts before
+  // t = 3, and contact afterwards (Acary, APNUM 2012, example 1).
+  auto simulate = [](double weight, double e, double T, double tol, double h_max,
+                     const std::function<double(double)>& exact) {
+    Case c;
+    c.nsds = std::make_shared<NonSmoothDynamicalSystem>(0.0, T);
+    const SiconosVector q = SiconosVector::Ones(1), v = SiconosVector::Zero(1);
+    auto ball = std::make_shared<mod::LagrangianLinearTIDS>(
+        q, v, SiconosDenseMatrix::Identity(1, 1), siconos::algebra::copy_t);
+    ball->setConstantFext(SiconosVector::Constant(1, -weight), siconos::algebra::copy_t);
+    c.nsds->insertDynamicalSystem(ball);
+    c.dss.push_back(ball);
+    addContact(c, SiconosDenseMatrix::Identity(1, 1), 0.0, ball, nullptr, e);
+    auto s = makeAdaptive(c, h_max, stepOptions(1e-9, h_max, tol));
+    double error = 0.0;
+    while (s->hasNextEvent()) {
+      s->computeOneStep();
+      error = std::max(error, std::abs(ball->q_read()(0) - exact(s->nextTime())));
+      s->nextStep();
+    }
+    const auto& stat = s->statistics();
+    std::cout << "\n  bouncing ball, e = " << e << ", violation <= " << tol << ": "
+              << stat.accepted << " steps, " << stat.rejected() << " rejected, error " << error
+              << ", smallest step " << stat.smallest_step;
+    CPPUNIT_ASSERT_DOUBLES_EQUAL(T, s->startingTime(), 1e-14);
+    CPPUNIT_ASSERT(stat.largest_violation <= tol);
+    CPPUNIT_ASSERT_EQUAL(0u, stat.forced);
+    return error;
+  };
+  // free flights between the impacts, exact until the instant `end` of the accumulation
+  auto trajectory = [](double weight, double e, double end) {
+    return [=](double t) {
+      double start = std::sqrt(2.0 / weight), v = e * weight * start;
+      if (t < start) return 1.0 - 0.5 * weight * t * t;
+      if (t >= end) return 0.0;
+      while (t >= start + 2.0 * v / weight && v > 1e-14) {
+        start += 2.0 * v / weight;
+        v *= e;
+      }
+      return v * (t - start) - 0.5 * weight * (t - start) * (t - start);
+    };
+  };
+  double previous[3] = {0.0, 0.0, 0.0};
+  for (double tol : {1e-3, 1e-4, 1e-5}) {
+    const double errors[3] = {
+        simulate(9.81, 0.9, 3.0, tol, 0.05, trajectory(9.81, 0.9, 100.0)),
+        simulate(2.0, 0.5, 5.0, tol, 0.05, trajectory(2.0, 0.5, 3.0)),
+        simulate(9.81, 1.0, 3.0, tol, 0.05, trajectory(9.81, 1.0, 100.0))};
+    for (int i = 0; i < 3; ++i) {
+      CPPUNIT_ASSERT_MESSAGE("adaptive bouncing ball: error bounded by the violation",
+                             errors[i] < 20.0 * tol);
+      if (previous[i] > 0.0)
+        CPPUNIT_ASSERT_MESSAGE("adaptive bouncing ball: convergence",
+                               errors[i] < 0.3 * previous[i]);
+      previous[i] = errors[i];
+    }
+  }
+}
+
+void TimeSteppingSchemesTest::adaptiveStepFailures() {
+  // violation of one step
+  using sim::step_control::violation;
+  CPPUNIT_ASSERT_EQUAL(0.0, violation(1.0, 0.5, 0.5, false, false));
+  CPPUNIT_ASSERT_EQUAL(0.5, violation(1.0, -0.5, 1.5, false, false));
+  CPPUNIT_ASSERT_EQUAL(1.0, violation(1.0, 0.5, 0.1, false, true));    // impact, open gap
+  CPPUNIT_ASSERT_EQUAL(2.0, violation(0.0, 0.0, 2.0, false, true));    // impact in a long step
+  CPPUNIT_ASSERT_EQUAL(0.0, violation(1.0, 1.0, 2.0, true, true));     // lasting contact
+  CPPUNIT_ASSERT_EQUAL(0.0, violation(-1.0, -1.0, 0.0, false, true));  // old penetration
+  CPPUNIT_ASSERT(std::isnan(violation(1.0, std::nan(""), 0.0, false, false)));
+
+  // The Newton loop, limited to 3 iterations, does not converge with h = 0.05
+  const double h = 0.05;
+  auto constant = doublePendulum();
+  setupSimulation(constant, Scheme::moreau_jean, h);
+  auto ts = std::dynamic_pointer_cast<sim::TimeStepping>(constant.simulation);
+  ts->setNewtonMaxIteration(3);
+  ts->setNewtonTolerance(1e-8);
+  ts->setNewtonWarningOnNonConvergence(false);
+  int failures = 0;
+  while (ts->hasNextEvent()) {
+    ts->computeOneStep();
+    if (!ts->stepSucceeded()) ++failures;
+    ts->nextStep();
+  }
+  CPPUNIT_ASSERT_MESSAGE("Newton loop: no failure with the constant step", failures > 0);
+
+  auto adaptive = [&](double h_min, bool stop) {
+    auto c = doublePendulum();
+    auto options = stepOptions(h_min, h, no_tolerance);
+    options.stop_at_h_min = stop;
+    auto s = makeAdaptive(c, h, options);
+    s->setNewtonMaxIteration(3);
+    s->setNewtonTolerance(1e-8);
+    s->setNewtonWarningOnNonConvergence(false);
+    while (s->hasNextEvent()) {
+      s->computeOneStep();
+      CPPUNIT_ASSERT(!stop || s->stepSucceeded());
+      s->nextStep();
+    }
+    return s->statistics();
+  };
+  auto stat = adaptive(1e-5, true);
+  std::cout << "\n  double pendulum, 3 Newton iterations: " << failures
+            << " failures with the constant step; adaptive: " << stat.accepted << " steps, "
+            << stat.rejected_solver << " rejected, smallest step " << stat.smallest_step;
+  CPPUNIT_ASSERT(stat.rejected_solver > 0);
+  CPPUNIT_ASSERT_EQUAL(0u, stat.forced);
+  CPPUNIT_ASSERT_THROW(adaptive(h, true), siconos::exception);
+  CPPUNIT_ASSERT(adaptive(h, false).forced > 0);
+
+  // criterion of the user, and parameters
+  auto c = beads();
+  auto s = makeAdaptive(c, 4e-3, stepOptions(1e-5, 4e-3, 1e-3));
+  s->setStepCriterion([](const sim::TimeStepping& sim) { return sim.timeStep() / 1.5e-3; });
+  s->computeOneStep();
+  CPPUNIT_ASSERT_DOUBLES_EQUAL(1e-3, s->timeStep(), 1e-15);
+  CPPUNIT_ASSERT_EQUAL(2u, s->statistics().rejected_user);
+  CPPUNIT_ASSERT_THROW(makeAdaptive(c, 1e-3, sim::AdaptiveStepOptions{}), siconos::exception);
+  CPPUNIT_ASSERT_THROW(makeAdaptive(c, 1.0, stepOptions(1e-5, 1e-2, 1e-3)),
+                       siconos::exception);
+}
+
+void TimeSteppingSchemesTest::adaptiveStepHalvingRejection() {
+  // Halving with rejections after the two steps h/2 (every third attempt, criterion of the
+  // user): the accepted steps h/2, computed one after the other by TimeStepping, give the same
+  // trajectory. The order of the active contacts may differ, hence the tolerance.
+  for (auto& test : rejectionCases()) {
+    auto reference = test.build(), c = test.build();
+    auto old = std::dynamic_pointer_cast<sim::TimeStepping>(c.simulation);
+    auto options = stepOptions(test.h / 64, 2 * test.h, no_tolerance);
+    options.halving = true;
+    options.position_tolerance = options.rotation_tolerance = 1e10;
+    auto s = std::make_shared<sim::AdaptiveTimeStepping>(
+        c.nsds, test.h, options, *old->oneStepIntegrators()->begin(),
+        old->oneStepNSProblem(sim::SICONOS_OSNSP_TS_VELOCITY));
+    s->setNewtonTolerance(1e-12);
+    s->setNewtonMaxIteration(50);
+    c.simulation = s;
+    int attempts = 0;
+    s->setStepCriterion(
+        [&attempts](const sim::TimeStepping&) { return ++attempts % 3 ? 0. : 2.; });
+    auto ts = std::dynamic_pointer_cast<sim::TimeStepping>(reference.simulation);
+    double difference = 0.0, scale = 1.0;
+    for (int k = 0; k < test.nsteps / 4; ++k) {
+      const double start = s->startingTime();
+      s->computeOneStep();
+      const double h = s->acceptedTimeStep();
+      CPPUNIT_ASSERT_DOUBLES_EQUAL(start + h, s->nextTime(), 1e-13);
+      CPPUNIT_ASSERT_DOUBLES_EQUAL(0.5 * h, s->timeStep(), 1e-13);
+      for (int half = 0; half < 2; ++half) {
+        ts->setNextTimeStep(0.5 * h);
+        ts->computeOneStep();
+        if (half == 0) ts->nextStep();
+      }
+      const auto expected = state(reference);
+      difference = std::max(difference, (state(c) - expected).cwiseAbs().maxCoeff());
+      scale = std::max(scale, expected.cwiseAbs().maxCoeff());
+      ts->nextStep();
+      s->nextStep();
+    }
+    std::cout << "\n  halving, " << test.name << ": " << s->statistics().rejected_user
+              << " rejected, relative difference " << difference / scale;
+    CPPUNIT_ASSERT(s->statistics().rejected_user > 10);
+    CPPUNIT_ASSERT_EQUAL(0u, s->statistics().rejected_error);
+    CPPUNIT_ASSERT_MESSAGE(test.name + ": halving with rejections",
+                           difference <= 1e-9 * scale);
+  }
+}
+
+void TimeSteppingSchemesTest::adaptiveStepHalving() {
+  // formulas
+  using namespace sim::step_control;
+  const SiconosVector a = SiconosVector::LinSpaced(3, 0.0, 2.0);
+  SiconosVector b = a;
+  b(2) += 0.5;
+  CPPUNIT_ASSERT_DOUBLES_EQUAL(5.0, scaledDifference(a, b, 0.1, 0.0), 1e-14);
+  CPPUNIT_ASSERT_DOUBLES_EQUAL(0.5 / (0.1 + 0.25), scaledDifference(a, b, 0.1, 0.1), 1e-14);
+  b(0) = std::nan("");
+  CPPUNIT_ASSERT(std::isnan(scaledDifference(a, b, 0.1, 0.0)));
+  const Eigen::Vector4d r0(1.0, 0.0, 0.0, 0.0);
+  for (double angle : {1e-9, 0.3, 3.0}) {
+    const Eigen::Vector4d r(std::cos(angle / 2), 0.0, std::sin(angle / 2), 0.0);
+    CPPUNIT_ASSERT_DOUBLES_EQUAL(angle, rotationAngle(r0, r), 1e-15 + 1e-14 * angle);
+    CPPUNIT_ASSERT_DOUBLES_EQUAL(angle, rotationAngle(r0, -r), 1e-15 + 1e-14 * angle);
+  }
+  CPPUNIT_ASSERT_DOUBLES_EQUAL(0.5, stepFactor(8.0, 2, 1.0, 0.1, 5.0), 1e-14);
+  CPPUNIT_ASSERT_EQUAL(5.0, stepFactor(0.0, 2, 0.9, 0.1, 5.0));
+  CPPUNIT_ASSERT_EQUAL(0.1, stepFactor(std::nan(""), 2, 0.9, 0.1, 5.0));
+
+  // Oscillator with a stop at its equilibrium, period 1, e = 1/2 (Acary, APNUM 2012,
+  // example 2). The violation alone does not control the error between the impacts.
+  const double omega = 2.0 * std::numbers::pi, e = 0.5, T = 5.0;
+  auto oscillator = [&](double tol, bool halving) {
+    Case c;
+    c.nsds = std::make_shared<NonSmoothDynamicalSystem>(0.0, T);
+    const SiconosVector q = SiconosVector::Ones(1), v = SiconosVector::Zero(1);
+    auto ds = std::make_shared<mod::LagrangianLinearTIDS>(
+        q, v, SiconosDenseMatrix::Identity(1, 1), siconos::algebra::copy_t);
+    ds->setStiffnessMatrix(SiconosDenseMatrix::Constant(1, 1, omega * omega),
+                           siconos::algebra::copy_t);
+    c.nsds->insertDynamicalSystem(ds);
+    c.dss.push_back(ds);
+    addContact(c, SiconosDenseMatrix::Identity(1, 1), 0.0, ds, nullptr, e);
+    auto options = stepOptions(1e-9, 0.05, tol);
+    options.halving = halving;
+    options.position_tolerance = tol;
+    auto s = makeAdaptive(c, 0.01, options);
+    double error = 0.0;
+    while (s->hasNextEvent()) {
+      s->computeOneStep();
+      const double phase = omega * s->nextTime();
+      const double impacts = std::floor(phase / std::numbers::pi + 0.5);
+      error = std::max(
+          error, std::abs(ds->q_read()(0) - std::pow(e, impacts) * std::abs(std::cos(phase))));
+      s->nextStep();
+    }
+    const auto& stat = s->statistics();
+    std::cout << "\n  oscillator with a stop, tolerance " << tol
+              << (halving ? ", halving: " : ", violation only: ") << stat.computed
+              << " computed steps, " << stat.accepted << " accepted, "
+              << stat.rejected_violation << " + " << stat.rejected_error << " rejected, error "
+              << error;
+    CPPUNIT_ASSERT_DOUBLES_EQUAL(T, s->startingTime(), 1e-13);
+    CPPUNIT_ASSERT_EQUAL(0u, stat.forced);
+    if (!halving) CPPUNIT_ASSERT_EQUAL(stat.accepted + stat.rejected(), stat.computed);
+    return error;
+  };
+  double previous = 1.0;
+  for (double tol : {1e-3, 1e-4, 1e-5}) {
+    const double error = oscillator(tol, true), without = oscillator(tol, false);
+    CPPUNIT_ASSERT_MESSAGE("halving: better than the violation alone", error < 0.5 * without);
+    CPPUNIT_ASSERT_MESSAGE("halving: convergence", error < 0.5 * previous);
+    previous = error;
+  }
+
+  // Free rotation of a solid with three different moments of inertia: the estimate is on the
+  // angle
+  auto solid = [&](double tol, double h_max) {
+    Case c;
+    c.nsds = std::make_shared<NonSmoothDynamicalSystem>(0.0, 1.0);
+    siconos::algebra::SiconosVector7 q = siconos::algebra::SiconosVector7::Zero();
+    q(3) = 1.0;
+    siconos::algebra::SiconosVector6 v = siconos::algebra::SiconosVector6::Zero();
+    v.tail<3>() << 0.1, 5.0, 0.1;  // unstable axis
+    SiconosDenseMatrix I = SiconosDenseMatrix::Zero(3, 3);
+    I.diagonal() << 1.0, 2.0, 3.0;
+    auto ds = std::make_shared<mod::NewtonEulerDS>(q, v, 1.0, I, siconos::algebra::copy_t);
+    c.nsds->insertDynamicalSystem(ds);
+    c.dss.push_back(ds);
+    auto options = stepOptions(1e-7, h_max, no_tolerance);
+    options.halving = true;
+    options.position_tolerance = 1.0;
+    options.rotation_tolerance = tol;
+    auto s = makeAdaptive(c, std::min(h_max, 1e-2), options);
+    while (s->hasNextEvent()) {
+      s->computeOneStep();
+      s->nextStep();
+    }
+    return std::make_pair(Eigen::Vector4d(ds->q_read().tail(4)), s->statistics());
+  };
+  const auto exact = solid(1e10, 1e-4).first;
+  double errors[2];
+  int i = 0;
+  for (double tol : {1e-4, 1e-6}) {
+    const auto [rotation, stat] = solid(tol, 0.1);
+    errors[i] = rotationAngle(rotation, exact);
+    std::cout << "\n  free rotation, tolerance " << tol << " rad: " << stat.accepted
+              << " steps, " << stat.rejected_error << " rejected, steps " << stat.smallest_step
+              << " to " << stat.largest_step << ", error " << errors[i++];
+  }
+  CPPUNIT_ASSERT_MESSAGE("halving, rotation: convergence", errors[1] < 0.2 * errors[0]);
+  CPPUNIT_ASSERT_THROW(solid(std::nan(""), 0.1), siconos::exception);
+
+  // position_tolerance is required
+  auto c = beads();
+  auto options = stepOptions(1e-5, 1e-2, 1e-3);
+  options.halving = true;
+  CPPUNIT_ASSERT_THROW(makeAdaptive(c, 1e-3, options), siconos::exception);
 }
 
 void TimeSteppingSchemesTest::diagonalSystemsMoreauJean() {

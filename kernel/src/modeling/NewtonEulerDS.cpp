@@ -719,12 +719,16 @@ void siconos::modeling::NewtonEulerDS::initMemory(siconos::algebra::blocks::size
   }
 }
 
-void siconos::modeling::NewtonEulerDS::swapInMemory() {
-  //  xMemory_->swap(_x[0]);
-  qMemory_.swap(*state_q_);
-  twistMemory_.swap(*twist_);
-  dotqMemory_.swap(*dotq_);
-  wrenchMemory_.swap(*wrench_);
+void siconos::modeling::NewtonEulerDS::visitState(const StateVisitor& visitor) {
+  visitor(*state_q_, qMemory_);
+  visitor(*twist_, twistMemory_);
+  visitor(*dotq_, dotqMemory_);
+  visitor(*wrench_, wrenchMemory_);
+}
+
+void siconos::modeling::NewtonEulerDS::rollbackState() {
+  DynamicalSystem::rollbackState();
+  siconos::modeling::newton_euler::computeT(*state_q_, *T_);
 }
 
 void siconos::modeling::NewtonEulerDS::resetAllNonSmoothParts() {

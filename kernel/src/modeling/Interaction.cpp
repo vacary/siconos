@@ -304,9 +304,8 @@ void siconos::modeling::Interaction::reset() {
   // initialize internal variable
   _internalVariables = _nslaw->initializeInternalVariables(*this);
 
-  if (_internalVariables)
-    _internalVariables_k.reset(
-        new siconos::algebra::blocks::SharedVector3(*_internalVariables));
+  // copy of the values: sharing the vectors would lose the previous state at each update
+  initInternalVariablesMemory();
 }
 
 siconos::modeling::Interaction::Interaction(std::shared_ptr<NonSmoothLaw> NSL,
@@ -550,6 +549,36 @@ void siconos::modeling::Interaction::updateLatestInMemory() {
       _lambdaMemory[i].swap(*_lambda[i]);
   }
   swapInternalVariablesInMemory();
+}
+
+siconos::modeling::Interaction::Memories siconos::modeling::Interaction::copyMemories() const {
+  Memories copy{_yMemory, _lambdaMemory, {}};
+  if (_internalVariables_k)
+    for (const auto& v : *_internalVariables_k)
+      copy.internal_variables.push_back(v ? *v : siconos::algebra::SiconosVector3::Zero());
+  return copy;
+}
+
+void siconos::modeling::Interaction::restoreMemories(const Memories& copy) {
+  _yMemory = copy.y;
+  _lambdaMemory = copy.lambda;
+  if (_internalVariables_k)
+    for (std::size_t i = 0; i < _internalVariables_k->size(); ++i)
+      if ((*_internalVariables_k)[i])
+        *(*_internalVariables_k)[i] = copy.internal_variables.at(i);
+}
+
+void siconos::modeling::Interaction::rollbackState() {
+  for (auto i = _lowerLevelForOutput; i < _upperLevelForOutput + 1; i++)
+    if (i < _yMemory.size() && _yMemory[i].nbVectorsInMemory() > 0)
+      *_y[i] = _yMemory[i].getSiconosVector(0);
+  for (auto i = _lowerLevelForInput; i < _upperLevelForInput + 1; i++)
+    if (i < _lambdaMemory.size() && _lambdaMemory[i].nbVectorsInMemory() > 0)
+      *_lambda[i] = _lambdaMemory[i].getSiconosVector(0);
+  if (_internalVariables && _internalVariables_k)
+    for (std::size_t i = 0; i < _internalVariables->size(); ++i)
+      if ((*_internalVariables)[i] && (*_internalVariables_k)[i])
+        *(*_internalVariables)[i] = *(*_internalVariables_k)[i];
 }
 
 void siconos::modeling::Interaction::computeOutput(

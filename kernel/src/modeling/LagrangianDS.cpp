@@ -820,17 +820,14 @@ void siconos::modeling::LagrangianDS::initMemory(siconos::algebra::blocks::size_
   }
 }
 
-void siconos::modeling::LagrangianDS::swapInMemory() {
-  qMemory_.swap(*state_q_[0]);
-  velocityMemory_.swap(*state_q_[1]);
-  if (totalForces_) totalForcesMemory_.swap(*totalForces_);
-
-  // initialization of the reaction force due to the non smooth law
-  // note: these are a no-op if either memory or vector is null
-  pMemory_[0].swap(p_[0]);
-  pMemory_[1].swap(p_[1]);
-  pMemory_[2].swap(p_[2]);
-  xMemory_.swap(state_x_[0]);
+void siconos::modeling::LagrangianDS::visitState(const StateVisitor& visitor) {
+  visitor(*state_q_[0], qMemory_);
+  visitor(*state_q_[1], velocityMemory_);
+  if (totalForces_) visitor(*totalForces_, totalForcesMemory_);
+  // reaction forces due to the nonsmooth laws
+  for (std::size_t level = 0; level < pMemory_.size(); ++level)
+    if (p_[level]) visitor(*p_[level], pMemory_[level]);
+  if (state_x_[0]) visitor(*state_x_[0], xMemory_);
 }
 
 void siconos::modeling::LagrangianDS::resetAllNonSmoothParts() {

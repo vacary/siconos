@@ -71,6 +71,29 @@ void siconos::modeling::DynamicalSystem::setX0(
 
 // ===== MEMORY MANAGEMENT FUNCTIONS =====
 
+void siconos::modeling::DynamicalSystem::swapInMemory() {
+  visitState([](auto current, auto& memory) { memory.swap(current); });
+}
+
+std::vector<siconos::algebra::SiconosMemory>
+siconos::modeling::DynamicalSystem::copyMemories() {
+  std::vector<siconos::algebra::SiconosMemory> copy;
+  visitState([&copy](auto, auto& memory) { copy.push_back(memory); });
+  return copy;
+}
+
+void siconos::modeling::DynamicalSystem::restoreMemories(
+    const std::vector<siconos::algebra::SiconosMemory>& copy) {
+  std::size_t i = 0;
+  visitState([&](auto, auto& memory) { memory = copy.at(i++); });
+}
+
+void siconos::modeling::DynamicalSystem::rollbackState() {
+  visitState([](auto current, auto& memory) {
+    if (memory.nbVectorsInMemory() > 0) current = memory.getSiconosVector(0);
+  });
+}
+
 void siconos::modeling::DynamicalSystem::initMemory(
     siconos::algebra::blocks::size_type steps) {
   DEBUG_BEGIN("void siconos::modeling::DynamicalSystem::initMemory(...)\n");

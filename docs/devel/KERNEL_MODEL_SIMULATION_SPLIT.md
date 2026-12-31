@@ -64,7 +64,8 @@ What does not:
 | 1 (done) | The OSI provides its operators to the OSNS (`applyInverseIterationMatrix(ds, X)`, input scaling, compliance term): no more tests on the OSI type in the OSNSs | modest |
 | 2 (done) | Common operator interface of the second-order DSs (`addMassTimes`, `addForces`, `assembleIterationMatrix(cM, cC, cK)`): merges most branches of `MoreauJeanOSI`, makes the FEM solid an ordinary DS | medium |
 | 3 (done) | Split `Topology` (this page) | medium, wide |
-| 4 | Move the history (`SiconosMemory`) and the levels to the simulation; only if several interleaved simulations, restart or adaptive steps need it | high, touches the Python API |
+| 4 (started) | Restart and adaptive time steps: variable step, rejection of a step and `AdaptiveTimeStepping` (violation of the constraints, optional comparison with two half steps) written, restart planned, see [KERNEL_RESTART_ADAPTIVE_STEPS.md](KERNEL_RESTART_ADAPTIVE_STEPS.md). They do not need the history (`SiconosMemory`) and the levels to move to the simulation, which becomes optional | medium; the optional part is high and touches the Python API |
+| 5 (design) | Formulas of the integrators as standalone functions, with `MoreauJeanOSI` as example, see [KERNEL_INTEGRATOR_FUNCTIONS.md](KERNEL_INTEGRATOR_FUNCTIONS.md) | low to medium, in stages |
 
 Step 3 does not depend on steps 1 and 2. Full purity is not a goal: nonsmooth laws and schemes
 are coupled mathematically (a Newton impact law does not mean the same thing at the position and

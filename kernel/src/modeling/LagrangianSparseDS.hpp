@@ -1238,11 +1238,8 @@ class LagrangianSparseDS : public SecondOrderDS {
    */
   void initMemory(siconos::algebra::blocks::size_type size) override;
 
-  /** push the current values of x, q and r in the stored previous values
-   *  xMemory, qMemory, rMemory,
-   *  \todo Modify the function swapIn Memory with the new Object Memory
-   */
-  void swapInMemory() override;
+  /** see DynamicalSystem::visitState */
+  void visitState(const StateVisitor& visitor) override;
 
   /** To compute the kinetic energy */
   double computeKineticEnergy();

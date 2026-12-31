@@ -296,6 +296,9 @@ class MoreauJeanOSI : public OneStepIntegrator {
    */
   virtual ~MoreauJeanOSI() noexcept = default;
 
+  /** see OneStepIntegrator::canRejectStep */
+  bool canRejectStep() const override { return true; }
+
   inline bool isWSymmetricDefinitePositive() const { return _isWSymmetricDefinitePositive; };
 
   inline void setIsWSymmetricDefinitePositive(bool b) { _isWSymmetricDefinitePositive = b; };

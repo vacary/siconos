@@ -302,10 +302,42 @@ class DynamicalSystem {
    */
   virtual void initMemory(siconos::algebra::blocks::size_type steps);
 
-  /** push the current values of x and r in memory (index 0 of memory is the
-   * last inserted vector) xMemory and rMemory,
+  /** function applied to each vector of the state and to its memory, see visitState() */
+  using StateVisitor = std::function<void(Eigen::Ref<siconos::algebra::SiconosVector>,
+                                          siconos::algebra::SiconosMemory&)>;
+
+  /** Apply a function to each vector saved at the end of a step, with its memory.
+   *
+   *  This is the only list of the state of the class: swapInMemory() and rollbackState() both
+   *  use it. A derived class with additional saved vectors calls the function of its base
+   *  class first.
+   *
+   *  \param visitor the function
    */
-  virtual void swapInMemory() = 0;
+  virtual void visitState(const StateVisitor& visitor) = 0;
+
+  /** push the current values of the state in the memories (index 0 of a memory is the
+   * last inserted vector)
+   */
+  virtual void swapInMemory();
+
+  /** Put back the state at the end of the last accepted step: copy the latest values of the
+   *  memories into the current vectors (the vectors themselves are not replaced), and update
+   *  the operators which must follow the state. The memories are not changed.
+   *
+   *  Used to reject a step, see TimeStepping::rejectStep().
+   */
+  virtual void rollbackState();
+
+  /** \return a copy of the memories (and of the other values kept from the last accepted
+   *  step), to come back to it after the following ones: see restoreMemories() */
+  virtual std::vector<siconos::algebra::SiconosMemory> copyMemories();
+
+  /** Put back the memories. The current state is not changed: call rollbackState() next.
+   *
+   *  \param copy result of copyMemories()
+   */
+  virtual void restoreMemories(const std::vector<siconos::algebra::SiconosMemory>& copy);
 
   /** call all plugged functions for the current state
    *

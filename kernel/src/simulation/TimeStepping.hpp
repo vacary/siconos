@@ -125,6 +125,25 @@ class TimeStepping : public Simulation {
    */
   bool _skip_resetLambdas{false};
 
+  /** value returned by the last one-step problem of the step (0: solved) */
+  int _solverInfo{0};
+
+  /** true if the last step was computed without Newton loop (linear model or option) */
+  bool _linearStep{false};
+
+  /** a step is computed, from the instant of index _computedStepIndex */
+  bool _stepIsComputed{false};
+  unsigned int _computedStepIndex{0};
+
+  /** the last step has been rejected: the next one starts again from the same instant */
+  bool _stepIsRejected{false};
+
+  /** \return true if a step is computed and not accepted yet */
+  bool stepIsPending() const;
+
+  /** throws an exception if the steps of this simulation cannot be rejected */
+  void checkRejectStep() const;
+
   /** Default Constructor
    */
   TimeStepping() = default;
@@ -212,6 +231,39 @@ class TimeStepping : public Simulation {
   /** run one time--step of the simulation
    */
   void computeOneStep();
+
+  /** Choose the length of the next step, and of the following ones until the next call. To be
+   *  called before computeOneStep(). The last step ends at the final time.
+   *
+   *  The time discretisation must be built with t0 and h. See
+   *  docs/devel/TIME_STEPPING_SCHEMES.md (reject a step).
+   *
+   *  \param h length of the step
+   */
+  virtual void setNextTimeStep(double h);
+
+  /** Reject the step computed by computeOneStep(), before nextStep(): the state at t_k is put
+   *  back from the memories, and the next computeOneStep() starts again from it, with another
+   *  length.
+   *
+   *  The vectors of the dynamical systems and of the interactions keep their address. The set
+   *  of interactions is not updated again (contact detection): it depends on q_k only. The
+   *  multipliers are those at the start of the step: zero, unless they are kept from step to
+   *  step (setSkipResetLambdas()).
+   *
+   *  Implemented for MoreauJeanOSI, MoreauJeanGOSI and EulerMoreauOSI, without projection and
+   *  without the option NONLINEAR_FULL; an exception otherwise.
+   *
+   *  \param h new length of the step
+   */
+  void rejectStep(double h);
+
+  /** \return true if the last step was computed with success: one-step problem solved and, for
+   *  a nonlinear model, Newton loop converged
+   */
+  bool stepSucceeded() const {
+    return _stepIsComputed && _solverInfo == 0 && (_linearStep || _isNewtonConverge);
+  }
 
   /** To known the number of steps performed by the Newton algorithm.
    *

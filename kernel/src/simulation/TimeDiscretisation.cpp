@@ -27,6 +27,14 @@ void siconos::simulation::TimeDiscretisation::setTimeFunctions() {
       mpf_add(_tk, _tk, _t0gmp);
       return mpf_get_d(_tk);
     };
+  } else if (step_is_controlled_) {
+    timeStep = [this](std::size_t k) {
+      return k < time_steps_.size() ? time_steps_[k] : default_time_step_;
+    };
+    getTk = [this](std::size_t indx) -> double {
+      if (indx < time_instants_.size()) return time_instants_[indx];
+      return anchor_time_ + default_time_step_ * static_cast<double>(indx - anchor_index_);
+    };
   } else if (step_is_constant_) {
     timeStep = [this](std::size_t = 0) { return default_time_step_; };
     getTk = [this](std::size_t indx) -> double {
@@ -75,6 +83,10 @@ siconos::simulation::TimeDiscretisation::TimeDiscretisation(const std::vector<do
 siconos::simulation::TimeDiscretisation::TimeDiscretisation(const TimeDiscretisation& td)
     : default_time_step_{td.default_time_step_},
       time_instants_{td.time_instants_},
+      time_steps_{td.time_steps_},
+      step_is_controlled_{td.step_is_controlled_},
+      anchor_index_{td.anchor_index_},
+      anchor_time_{td.anchor_time_},
       t0_{td.t0_},
       step_is_constant_{td.step_is_constant_},
       gmp_is_on_{td.gmp_is_on_} {
@@ -94,6 +106,37 @@ siconos::simulation::TimeDiscretisation::~TimeDiscretisation() noexcept {
 }
 
 // --- Other functions ---
+void siconos::simulation::TimeDiscretisation::setTimeStep(std::size_t k, double h, double T) {
+  if (gmp_is_on_ || (!step_is_constant_ && !step_is_controlled_))
+    THROW_EXCEPTION(
+        "TimeDiscretisation::setTimeStep: the discretisation must be built with t0 and h.");
+  if (!(h > 0.)) THROW_EXCEPTION("TimeDiscretisation::setTimeStep: h must be positive.");
+  if (!step_is_controlled_) {
+    anchor_time_ = t0_;
+    step_is_constant_ = false;
+    step_is_controlled_ = true;
+    setTimeFunctions();
+  }
+  // the steps before k have the previous length
+  while (time_instants_.size() < k + 1) time_instants_.push_back(getTk(time_instants_.size()));
+  while (time_steps_.size() < k) time_steps_.push_back(default_time_step_);
+  time_instants_.resize(k + 1);
+  time_steps_.resize(k);
+  const double tk = time_instants_[k];
+  if (h != default_time_step_ || anchor_index_ > k) {  // or back to a previous instant
+    default_time_step_ = h;
+    anchor_index_ = k;
+    anchor_time_ = tk;
+  }
+  double tkp1 = getTk(k + 1);
+  constexpr double eps = std::numeric_limits<double>::epsilon();
+  if (tkp1 > T + 1e-10 * h) h = T - tk;
+  // the events manager ignores the instants after T + 100 eps
+  if (tkp1 > T + 100. * eps) tkp1 = T;
+  time_instants_.push_back(tkp1);
+  time_steps_.push_back(h);
+}
+
 void siconos::simulation::TimeDiscretisation::display() const {
   if (hConst()) {
     std::cout << "====> Fixed time-step time discretisation :" << std::endl;

@@ -78,7 +78,8 @@ siconos::algebra::SiconosVector& siconos::algebra::SiconosMemory::getSiconosVect
   return *(siconos::algebra::SiconosVector*)(&this->at((_indx + 1 + index) % this->size()));
 }
 
-void siconos::algebra::SiconosMemory::swap(const siconos::algebra::SiconosVector& v) {
+void siconos::algebra::SiconosMemory::swap(
+    const Eigen::Ref<const siconos::algebra::SiconosVector>& v) {
   // Be robust to empty memory
   if (size() == 0) return;
 

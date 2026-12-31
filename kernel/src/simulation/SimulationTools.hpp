@@ -11,6 +11,7 @@ This should be used only by final user.
 */
 
 #include "AVI.hpp"
+#include "AdaptiveTimeStepping.hpp"
 #include "CohesiveFrictionContact.hpp"
 #include "CvodeOSI.hpp"
 #include "D1MinusLinearOSI.hpp"

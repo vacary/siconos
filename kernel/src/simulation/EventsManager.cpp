@@ -181,7 +181,55 @@ void siconos::simulation::EventsManager::processEvents(Simulation& sim) {
   update(sim);
 }
 
+void siconos::simulation::EventsManager::insertNextInstant() {
+  auto event = EventFactory::instance()->create(_td->getTk(_k + 1), EventType::TD);
+  event->setTimeDiscretisation(_td);
+  event->setK(_k + 1);
+  _events.push_back(event);
+}
+
+void siconos::simulation::EventsManager::setNextTimeStep(double h) {
+  if (!hasNextEvent())
+    THROW_EXCEPTION("EventsManager::setNextTimeStep: the final time is reached.");
+  for (auto& event : _events)
+    if (event->getType() != EventType::TD)
+      THROW_EXCEPTION(
+          "EventsManager::setNextTimeStep: not implemented with sensors, actuators or "
+          "nonsmooth "
+          "events.");
+  if (!(h > static_cast<double>(_GapLimit2Events) * _events[0]->getTick()))
+    THROW_EXCEPTION(
+        "EventsManager::setNextTimeStep: the step is shorter than the smallest gap between "
+        "two "
+        "events.");
+  _td->setTimeStep(_k, h, _T);
+  _events.resize(1);
+  insertNextInstant();
+}
+
+void siconos::simulation::EventsManager::returnTo(unsigned int k) {
+  if (!_td->isControlled() || k > _k)
+    THROW_EXCEPTION("EventsManager::returnTo: not a previous instant with a chosen step.");
+  _k = k;
+  auto event = EventFactory::instance()->create(_td->getTk(_k), EventType::TD);
+  event->setTimeDiscretisation(_td);
+  event->setK(_k);
+  _events.assign(1, event);
+  insertNextInstant();
+}
+
 void siconos::simulation::EventsManager::update(Simulation& sim) {
+  if (_td->isControlled()) {
+    // a single event ahead: the next instant is chosen after each step
+    _events.erase(_events.begin());
+    _k++;
+    const double h = _td->timeStep(_k);
+    if (_events.size() == 1 && _T - _td->getTk(_k) > 1e-10 * h) {
+      _td->setTimeStep(_k, h, _T);
+      insertNextInstant();
+    }
+    return;
+  }
   // delete last event, since we have processed one
   auto event0Type = _events[0]->getType();
   // reschedule a TD event if needed

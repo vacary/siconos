@@ -85,12 +85,10 @@ void siconos::mechanics::fem::SolidLinearTIDS::initMemory(
   // plasticRate_Memory_.setMemorySize(steps, dimStress_);
 }
 
-void siconos::mechanics::fem::SolidLinearTIDS::swapInMemory() {
-  LagrangianSparseDS::swapInMemory();
-  stressMemory_.swap(*stress_[0]);
-  // stressRateMemory_.swap(*stress_[1]);
-  plasticDeformationMemory_.swap(*epsilon_p_[0]);
-  // plasticRate_Memory_.swap(*epsilon_p_[1]);
+void siconos::mechanics::fem::SolidLinearTIDS::visitState(const StateVisitor& visitor) {
+  LagrangianSparseDS::visitState(visitor);
+  visitor(*stress_[0], stressMemory_);
+  visitor(*epsilon_p_[0], plasticDeformationMemory_);
 }
 
 void siconos::mechanics::fem::SolidLinearTIDS::resetAllNonSmoothParts() {

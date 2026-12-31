@@ -6,12 +6,14 @@
 // of non smooth dynamical systems.
 
 #include <pybind11/eigen.h>
+#include <pybind11/functional.h>
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/stl.h>
 
 #include <memory>
 
+#include "AdaptiveTimeStepping.hpp"
 #include "Event.hpp"
 #include "EventDriven.hpp"
 #include "EventsManager.hpp"
@@ -158,6 +160,15 @@ PYBIND11_MODULE(simulation, m) {
            py::arg("nsds"), py::arg("td"), py::arg("nb") = 0)
       .def("computeOneStep", &siconos::simulation::TimeStepping::computeOneStep)
       .def("nextStep", &siconos::simulation::TimeStepping::nextStep)
+      .def("setNextTimeStep", &siconos::simulation::TimeStepping::setNextTimeStep,
+           py::arg("h"),
+           "length of the next step and of the following ones, before computeOneStep()")
+      .def(
+          "rejectStep", &siconos::simulation::TimeStepping::rejectStep, py::arg("h"),
+          "put back the state at the beginning of the computed step, to compute it again with "
+          "the length h")
+      .def("stepSucceeded", &siconos::simulation::TimeStepping::stepSucceeded,
+           "true if the Newton loop converged and the one-step problem is solved")
       .def("insertIntegrator", &siconos::simulation::TimeStepping::insertIntegrator)
       .def("setNewtonOptions", &siconos::simulation::TimeStepping::setNewtonOptions,
            py::arg("newton_options"))
@@ -216,6 +227,69 @@ PYBIND11_MODULE(simulation, m) {
       .value("from_origin", siconos::simulation::ProjectionUpdate::from_origin,
              "q_{j+1} = a + G(q_j)^T mu_j, rhs g(q_j) + G(q_j)(a - q_j): exact projection "
              "of a (Lagrangian systems only)");
+
+  // --- adaptive time step ---
+  using siconos::simulation::AdaptiveStepOptions;
+  using siconos::simulation::AdaptiveStepStatistics;
+  using siconos::simulation::AdaptiveTimeStepping;
+  py::class_<AdaptiveStepOptions>(m, "AdaptiveStepOptions",
+                                  "parameters of AdaptiveTimeStepping")
+      .def(py::init([](double h_min, double h_max, double violation_tolerance) {
+             AdaptiveStepOptions options;
+             options.h_min = h_min;
+             options.h_max = h_max;
+             options.violation_tolerance = violation_tolerance;
+             return options;
+           }),
+           py::arg("h_min"), py::arg("h_max"), py::arg("violation_tolerance"))
+      .def_readwrite("h_min", &AdaptiveStepOptions::h_min)
+      .def_readwrite("h_max", &AdaptiveStepOptions::h_max)
+      .def_readwrite("violation_tolerance", &AdaptiveStepOptions::violation_tolerance,
+                     "largest violation of the constraints in a step (a length)")
+      .def_readwrite("decrease_factor", &AdaptiveStepOptions::decrease_factor)
+      .def_readwrite("increase_factor", &AdaptiveStepOptions::increase_factor)
+      .def_readwrite("steps_before_increase", &AdaptiveStepOptions::steps_before_increase)
+      .def_readwrite("stop_at_h_min", &AdaptiveStepOptions::stop_at_h_min,
+                     "exception (True) or step accepted (False) when h_min is rejected")
+      .def_readwrite("halving", &AdaptiveStepOptions::halving,
+                     "compare each step h with two steps h/2, to control the error in the "
+                     "smooth parts; position_tolerance is then required")
+      .def_readwrite("position_tolerance", &AdaptiveStepOptions::position_tolerance)
+      .def_readwrite("relative_tolerance", &AdaptiveStepOptions::relative_tolerance)
+      .def_readwrite("rotation_tolerance", &AdaptiveStepOptions::rotation_tolerance,
+                     "tolerance on the rotations (rad), required for the NewtonEulerDS")
+      .def_readwrite("halving_at_impacts", &AdaptiveStepOptions::halving_at_impacts)
+      .def_readwrite("safety_factor", &AdaptiveStepOptions::safety_factor);
+
+  py::class_<AdaptiveStepStatistics>(m, "AdaptiveStepStatistics")
+      .def_readonly("accepted", &AdaptiveStepStatistics::accepted)
+      .def_property_readonly("rejected", &AdaptiveStepStatistics::rejected)
+      .def_readonly("rejected_solver", &AdaptiveStepStatistics::rejected_solver)
+      .def_readonly("rejected_violation", &AdaptiveStepStatistics::rejected_violation)
+      .def_readonly("rejected_error", &AdaptiveStepStatistics::rejected_error)
+      .def_readonly("computed", &AdaptiveStepStatistics::computed)
+      .def_readonly("rejected_user", &AdaptiveStepStatistics::rejected_user)
+      .def_readonly("forced", &AdaptiveStepStatistics::forced)
+      .def_readonly("smallest_step", &AdaptiveStepStatistics::smallest_step)
+      .def_readonly("largest_step", &AdaptiveStepStatistics::largest_step)
+      .def_readonly("largest_violation", &AdaptiveStepStatistics::largest_violation);
+
+  py::class_<AdaptiveTimeStepping, siconos::simulation::TimeStepping, py::smart_holder>(
+      m, "AdaptiveTimeStepping",
+      "time-stepping which chooses its steps, from the violation of the constraints and the "
+      "failures of the solvers")
+      .def(py::init<std::shared_ptr<siconos::modeling::NonSmoothDynamicalSystem>, double,
+                    const AdaptiveStepOptions&,
+                    std::shared_ptr<siconos::integrators::OneStepIntegrator>,
+                    std::shared_ptr<siconos::nonsmooth_formulations::OneStepNSProblem>>(),
+           py::arg("nsds"), py::arg("h0"), py::arg("options"), py::arg("osi") = nullptr,
+           py::arg("osnspb") = nullptr)
+      .def("setStepCriterion", &AdaptiveTimeStepping::setStepCriterion, py::arg("criterion"),
+           "function of the simulation: the step is rejected if it returns more than 1")
+      .def("acceptedTimeStep", &AdaptiveTimeStepping::acceptedTimeStep,
+           "length of the last accepted step (the sum of the two steps h/2 with halving)")
+      .def_property_readonly("statistics", &AdaptiveTimeStepping::statistics,
+                             py::return_value_policy::copy);
 
   py::class_<siconos::simulation::TimeSteppingDirectProjection,
              siconos::simulation::TimeStepping, py::smart_holder>(

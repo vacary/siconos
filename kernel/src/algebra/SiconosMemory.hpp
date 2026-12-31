@@ -117,7 +117,7 @@ class SiconosMemory : public siconos::algebra::blocks::Vector {
    *
    *  \param v the siconos::algebra::SiconosVector we want to put in memory
    */
-  void swap(const siconos::algebra::SiconosVector& v);
+  void swap(const Eigen::Ref<const siconos::algebra::SiconosVector>& v);
 
   /** puts a siconos::algebra::SiconosVector into the memory
    *

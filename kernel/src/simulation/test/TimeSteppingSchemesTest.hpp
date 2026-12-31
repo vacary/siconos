@@ -103,6 +103,14 @@ class TimeSteppingSchemesTest : public CppUnit::TestFixture {
   CPPUNIT_TEST(variableStepEulerMoreau);
   CPPUNIT_TEST(variableStepSchatzmanPaoliThrows);
   CPPUNIT_TEST(variableStepNewMarkAlpha);
+  CPPUNIT_TEST(variableStepBouncingBall);
+  CPPUNIT_TEST(rejectedStep);
+  CPPUNIT_TEST(rejectedStepErrors);
+  CPPUNIT_TEST(adaptiveStepConstant);
+  CPPUNIT_TEST(adaptiveStepBouncingBall);
+  CPPUNIT_TEST(adaptiveStepFailures);
+  CPPUNIT_TEST(adaptiveStepHalvingRejection);
+  CPPUNIT_TEST(adaptiveStepHalving);
   // comparison with a dense linear system, or with an analytical solution
   CPPUNIT_TEST(diagonalSystemsMoreauJean);
   CPPUNIT_TEST(impactsNewMarkAlpha);
@@ -183,6 +191,14 @@ class TimeSteppingSchemesTest : public CppUnit::TestFixture {
   void variableStepEulerMoreau();
   void variableStepSchatzmanPaoliThrows();
   void variableStepNewMarkAlpha();
+  void variableStepBouncingBall();
+  void rejectedStep();
+  void rejectedStepErrors();
+  void adaptiveStepConstant();
+  void adaptiveStepBouncingBall();
+  void adaptiveStepFailures();
+  void adaptiveStepHalvingRejection();
+  void adaptiveStepHalving();
   void diagonalSystemsMoreauJean();
   void impactsNewMarkAlpha();
   void restingContactNewMarkAlpha();

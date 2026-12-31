@@ -309,11 +309,8 @@ class SolidLinearTIDS : public FiniteElementLinearTIDS {
     return plasticDeformationMemory_;
   }
 
-  /** push the current values of x, q and r in the stored previous values
-   *  xMemory, qMemory, rMemory,
-   *  \todo Modify the function swapIn Memory with the new Object Memory
-   */
-  void swapInMemory() override;
+  /** see DynamicalSystem::visitState */
+  void visitState(const StateVisitor& visitor) override;
 
   /** reset the nonsmooth parts p[level] and the plastic deformation rate, which the
    *  stress interactions fill by accumulation (one contribution per interaction) */

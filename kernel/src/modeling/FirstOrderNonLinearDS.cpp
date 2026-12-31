@@ -353,10 +353,30 @@ void siconos::modeling::FirstOrderNonLinearDS::initMemory(
     rMemory_.setMemorySize(steps, x_size_);
 }
 
+void siconos::modeling::FirstOrderNonLinearDS::visitState(const StateVisitor& visitor) {
+  visitor(*state_x_[0], xMemory_);
+  visitor(*rVector_, rMemory_);
+}
+
+std::vector<siconos::algebra::SiconosMemory>
+siconos::modeling::FirstOrderNonLinearDS::copyMemories() {
+  auto copy = DynamicalSystem::copyMemories();
+  if (fbuffer_) {
+    copy.emplace_back(1, static_cast<siconos::algebra::blocks::size_type>(fbuffer_->size()));
+    copy.back().swap(*fbuffer_);
+  }
+  return copy;
+}
+
+void siconos::modeling::FirstOrderNonLinearDS::restoreMemories(
+    const std::vector<siconos::algebra::SiconosMemory>& copy) {
+  DynamicalSystem::restoreMemories(copy);
+  if (fbuffer_) *fbuffer_ = copy.back().getSiconosVector(0);
+}
+
 void siconos::modeling::FirstOrderNonLinearDS::swapInMemory() {
   DEBUG_BEGIN("void siconos::modeling::FirstOrderNonLinearDS::swapInMemory()\n");
-  xMemory_.swap(*state_x_[0]);
-  rMemory_.swap(*rVector_);
+  DynamicalSystem::swapInMemory();
   if (hasfVector()) {
     assert(fbuffer_);
     use_fVector([&](const auto& fv) { *fbuffer_ = fv; });

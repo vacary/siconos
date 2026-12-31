@@ -820,13 +820,189 @@ Comparisons with exact solutions:
 The Newton loop of `EventDriven` with `NewMarkAlphaOSI` iterates on the residual: a wrong `W`
 slowed it down, or made it diverge, but a converged step was correct.
 
+<a id="step-choice-impacts"></a>
+
+### 6. Choice of the step with impacts
+
+The velocity jumps at an impact, and the event-capturing schemes are of order 0 there: an
+estimate of the error based on the order of the scheme cannot choose the step. The violation of
+the constraints can be measured instead. For the step `k → k+1`, with the gap `y` and the
+impulse `p`:
+
+- penetration: `max(0, −y_{k+1})`;
+- gap at the impact: `|y_k|` if `p_{k+1} > 0` (violation of `y p = 0`).
+
+Both are needed. The contact is activated on the forecast `y_k + γ h v_k ≤ 0`, so the impact may
+come too early: the gap is open, there is no penetration, and the impact is at a wrong instant.
+
+Example: ball dropped from 1 m, `e = 0.9`, `T = 3` (4 impacts), `θ = 1/2` (the flights are then
+exact). The steps whose violation is larger than `tol` are cut in two with the step before them,
+and the simulation is done again, starting from 60 equal steps:
+
+| criterion | tol | steps | maximal error on q | constant step, same number |
+|---|---|---|---|---|
+| penetration only (prototype of the scheme in Python) | 1e-3 to 1e-5 | 82 | 9.0e-2 | 0.32 |
+| both | 1e-3 | 125 | 1.5e-2 | 0.22 |
+| both | 1e-4 | 171 | 7.6e-4 | 0.11 |
+| both | 1e-5 | 209 | 6.6e-5 | 0.12 |
+
+Test: `TimeSteppingSchemesTest::variableStepBouncingBall`; example of the tutorials:
+`mechanics/BouncingBall/BouncingBallTS-VariableStep.cpp`. The discretisation is given before the
+simulation starts there, hence the repeated simulations (14 for `tol = 1e-4`). The two next
+sections avoid them.
+
+<a id="reject-step"></a>
+
+### 7. Reject a step
+
+```cpp
+simulation->setNextTimeStep(h);       // before computeOneStep(): this step and the following ones
+simulation->computeOneStep();
+while (!simulation->stepSucceeded()) {
+  simulation->rejectStep(simulation->timeStep() / 2);  // state at t_k put back
+  simulation->computeOneStep();                         // computed again, with the new length
+}
+simulation->nextStep();
+```
+
+(also in python). Between `computeOneStep()` and `nextStep()`, the dynamical systems hold the state
+at `t_{k+1}` and the memories (`SiconosMemory`) still hold `t_k`. `rejectStep` copies the memories
+into the current vectors, which keep their address: views and pointers stay valid.
+
+- **One list per class.** `DynamicalSystem::visitState` gives each vector saved at the end of a step,
+  with its memory. `swapInMemory` (save) and `rollbackState` (put back) both use it. A new class
+  with additional saved vectors extends this function only.
+- **The interactions** are put back too: `y`, `lambda`, internal variables (damage). `lambda` is then
+  zero, its value at the start of a step, unless `setSkipResetLambdas(true)`.
+- **Not computed again**: the changes of the model and the detection of the contacts. They
+  depend on `q_k`, not on the length, and a second detection could change the contact points of Bullet.
+- **Computed again**: `y_k`, `H`, the index sets, and `W` if the length changes
+  ([variable step](#variable-step)).
+- **Time.** `TimeDiscretisation::setTimeStep` replaces the constant step by a controlled one: one
+  event ahead only, and a last step cut at `T`. With an unchanged length, `t_k = t_a + (k - a) h` from
+  the step `a` of the last change, so a constant step keeps its instants bit for bit.
+
+Available with `MoreauJeanOSI`, `MoreauJeanGOSI` (FEM versions included) and `EulerMoreauOSI`. There
+is an exception, not a wrong result, for: the projection schemes, `SchatzmanPaoliOSI`,
+`MoreauJeanBilbaoOSI`, `NewMarkAlphaOSI`, `NONLINEAR_FULL`, a discretisation built from a list of
+instants or with GMP, and sensors or actuators in the simulation. The state kept by the user outside
+of the model (hooks, functions with a memory) is not put back.
+
+Tests: `TimeSteppingSchemesTest::rejectedStep` (17 systems: each step computed twice with the same
+`h` gives the same trajectory bit for bit; trial with `2h` or `h/2`: difference below 1e-13),
+`SolidLinearTIDSTest::testVonMisesTension` (plasticity), `test_bullet_body_attributes.py`.
+
+<a id="adaptive-step"></a>
+
+### 8. Adaptive step (`AdaptiveTimeStepping`)
+
+```cpp
+AdaptiveStepOptions options;
+options.h_min = 1e-9;
+options.h_max = 0.05;
+options.violation_tolerance = 1e-4;  // a length
+auto s = std::make_shared<AdaptiveTimeStepping>(nsds, h0, options, osi, osnspb);
+while (s->hasNextEvent()) { s->computeOneStep(); s->nextStep(); }
+```
+
+`computeOneStep()` rejects the step and computes it again with `h / 2` until the solvers succeed, the
+violation is below the tolerance for each contact, and the criterion of the user, if any, is
+satisfied. After 2 steps accepted at the first attempt, `h` is doubled. `h` is thus divided and
+multiplied by two, which limits the number of different `W`. When `h_min` is rejected: exception, or
+step accepted and counted (`stop_at_h_min = false`).
+
+**Violation of one step**, with `U` the normal velocity (`step_control::violation`): the largest of
+
+- `max(0, -y_{k+1}) - max(0, -y_k)`: penetration added by the step (impact too late);
+- if the contact closes (`p_{k+1} > 0`, `p_k = 0`): the gap `max(0, y_k)` (impact too early), and the
+  distance `h max(0, -U_k)`.
+
+**Why the distance.** The instant of the impact is known up to `h`. With a large step, the ball may
+reach the obstacle just at the end of the step: the gap and the penetration are small by chance,
+and the impact is wrong by `h`. Without this term, `h |U_k|` reached 20 times the tolerance at some
+impacts, and the error 9 to 29 times the tolerance (python prototype, `e = 0.9`); for `e = 1`
+nothing bounds it. With it:
+
+| ball | tol | accepted steps | rejected | maximal error on q |
+|---|---|---|---|---|
+| `e = 0.9`, `T = 3` | 1e-3 | 128 | 32 | 3.5e-3 |
+| | 1e-4 | 161 | 45 | 5.4e-4 |
+| | 1e-5 | 192 | 59 | 3.8e-5 |
+| `e = 1/2`, `T = 5`, accumulation at `t = 3` | 1e-3 | 150 | 26 | 1.8e-3 |
+| | 1e-5 | 263 | 80 | 1.4e-5 |
+| `e = 1`, `T = 3` | 1e-5 | 165 | 45 | 5.3e-5 |
+
+<a id="adaptive-halving"></a>
+
+**Smooth parts: option `halving`.** The violation says nothing about the flights between the impacts.
+With the option, each step `h` is compared with two steps `h/2` (step doubling):
+
+```cpp
+options.halving = true;              // false by default
+options.position_tolerance = 1e-4;   // required with halving
+options.relative_tolerance = 0.;
+options.rotation_tolerance = 1e-4;   // rad, required if there is a NewtonEulerDS
+```
+
+    error  = max_i |q_i(h) - q_i(h/2, h/2)| / (atol + rtol max |q_i|)     rejected if > 1
+    h_next = h min(2, max(1/2, 0.9 error^(-1/(p+1))))
+
+- *On the positions only* (`x` for the first order systems): after an impact attributed to another
+  step, the difference of the velocities does not decrease with `h`. For a `NewtonEulerDS`, the
+  difference of the orientations is the angle between them, with its own tolerance.
+- *Order*: `p = 2` if `theta = 1/2` for all the integrators, 1 otherwise.
+- *At the impacts*: the comparison is not used if a contact closes in one of the three
+  computations; the violation of each step `h/2` controls it. `halving_at_impacts = true` uses both,
+  with `p = 0`. The comparison alone does not see an impact in the last quarter of a step
+  ([plan](ADAPTIVE_TIME_STEPPING.md#trial)): keep a finite `violation_tolerance`.
+- *The two steps `h/2` are kept.* After `computeOneStep()`, `startingTime()`, `timeStep()`, the memories
+  and the multipliers are those of the second one; `acceptedTimeStep()` gives `h`. **The impulses of the
+  first step `h/2` are not in the interactions any more**: do not sum `lambda` over the steps in this
+  mode. The contacts are detected once, at the beginning of `h`; `h_min` applies to `h`.
+- *Rejection after the first step `h/2`*: the memories are then at the middle. They are copied before
+  (`NonSmoothDynamicalSystem::copyMemories`, `restoreMemories`), and `EventsManager::returnTo` puts back
+  the time.
+- *Cost*: three computed steps per attempt, for two useful ones. The iteration matrix `W` is computed
+  at each change between `h` and `h/2`, even for a linear system: two factorizations per attempt.
+
+Oscillator with a stop at its equilibrium (period 1, `e = 1/2`, `T = 5`, `theta = 1/2`, `h_max = 0.05`,
+same tolerance on the positions and the violation):
+
+| tolerance | violation only: computed steps, error | with halving: computed steps, error |
+|---|---|---|
+| 1e-3 | 241, 1.3e-2 | 530, 4.6e-3 |
+| 1e-4 | 341, 1.3e-2 | 792, 1.2e-3 |
+| 1e-5 | 442, 1.3e-2 | 1267, 3.0e-4 |
+
+Without halving the error stalls, with it the error decreases with the tolerance. The tolerance bounds the error of
+*one step*: the global error is larger (5 to 30 times here) and decreases more slowly.
+
+**Not a gain in cost here.** With the violation alone and `h_max` adjusted to get the same number of
+computed steps (python prototype), the error is 1.4 to 2.7 times *smaller* than with halving for
+`theta = 1/2`, and 1.1 to 1.7 times larger for `theta = 1`. The motion has a single time scale, so a constant `h_max`
+is close to the best choice. The option finds this step without trials; it should be more
+useful if the time scale changes during the simulation (not measured).
+
+Tests: `TimeSteppingSchemesTest::adaptiveStep*`, `kernel/python/tests/test_adaptive_time_stepping.py`.
+
+**Limits.**
+
+- Without the option `halving`, the error of the smooth parts is *not* controlled: only `h_max` bounds
+  it. The flights of the ball are exact with `theta = 1/2`, which is the favourable case.
+- The gap is the first component of `y[0]` of the interactions with a Newton impact law. The other
+  laws do not enter the criterion.
+- With many contacts, an impact in almost every step keeps `h` small: use a large
+  `violation_tolerance`, or infinity to keep the failures of the solvers only.
+- A lasting contact created again by the contact detection counts as a closing one. Not tested with
+  Bullet: the adaptive step is not recommended with a contact detection yet.
+
 <a id="newmark-alpha"></a>
 
 ## Event-driven scheme with the generalized-α integrator (`NewMarkAlphaOSI`)
 
 `EventDriven` with `NewMarkAlphaOSI` solves three nonsmooth problems, on the same `H` (contact
 matrix) but with different matrices and right-hand sides
-(`NewMarkAlphaOSI::computeFreeOutput`, `OneStepNSProblem::getOSIMatrix`):
+(`NewMarkAlphaOSI::computeFreeOutput`, `NewMarkAlphaOSI::applyInverseIterationMatrix`):
 
 | problem | when | matrix | right-hand side |
 |---|---|---|---|

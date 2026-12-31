@@ -62,6 +62,9 @@ class MoreauJeanCombinedProjectionOSI : public MoreauJeanOSI {
    */
   virtual ~MoreauJeanCombinedProjectionOSI() noexcept = default;
 
+  /** not implemented for the projection schemes */
+  bool canRejectStep() const override { return false; }
+
   // --- OTHER FUNCTIONS ---
 
   /** initialization of the work vectors and matrices (properties) related to

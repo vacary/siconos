@@ -228,6 +228,36 @@ void siconos::modeling::NonSmoothDynamicalSystem::pushInteractionsInMemory() {
   // ==> let's do it only once, by the simu.
   forEachInteraction(*_dsGraph, [](auto& inter) { inter->swapInMemory(); });
 }
+
+struct siconos::modeling::NonSmoothDynamicalSystem::Memories {
+  std::vector<std::vector<siconos::algebra::SiconosMemory>> systems;
+  std::vector<siconos::modeling::Interaction::Memories> interactions;
+};
+
+std::shared_ptr<const siconos::modeling::NonSmoothDynamicalSystem::Memories>
+siconos::modeling::NonSmoothDynamicalSystem::copyMemories() const {
+  auto copy = std::make_shared<Memories>();
+  for (auto& vi : *dynamicalSystems())
+    copy->systems.push_back(dynamicalSystems()->bundle(vi)->copyMemories());
+  forEachInteraction(*_dsGraph, [&copy](auto& inter) {
+    copy->interactions.push_back(inter->copyMemories());
+  });
+  return copy;
+}
+
+void siconos::modeling::NonSmoothDynamicalSystem::restoreMemories(const Memories& copy) {
+  std::size_t i = 0, j = 0;
+  for (auto& vi : *dynamicalSystems())
+    dynamicalSystems()->bundle(vi)->restoreMemories(copy.systems.at(i++));
+  forEachInteraction(*_dsGraph,
+                     [&](auto& inter) { inter->restoreMemories(copy.interactions.at(j++)); });
+}
+
+void siconos::modeling::NonSmoothDynamicalSystem::rollbackState() {
+  for (auto& vi : *dynamicalSystems()) dynamicalSystems()->bundle(vi)->rollbackState();
+  forEachInteraction(*_dsGraph, [](auto& inter) { inter->rollbackState(); });
+}
+
 void siconos::modeling::NonSmoothDynamicalSystem::updateDSPlugins(double time) {
   // could be better to call bind method
   for (auto& vi : *dynamicalSystems()) {

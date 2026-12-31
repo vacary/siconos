@@ -191,10 +191,17 @@ void SolidLinearTIDSTest::testVonMisesTension() {
   std::cout << "constant / variable step: max relative difference of the final stresses "
             << diff << std::endl;
   CPPUNIT_ASSERT_MESSAGE("constant and variable steps", diff <= 1e-6);
+  // rejected steps: the stress and the plastic strain are put back
+  auto rejected = vonMisesTension(true, constant, true);
+  diff = (rejected - block).lpNorm<Eigen::Infinity>() / block.lpNorm<Eigen::Infinity>();
+  std::cout << "rejected steps: max relative difference of the final stresses " << diff
+            << std::endl;
+  CPPUNIT_ASSERT_MESSAGE("rejected steps", diff <= 1e-9);
 }
 
 Eigen::VectorXd SolidLinearTIDSTest::vonMisesTension(bool column_block,
-                                                     const std::vector<double>& steps) {
+                                                     const std::vector<double>& steps,
+                                                     bool reject) {
   using namespace siconos::mechanics::fem;
   const double E = 210e3, nu = 0.3, rho = 7.8e-9, sigma_y = 210., v = 100.;
   // yield at eps = sigma_y / E = 1e-3
@@ -239,6 +246,11 @@ Eigen::VectorXd SolidLinearTIDSTest::vonMisesTension(bool column_block,
   size_t k = 0, k_yield = 0;  // last elastic step
   double max_err = 0.0, max_err_transient = 0.0, max_vm = 0.0;
   while (s->hasNextEvent()) {
+    if (reject) {
+      s->setNextTimeStep(2 * steps[k]);
+      s->computeOneStep();
+      s->rejectStep(steps[k]);
+    }
     s->computeOneStep();
     k++;
     if (tk[k] < t_yield * (1. + 1e-10)) k_yield = k;

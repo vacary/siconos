@@ -501,6 +501,25 @@ class NonSmoothDynamicalSystem {
   */
   void pushInteractionsInMemory();
 
+  /** put back the state of the dynamical systems and of the interactions, from their
+   *  memories (see TimeStepping::rejectStep())
+   */
+  void rollbackState();
+
+  /** Copy of the memories of the model, for a fixed set of dynamical systems and interactions
+   */
+  struct Memories;
+
+  /** \return a copy of the memories: the state at the beginning of the current step */
+  std::shared_ptr<const Memories> copyMemories() const;
+
+  /** Put back the memories. rollbackState() then puts back the state.
+   *
+   *  \param copy result of copyMemories(). The dynamical systems and the interactions must
+   *  not have been changed since.
+   */
+  void restoreMemories(const Memories& copy);
+
   /** update the plugins of the DS
    *
    *  \param time to be used for plugins

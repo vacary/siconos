@@ -74,6 +74,18 @@ class TimeDiscretisation {
    * nSteps+1) */
   std::vector<double> time_instants_ = {};
 
+  /** Lengths of the steps, when they are chosen during the simulation (setTimeStep()) */
+  std::vector<double> time_steps_ = {};
+
+  /** True if the steps are chosen during the simulation: time_instants_ holds the known
+   *  instants only */
+  bool step_is_controlled_{false};
+
+  /** First step computed with the current length, and its instant: t_k = anchor_time_ + (k -
+   *  anchor_index_) h, as for a constant step, without accumulation of round-off */
+  std::size_t anchor_index_{0};
+  double anchor_time_{0.};
+
   /** Origin of time*/
   double t0_{std::numeric_limits<double>::quiet_NaN()};
 
@@ -177,6 +189,21 @@ class TimeDiscretisation {
    *  \return true if the timestep is constant
    */
   inline bool hConst() const { return step_is_constant_; };
+
+  /** \return true if the steps are chosen during the simulation, see setTimeStep() */
+  inline bool isControlled() const { return step_is_controlled_; }
+
+  /** Choose the length of the step k, and of the following ones until the next call.
+   *
+   *  The steps before k are kept. The step k ends at T at the latest: it is shortened if
+   *  needed. With the length unchanged, the instants are those of the constant step, bit for
+   *  bit. Not possible for a discretisation built from a list of instants or with GMP.
+   *
+   *  \param k index of the step, from t_k to t_{k+1}
+   *  \param h length
+   *  \param T final time
+   */
+  void setTimeStep(std::size_t k, double h, double T);
 
   /** determine whether the TimeDiscretisation is using GMP
    *

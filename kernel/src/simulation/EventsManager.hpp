@@ -95,6 +95,9 @@ class EventsManager {
    */
   unsigned int insertEv(std::shared_ptr<Event> e);
 
+  /** Insert the event k+1 of a discretisation controlled during the simulation */
+  void insertNextInstant();
+
   /** Update the set of events
    *
    *  \param sim the Simulation using this EventsManager
@@ -249,6 +252,29 @@ class EventsManager {
       If the simulation is near the end (t_{k+3} >= T), it returns NaN.
    */
   double getTkp3() const;
+
+  /** \return the final time */
+  inline double finalTime() const { return _T; }
+
+  /** \return the index k of the current event in the time discretisation */
+  inline unsigned int index() const { return _k; }
+
+  /** Choose the length of the next step, and of the following ones until the next call: the
+   *  events k+1, k+2 are replaced by a single one at t_k + h (T at the latest).
+   *
+   *  The following instants are then created one by one, and the last one is T. Only events
+   *  of the time discretisation are accepted (no sensor, actuator or nonsmooth event).
+   *
+   *  \param h length of the step
+   */
+  void setNextTimeStep(double h);
+
+  /** Come back to a previous instant of the time discretisation, whose steps must have been
+   *  chosen with setNextTimeStep(). The next event is the end of the step k, as it was.
+   *
+   *  \param k index of the instant, not larger than index()
+   */
+  void returnTo(unsigned int k);
 
   /** Get current timestep
    *

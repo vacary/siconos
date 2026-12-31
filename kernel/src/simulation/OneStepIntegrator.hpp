@@ -285,6 +285,12 @@ class OneStepIntegrator : public std::enable_shared_from_this<OneStepIntegrator>
    */
   bool updateForTimeStep();
 
+  /** \return true if a step can be computed again from the memories of the dynamical systems
+   * and of the interactions, with another length: one-step scheme, without data of its own
+   * kept from step to step. See TimeStepping::rejectStep().
+   */
+  virtual bool canRejectStep() const { return false; }
+
   /** initialization of the work vectors and matrices (properties) related to
    *  one interaction on the graph and needed by the osi
    *

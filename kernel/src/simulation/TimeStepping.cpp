@@ -322,7 +322,43 @@ void siconos::simulation::TimeStepping::initializeOneStepNSProblem() {
   topology().setHasChanged(true);
 }
 
+bool siconos::simulation::TimeStepping::stepIsPending() const {
+  return _stepIsComputed && _computedStepIndex == _eventsManager->index();
+}
+
+void siconos::simulation::TimeStepping::setNextTimeStep(double h) {
+  if (stepIsPending())
+    THROW_EXCEPTION(
+        "TimeStepping::setNextTimeStep: a step is computed, call nextStep() or rejectStep() "
+        "first.");
+  _eventsManager->setNextTimeStep(h);
+}
+
+void siconos::simulation::TimeStepping::checkRejectStep() const {
+  if (_newtonOptions == TimeSteppingType::NONLINEAR_FULL)
+    THROW_EXCEPTION(
+        "TimeStepping: a step cannot be rejected with NONLINEAR_FULL (interactions updated "
+        "inside the Newton loop).");
+  for (auto& osi : *_allOSI)
+    if (!osi->canRejectStep())
+      THROW_EXCEPTION("TimeStepping: a step cannot be rejected with the integrator " +
+                      siconos::tools::enum_to_string(osi->getType()));
+}
+
+void siconos::simulation::TimeStepping::rejectStep(double h) {
+  if (!stepIsPending())
+    THROW_EXCEPTION("TimeStepping::rejectStep: no computed step to reject.");
+  checkRejectStep();
+  _eventsManager->setNextTimeStep(h);
+  nonSmoothDynamicalSystem()->rollbackState();
+  _stepIsComputed = false;
+  _stepIsRejected = true;
+}
+
 void siconos::simulation::TimeStepping::nextStep() {
+  if (_stepIsRejected)
+    THROW_EXCEPTION(
+        "TimeStepping::nextStep: the last step was rejected and not computed again.");
   DEBUG_BEGIN("void siconos::simulation::TimeStepping::nextStep()\n");
   processEvents();
   DEBUG_END("void siconos::simulation::TimeStepping::nextStep()\n");
@@ -373,9 +409,16 @@ void siconos::simulation::TimeStepping::resetLambdas() {
 
 void siconos::simulation::TimeStepping::advanceToEvent() {
   DEBUG_PRINTF("siconos::simulation::TimeStepping::advanceToEvent(). Time =%f\n", getTkp1());
-  initialize();
+  if (_stepIsRejected)
+    updateForTimeStep();  // same model and same contacts, only the length of the step changes
+  else
+    initialize();
+  _stepIsRejected = false;
+  _stepIsComputed = false;
   if (!_skip_resetLambdas) resetLambdas();
   newtonSolve(_newtonTolerance, _newtonMaxIteration);
+  _stepIsComputed = true;
+  _computedStepIndex = _eventsManager->index();
 }
 
 /*update of the nabla */
@@ -503,6 +546,8 @@ void siconos::simulation::TimeStepping::newtonSolve(double criterion, unsigned i
   _newtonNbIterations = 0;  // number of Newton iterations
   int info = 0;
   bool isLinear = nonSmoothDynamicalSystem()->isLinear();
+  _solverInfo = 0;
+  _linearStep = false;
 
   // 1 - initialize Newton Solve ;
   initializeNewtonSolve();
@@ -511,6 +556,7 @@ void siconos::simulation::TimeStepping::newtonSolve(double criterion, unsigned i
   if ((_newtonOptions == TimeSteppingType::LINEAR ||
        _newtonOptions == TimeSteppingType::LINEAR_IMPLICIT) ||
       isLinear) {
+    _linearStep = true;
     _newtonNbIterations++;
     if (_newtonOptions == TimeSteppingType::LINEAR_IMPLICIT) prepareNewtonIteration();
 
@@ -614,6 +660,7 @@ void siconos::simulation::TimeStepping::newtonSolve(double criterion, unsigned i
         "newtonOptions: " +
         siconos::tools::enum_to_string(_newtonOptions));
 
+  _solverInfo = info;
   updateState();
   if (!_skip_last_updateOutput) updateOutput();
 

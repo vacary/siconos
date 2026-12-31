@@ -244,12 +244,12 @@ class Interaction : public std::enable_shared_from_this<Interaction> {
   };
 
   /** \return the lower level for output y. */
-  inline siconos::algebra::blocks::size_type lowerLevelForOutput() {
+  inline siconos::algebra::blocks::size_type lowerLevelForOutput() const {
     return _lowerLevelForOutput;
   };
 
   /**\return the upper level for output y. */
-  inline siconos::algebra::blocks::size_type upperLevelForOutput() {
+  inline siconos::algebra::blocks::size_type upperLevelForOutput() const {
     return _upperLevelForOutput;
   };
 
@@ -270,12 +270,12 @@ class Interaction : public std::enable_shared_from_this<Interaction> {
   };
 
   /**\return the lower level for input Lambda */
-  inline siconos::algebra::blocks::size_type lowerLevelForInput() {
+  inline siconos::algebra::blocks::size_type lowerLevelForInput() const {
     return _lowerLevelForInput;
   };
 
   /**\return the upper level for input Lambda  */
-  inline siconos::algebra::blocks::size_type upperLevelForInput() {
+  inline siconos::algebra::blocks::size_type upperLevelForInput() const {
     return _upperLevelForInput;
   };
 
@@ -622,6 +622,29 @@ class Interaction : public std::enable_shared_from_this<Interaction> {
    *  methods are equivalent.
    */
   void updateLatestInMemory();
+
+  /** Copy the latest values of the memories into y, lambda and the internal variables. The
+   *  memories are not changed.
+   *
+   *  Used to reject a step, see TimeStepping::rejectStep().
+   */
+  void rollbackState();
+
+  /** Copy of the memories of an interaction */
+  struct Memories {
+    std::vector<siconos::algebra::SiconosMemory> y;
+    std::vector<siconos::algebra::SiconosMemory> lambda;
+    std::vector<siconos::algebra::SiconosVector3> internal_variables;
+  };
+
+  /** \return a copy of the memories, internal variables included */
+  Memories copyMemories() const;
+
+  /** Put back the memories. y, lambda... are not changed: call rollbackState() next.
+   *
+   *  \param copy result of copyMemories()
+   */
+  void restoreMemories(const Memories& copy);
 
   /** print the data to the screen
    */
