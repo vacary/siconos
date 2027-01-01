@@ -311,7 +311,7 @@ it, which keeps the order for a projection at the end of the step). First versio
 | H3 (**done**) | Total impulse in `lambda(1)`, tutorial, documentation | sum of the impulses = change of momentum |
 | H4 (separate) | Implicit RK (Radau IIA, orders 3 and 5) | stiff problem; order 5 of Fig. 4 of the paper |
 | H5 (**done** without contact) | Choice of h by an embedded pair, with the free functions of `step_control` | same error with fewer evaluations than a constant h |
-| H6 (separate) | Friction, `NewtonEulerDS` | to be designed |
+| H6 (separate) | Friction, `NewtonEulerDS` | design for review: [HYBRID_TIME_STEPPING_FRICTION.md](HYBRID_TIME_STEPPING_FRICTION.md) |
 
 H0 is useful alone: `MoreauJeanOSI` is of order 1 when the mass depends on q, even with theta = 1/2
 ([measure](TIME_STEPPING_SCHEMES.md#adaptive-halving)).
@@ -546,7 +546,8 @@ impacts, with an animation (`--gif`). `lambda(1)` is the impulse of each visible
   any scheme which does not locate the impact exactly.
 - **Friction**: a change between sticking and sliding is an event. A sliding velocity which vanishes, and the
   problem on the accelerations with friction, are not in Algorithm 1. The paper says that friction "may also be treated
-  without any major technical difficulties"; this was not tried.
+  without any major technical difficulties"; not implemented, see the
+  [design](HYBRID_TIME_STEPPING_FRICTION.md) and its trials.
 - **Round-off**: with p = 4, h̄ reaches it for h close to 1e-3 (times close to 1 s). A smaller h does not
   improve the result.
 - **Stiff systems** (FEM, compliant contacts): not with explicit RK. Stage H4.
