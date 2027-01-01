@@ -1059,11 +1059,8 @@ class LagrangianDS : public SecondOrderDS {
   */
   void init_lu_mass() override;
 
-  /** x = M(q)^{-1} x, with the mass at the current position (identity if no mass is set)
-   *
-   *  \param[in,out] x a vector of size dimension()
-   */
-  virtual void solveMass(Eigen::Ref<siconos::algebra::SiconosVector> x);
+  /** see SecondOrderDS::solveMass */
+  void solveMass(Eigen::Ref<siconos::algebra::SiconosVector> x) override;
 
   /** see SecondOrderDS::updateMass */
   void updateMass() override;

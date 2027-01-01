@@ -20,6 +20,8 @@
 #include "LagrangianScleronomousR.hpp"
 #include "LinearComplementarityProblem.h"
 #include "MoreauJeanOSI.hpp"
+#include "NewtonEulerDS.hpp"
+#include "NewtonEulerR.hpp"
 #include "NewtonImpactNSL.hpp"
 #include "NonSmoothDrivers.h"
 #include "NonSmoothDynamicalSystem.hpp"
@@ -27,6 +29,7 @@
 #include "NumericsSolversNamespace.h"
 #include "OneStepNSProblem.hpp"
 #include "Relation.hpp"
+#include "RotationQuaternion.hpp"
 #include "SiconosException.hpp"
 #include "TimeDiscretisation.hpp"
 #include "lcp_cst.h"
@@ -48,6 +51,67 @@ constexpr double acceleration_tolerance = 1e-10;
 /** scaling 1 / sqrt(W_ii), 1 for a row of zeros */
 SiconosVector scaling(const SiconosDenseMatrix& W) {
   return W.diagonal().unaryExpr([](double x) { return x > 0. ? 1. / std::sqrt(x) : 1.; });
+}
+
+/** Minimum of z^T S z / 2 + q^T z for z >= 0, with S symmetric positive, may be singular:
+ * active set method of Lawson and Hanson (Solving least squares problems, 1974, chapter 23).
+ * The unknowns of the active set are linearly independent, redundant contacts included.
+ *  \return z, not checked */
+SiconosVector activeSet(const SiconosDenseMatrix& S, const SiconosVector& q) {
+  const Index n = q.size();
+  SiconosVector z = SiconosVector::Zero(n);
+  std::vector<Index> set;
+  for (Index iteration = 0; iteration < 10 * n; ++iteration) {
+    // the most violated condition
+    SiconosVector w = S * z + q;
+    for (Index i : set) w(i) = 0.;
+    Index added;
+    if (w.minCoeff(&added) > -1e-10) break;
+    set.push_back(added);
+    while (!set.empty()) {
+      const SiconosVector target = S(set, set).ldlt().solve(-q(set));
+      if (!(target.minCoeff() <= 0.)) {  // true also for a NaN, refused by the caller
+        for (std::size_t i = 0; i < set.size(); ++i) z(set[i]) = target(static_cast<Index>(i));
+        break;
+      }
+      // as far as possible towards the target
+      double step = 1.;
+      for (std::size_t i = 0; i < set.size(); ++i) {
+        const double end = target(static_cast<Index>(i)), start = z(set[i]);
+        if (end <= 0.) step = std::min(step, start > 0. ? start / (start - end) : 0.);
+      }
+      std::vector<Index> kept;
+      for (std::size_t i = 0; i < set.size(); ++i) {
+        const double end = target(static_cast<Index>(i));
+        double& x = z(set[i]);
+        x += step * (end - x);
+        if (x > 1e-14)
+          kept.push_back(set[i]);
+        else
+          x = 0.;
+      }
+      set = kept;
+    }
+  }
+  return z;
+}
+
+/** the relation as a NewtonEulerR, null if it is not one */
+siconos::modeling::NewtonEulerR* newtonEuler(siconos::modeling::Interaction& inter) {
+  auto& relation = *inter.relation();
+  return relation.getType() == siconos::modeling::RelationType::NewtonEuler
+             ? static_cast<siconos::modeling::NewtonEulerR*>(&relation)
+             : nullptr;
+}
+
+/** rate = T(q) v, for one solid */
+void solidRate(const Eigen::Ref<const siconos::algebra::SiconosVector7>& q,
+               const Eigen::Ref<const siconos::algebra::SiconosVector6>& v,
+               Eigen::Ref<SiconosVector> rate) {
+  siconos::algebra::SiconosMatrix76 T = siconos::algebra::SiconosMatrix76::Zero();
+  siconos::modeling::newton_euler::computeT(q, T);
+  rate.head<3>() = v.head<3>();
+  rate.tail<4>().noalias() = T.block<4, 3>(3, 3) * v.tail<3>();
 }
 
 }  // namespace
@@ -136,9 +200,15 @@ SiconosVector siconos::simulation::hybrid::solveComplementarity(const SiconosDen
   problem.q = q.data();
   SiconosVector z = SiconosVector::Zero(n), w = z;
   const int info = linearComplementarity_driver(&problem, z.data(), w.data(), solver.get());
-  w = S * z + q;
-  if (info != 0 || !(z.minCoeff() >= -1e-9) || !(w.minCoeff() >= -1e-9) ||
-      !(z.cwiseMin(w).maxCoeff() <= 1e-9))
+  auto solved = [&] {
+    w = S * z + q;
+    return z.minCoeff() >= -1e-9 && w.minCoeff() >= -1e-9 && z.cwiseMin(w).maxCoeff() <= 1e-9;
+  };
+  // Lemke's method may fail with redundant contacts which play the same role, as the four
+  // corners of a cube on the ground
+  if (info == 0 && solved()) return size * d.cwiseProduct(z);
+  z = activeSet(S, q);
+  if (!solved())
     THROW_EXCEPTION(
         "hybrid::solveComplementarity: the problem on the accelerations of the contacts is "
         "not solved.");
@@ -216,28 +286,45 @@ void siconos::simulation::HybridTimeStepping::updateSystems() {
       const auto& law = *inter->nonSmoothLaw();
       const auto type = inter->relation()->getSubType();
       if (typeid(law) != typeid(siconos::modeling::NewtonImpactNSL) ||
-          (type != siconos::modeling::RelationSubType::ScleronomousR &&
+          (!newtonEuler(*inter) && type != siconos::modeling::RelationSubType::ScleronomousR &&
            type != siconos::modeling::RelationSubType::LinearTIR))
         THROW_EXCEPTION(
             "HybridTimeStepping: implemented for unilateral contacts without friction "
-            "(NewtonImpactNSL with LagrangianScleronomousR or LagrangianLinearTIR) only.");
+            "(NewtonImpactNSL with LagrangianScleronomousR, LagrangianLinearTIR or "
+            "NewtonEulerR) only.");
       contacts_.push_back(inter);
     }
   }
 
   systems_.clear();
-  siconos::algebra::Index size = 0;
+  coordinates_ = {};
+  Index q_size = 0, v_size = 0;
   auto& graph = *nsds->dynamicalSystems();
   for (auto& vi : graph) {
-    auto ds = std::dynamic_pointer_cast<siconos::modeling::LagrangianDS>(graph.bundle(vi));
-    if (!ds) THROW_EXCEPTION("HybridTimeStepping: implemented for LagrangianDS only.");
+    auto ds = std::dynamic_pointer_cast<siconos::modeling::SecondOrderDS>(graph.bundle(vi));
+    auto* solid = dynamic_cast<siconos::modeling::NewtonEulerDS*>(ds.get());
+    if (!solid && !std::dynamic_pointer_cast<siconos::modeling::LagrangianDS>(ds))
+      THROW_EXCEPTION(
+          "HybridTimeStepping: implemented for LagrangianDS and NewtonEulerDS only.");
     if (ds->boundaryConditions())
       THROW_EXCEPTION("HybridTimeStepping: boundary conditions are not implemented.");
-    systems_.push_back(ds);
-    size += ds->dimension();
+    const auto& x = systems_.emplace_back(System{
+        ds, solid, q_size, static_cast<Index>(ds->q_read().size()), v_size, ds->dimension()});
+    q_size += x.q_size;
+    v_size += x.v_size;
+    if (solid && !coordinates_.rate) {
+      coordinates_.rate = [this](const SiconosVector& q, const SiconosVector& v,
+                                 Eigen::Ref<SiconosVector> rate) {
+        rate = positionRate(q, v);
+      };
+      coordinates_.normalize = [this](SiconosVector& q) {
+        for (const auto& y : systems_)
+          if (y.solid) siconos::geometry::normalizeQuaternion(q.segment<7>(y.q));
+      };
+    }
   }
-  q_.resize(size);
-  v_.resize(size);
+  q_.resize(q_size);
+  v_.resize(v_size);
 
   // columns of the contact matrices, and closed contacts which still exist
   columns_.clear();
@@ -248,11 +335,8 @@ void siconos::simulation::HybridTimeStepping::updateSystems() {
   }
   auto columns = [&](const std::shared_ptr<siconos::modeling::DynamicalSystem>& system,
                      Index local) {
-    Index first = 0;
-    for (auto& ds : systems_) {
-      if (ds == system) return Columns{local, first, ds->dimension()};
-      first += ds->dimension();
-    }
+    for (const auto& x : systems_)
+      if (x.ds == system) return Columns{local, x.v, x.v_size};
     THROW_EXCEPTION("HybridTimeStepping: contact with a system out of the model.");
   };
   auto indexSet0 = topology().indexSet0();
@@ -274,13 +358,38 @@ void siconos::simulation::HybridTimeStepping::updateSystems() {
 
 void siconos::simulation::HybridTimeStepping::setState(const SiconosVector& q,
                                                        const SiconosVector& v) {
-  siconos::algebra::Index first = 0;
-  for (auto& ds : systems_) {
-    const auto n = ds->dimension();
-    *ds->q() = q.segment(first, n);
-    *ds->velocity() = v.segment(first, n);
-    first += n;
+  for (auto& x : systems_) {
+    *x.ds->q() = q.segment(x.q, x.q_size);
+    *x.ds->velocity() = v.segment(x.v, x.v_size);
   }
+}
+
+SiconosVector siconos::simulation::HybridTimeStepping::positionRate(
+    const SiconosVector& q, const SiconosVector& v) const {
+  if (!coordinates_.rate) return v;
+  SiconosVector rate(q.size());
+  for (const auto& x : systems_)
+    if (x.solid)
+      solidRate(q.segment<7>(x.q), v.segment<6>(x.v), rate.segment(x.q, x.q_size));
+    else
+      rate.segment(x.q, x.q_size) = v.segment(x.v, x.v_size);
+  return rate;
+}
+
+SiconosVector siconos::simulation::HybridTimeStepping::displaced(
+    const SiconosVector& q, const SiconosVector& d) const {
+  SiconosVector result = q + positionRate(q, d);
+  if (coordinates_.normalize) coordinates_.normalize(result);
+  return result;
+}
+
+void siconos::simulation::HybridTimeStepping::updateContact(
+    double t, siconos::modeling::Interaction& inter) {
+  if (auto* relation = newtonEuler(inter)) {
+    inter.computeOutput(t, 0);  // contact points and normal
+    relation->computeJach(t, inter);
+  }
+  inter.computeOutput(t, 1);  // updates the matrix of the Lagrangian relations
 }
 
 void siconos::simulation::HybridTimeStepping::computeFreeAcceleration(
@@ -288,13 +397,11 @@ void siconos::simulation::HybridTimeStepping::computeFreeAcceleration(
   // the forces of a system may depend on the others: all the states first
   setState(q, v);
   a.setZero();
-  siconos::algebra::Index first = 0;
-  for (auto& ds : systems_) {
-    auto acceleration = a.segment(first, ds->dimension());
-    ds->computeForces(ds->velocity_read(), ds->q_read(), t);
-    ds->addForces(1., acceleration);
-    ds->solveMass(acceleration);
-    first += ds->dimension();
+  for (auto& x : systems_) {
+    auto acceleration = a.segment(x.v, x.v_size);
+    x.ds->computeForces(x.ds->velocity_read(), x.ds->q_read(), t);
+    x.ds->addForces(1., acceleration);
+    x.ds->solveMass(acceleration);
   }
   statistics_.evaluations++;
 }
@@ -304,25 +411,27 @@ siconos::simulation::HybridTimeStepping::contactMatrices(double t,
                                                          const std::vector<Index>& set) {
   const auto n = static_cast<Index>(set.size());
   ContactMatrices m;
-  m.G = SiconosDenseMatrix::Zero(n, q_.size());
+  m.G = SiconosDenseMatrix::Zero(n, v_.size());
   for (Index i = 0; i < n; ++i) {
     const auto c = static_cast<std::size_t>(set[static_cast<std::size_t>(i)]);
     auto& inter = *contacts_[c];
-    inter.computeOutput(t, 1);  // updates the matrix
-    const auto H = std::static_pointer_cast<siconos::modeling::LagrangianR>(inter.relation())
-                       ->contactMatrix();
-    for (const auto& x : columns_[c])
-      m.G.row(i).segment(x.global, x.size) = H.row(0).segment(x.local, x.size);
+    updateContact(t, inter);
+    auto copy = [&](const auto& H) {
+      for (const auto& x : columns_[c])
+        m.G.row(i).segment(x.global, x.size) = H.row(0).segment(x.local, x.size);
+    };
+    if (auto* relation = newtonEuler(inter))
+      copy(relation->contactMatrix());
+    else
+      copy(std::static_pointer_cast<siconos::modeling::LagrangianR>(inter.relation())
+               ->contactMatrix());
   }
   m.MiG = m.G.transpose();
-  Index first = 0;
-  for (auto& ds : systems_) {
+  for (auto& system : systems_)
     for (Index i = 0; i < n; ++i) {
-      auto x = m.MiG.col(i).segment(first, ds->dimension());
-      if (!x.isZero(0.)) ds->solveMass(x);
+      auto x = m.MiG.col(i).segment(system.v, system.v_size);
+      if (!x.isZero(0.)) system.ds->solveMass(x);
     }
-    first += ds->dimension();
-  }
   m.W = m.G * m.MiG;
   return m;
 }
@@ -334,6 +443,10 @@ SiconosVector siconos::simulation::HybridTimeStepping::contactMatrixDotV(
   std::vector<Index> differentiated;  // positions in the result
   for (std::size_t i = 0; i < set.size(); ++i) {
     auto& inter = *contacts_[static_cast<std::size_t>(set[i])];
+    if (newtonEuler(inter)) {
+      differentiated.push_back(static_cast<Index>(i));
+      continue;
+    }
     auto relation = std::dynamic_pointer_cast<siconos::modeling::LagrangianScleronomousR>(
         inter.relation());
     if (!relation) continue;  // linear
@@ -347,10 +460,10 @@ SiconosVector siconos::simulation::HybridTimeStepping::contactMatrixDotV(
     const double s = difference_;
     for (const auto& [shift, weight] :
          {std::pair{-2., 1.}, std::pair{-1., -8.}, std::pair{1., 8.}, std::pair{2., -1.}}) {
-      setState(q + shift * s * v, v);
+      setState(displaced(q, shift * s * v), v);
       for (Index i : differentiated) {
         auto& inter = *contacts_[static_cast<std::size_t>(set[static_cast<std::size_t>(i)])];
-        inter.computeOutput(t, 1);
+        updateContact(t, inter);
         result(i) += weight * (*inter.y(1))(0) / (12. * s);
       }
     }
@@ -399,7 +512,7 @@ SiconosVector siconos::simulation::HybridTimeStepping::project(double t) {
     if (!(largest > 0.) || largest > 0.5 * previous) break;
     previous = largest;
     const auto m = contactMatrices(t, closed_);
-    q_ += m.MiG * hybrid::solveClosed(m.W, g);
+    q_ = displaced(q_, m.MiG * hybrid::solveClosed(m.W, g));
   }
   setState(q_, v_);
   const auto m = contactMatrices(t, closed_);
@@ -412,7 +525,7 @@ void siconos::simulation::HybridTimeStepping::chooseClosedContacts(
     double t, double h, const SiconosVector& speeds) {
   closed_.clear();
   closed_next_.clear();
-  SiconosVector a(q_.size());
+  SiconosVector a(v_.size());
   computeFreeAcceleration(t, q_, v_, a);
   std::vector<Index> all(contacts_.size());
   for (std::size_t i = 0; i < all.size(); ++i) all[i] = static_cast<Index>(i);
@@ -476,11 +589,9 @@ void siconos::simulation::HybridTimeStepping::setNextTimeStep(double h) {
 }
 
 void siconos::simulation::HybridTimeStepping::loadInitialState() {
-  siconos::algebra::Index first = 0;
-  for (auto& ds : systems_) {
-    q_.segment(first, ds->dimension()) = ds->qMemory().getSiconosVector(0);
-    v_.segment(first, ds->dimension()) = ds->velocityMemory().getSiconosVector(0);
-    first += ds->dimension();
+  for (auto& x : systems_) {
+    q_.segment(x.q, x.q_size) = x.ds->qMemory().getSiconosVector(0);
+    v_.segment(x.v, x.v_size) = x.ds->velocityMemory().getSiconosVector(0);
   }
 }
 
@@ -493,7 +604,7 @@ void siconos::simulation::HybridTimeStepping::computeRungeKuttaStep(double h,
       table_,
       [this](double t, const SiconosVector& q, const SiconosVector& v,
              Eigen::Ref<SiconosVector> a) { computeAcceleration(t, q, v, a); },
-      startingTime(), h, q_, v_, work_, first_stage_known);
+      startingTime(), h, q_, v_, work_, first_stage_known, coordinates_);
   statistics_.runge_kutta_steps++;
 }
 
@@ -600,23 +711,33 @@ bool siconos::simulation::HybridTimeStepping::locateEvent(double& h, double crit
   const SiconosVector reference = start.cwiseMin(0.);
   std::vector<bool> is_open(contacts_.size(), true);
   for (Index i : closed_) is_open[static_cast<std::size_t>(i)] = false;
+  std::size_t lowest = 0;
   auto smallest_gap = [&](const SiconosVector& g) {
     double value = std::numeric_limits<double>::infinity();
     for (std::size_t i = 0; i < is_open.size(); ++i) {
       if (!is_open[i]) continue;
       const auto k = static_cast<Index>(i);
       if (std::isnan(g(k))) THROW_EXCEPTION("HybridTimeStepping: a gap is NaN.");
-      value = std::min(value, g(k) - reference(k));
+      if (g(k) - reference(k) < value) {
+        value = g(k) - reference(k);
+        lowest = i;
+      }
     }
     return value;
   };
   // event function: gaps of the open contacts, reactions of the closed ones
-  SiconosVector unused(q_.size());
+  SiconosVector unused(v_.size());
+  closing_ = nullptr;
   auto smallest = [&](double s, const SiconosVector& q, const SiconosVector& v) {
-    const double value = smallest_gap(gaps(t + s, q, v));
-    if (closed_.empty()) return value;
-    computeAcceleration(t + s, q, v, unused);
-    return std::min(value, stage_margins_.back());
+    const double gap = smallest_gap(gaps(t + s, q, v));
+    double value = gap;
+    if (!closed_.empty()) {
+      computeAcceleration(t + s, q, v, unused);
+      value = std::min(value, stage_margins_.back());
+    }
+    // the last negative value is the one of the upper end of the interval
+    if (value < 0.) closing_ = value == gap ? contacts_[lowest] : nullptr;
+    return value;
   };
   // true value after a duration s, and the state before the impact
   SiconosVector q_before = q_start, v_before = v_start;
@@ -636,6 +757,8 @@ bool siconos::simulation::HybridTimeStepping::locateEvent(double& h, double crit
   // 1 - an interval with a change of sign. Inside the step, cubic interpolation of the
   // positions and reactions at the stages (cheap), then check with the Runge-Kutta method if
   // one is negative
+  const SiconosVector rate_start = positionRate(q_start, v_start),
+                      rate_end = positionRate(q_end, v_end);
   std::vector<double> suspects;
   for (std::size_t i = 1; i < stage_margins_.size(); ++i) {
     const double c = table_.c(static_cast<Index>(i));
@@ -643,8 +766,9 @@ bool siconos::simulation::HybridTimeStepping::locateEvent(double& h, double crit
   }
   for (int i = 1; i < samples; ++i) {
     const double r = static_cast<double>(i) / samples, m = 1. - r;
-    const SiconosVector q = m * m * (1. + 2. * r) * q_start + r * r * (3. - 2. * r) * q_end +
-                            r * m * H * (m * v_start - r * v_end);
+    SiconosVector q = m * m * (1. + 2. * r) * q_start + r * r * (3. - 2. * r) * q_end +
+                      r * m * H * (m * rate_start - r * rate_end);
+    if (coordinates_.normalize) coordinates_.normalize(q);
     if (smallest_gap(gaps(t + r * H, q, v_start)) < 0.) suspects.push_back(r);
   }
   std::sort(suspects.begin(), suspects.end());
@@ -697,7 +821,15 @@ bool siconos::simulation::HybridTimeStepping::locateEvent(double& h, double crit
 
 void siconos::simulation::HybridTimeStepping::finishState() {
   setState(q_, v_);
-  for (auto& ds : systems_) ds->computeForces(ds->velocity_read(), ds->q_read(), nextTime());
+  for (auto& x : systems_) {
+    x.ds->computeForces(x.ds->velocity_read(), x.ds->q_read(), nextTime());
+    if (x.solid) {
+      x.solid->computeT(x.solid->q_read());
+      *x.solid->dotq() = x.solid->T() * x.solid->twist_read();
+    }
+  }
+  for (auto& inter : contacts_)
+    if (newtonEuler(*inter)) updateContact(nextTime(), *inter);
   if (!contacts_.empty()) moreau_->updateOutput(nextTime());
 }
 
@@ -710,7 +842,7 @@ void siconos::simulation::HybridTimeStepping::finishSmoothStep() {
     impulses += project(nextTime());
   }
   finishState();
-  for (auto& ds : systems_) ds->resetAllNonSmoothParts();
+  for (auto& x : systems_) x.ds->resetAllNonSmoothParts();
   for (auto& inter : contacts_) inter->resetAllLambda();
   for (std::size_t i = 0; i < closed_.size(); ++i) {
     auto& inter = *contacts_[static_cast<std::size_t>(closed_[i])];
@@ -740,16 +872,22 @@ void siconos::simulation::HybridTimeStepping::computeCriticalInterval(double h) 
   double largest = 0.;
   loadInitialState();
   const SiconosVector now = gaps(startingTime(), q_, v_);
-  moreau_->updateOutput(startingTime(), 1);
   SiconosVector speeds(now.size());
-  for (Index i = 0; i < now.size(); ++i)
-    speeds(i) = (*contacts_[static_cast<std::size_t>(i)]->y(1))(0);
+  for (Index i = 0; i < now.size(); ++i) {
+    auto& inter = *contacts_[static_cast<std::size_t>(i)];
+    updateContact(startingTime(), inter);
+    speeds(i) = (*inter.y(1))(0);
+  }
   computeRungeKuttaStep(h, false);
   const SiconosVector end = gaps(startingTime() + h, q_, v_);
   for (Index i = 0; i < now.size(); ++i)
-    if (end(i) <= 0.) largest = std::max(largest, now(i));
+    if (end(i) <= 0. || contacts_[static_cast<std::size_t>(i)] == closing_)
+      largest = std::max(largest, now(i));
   for (Index i : closed_) largest = std::max(largest, now(i) + h * std::max(0., speeds(i)));
   nonSmoothDynamicalSystem()->rollbackState();
+  // the location has also modified the matrices of these relations
+  for (auto& inter : contacts_)
+    if (newtonEuler(*inter)) updateContact(startingTime(), *inter);
   const double threshold = moreau_->constraintActivationThreshold();
   moreau_->setConstraintActivationThreshold(std::max(threshold, largest));
   try {
@@ -770,12 +908,12 @@ void siconos::simulation::HybridTimeStepping::computeCriticalInterval(double h) 
 
   // closed contacts after the interval
   closed_.clear();
-  Index first = 0;
-  for (auto& ds : systems_) {
-    q_.segment(first, ds->dimension()) = ds->q_read();
-    v_.segment(first, ds->dimension()) = ds->velocity_read();
-    first += ds->dimension();
+  for (auto& x : systems_) {
+    q_.segment(x.q, x.q_size) = x.ds->q_read();
+    v_.segment(x.v, x.v_size) = x.ds->velocity_read();
   }
+  // the next Runge-Kutta step starts from a quaternion of norm 1
+  if (coordinates_.normalize) coordinates_.normalize(q_);
   // The projection may put other contacts at rest on their constraints, which are then closed
   // too (third support of a beam): the choice is made again as long as it adds contacts
   std::size_t previous;
@@ -789,7 +927,7 @@ void siconos::simulation::HybridTimeStepping::computeCriticalInterval(double h) 
           impulses(static_cast<Index>(i));
   } while (closed_.size() > previous);
   finishState();
-  for (auto& ds : systems_) ds->resetAllNonSmoothParts();
+  for (auto& x : systems_) x.ds->resetAllNonSmoothParts();
   for (auto& inter : contacts_) inter->computeInput(nextTime(), 1);
   is_critical_ = true;
   statistics_.critical_intervals++;

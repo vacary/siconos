@@ -1,7 +1,8 @@
 # Kernel: `HybridTimeStepping` with friction and `NewtonEulerDS`
 
-**Status**: design note of 2027-01-01 for stage H6 of [HYBRID_TIME_STEPPING.md](HYBRID_TIME_STEPPING.md), **for review: nothing is
-implemented**. The measurements come from Python prototypes, not from the kernel. Names of new classes and functions are proposals.
+**Status**: design note of 2027-01-01 for stage H6 of [HYBRID_TIME_STEPPING.md](HYBRID_TIME_STEPPING.md). Stage H6a
+(`NewtonEulerDS` without friction) is implemented: [result](#h6a). **The rest is a plan.** The measurements come from Python prototypes,
+not from the kernel, except in the section on H6a. Names of new classes and functions are proposals.
 
 Contents:
 
@@ -12,6 +13,7 @@ Contents:
 - [Systems with a quaternion](#quaternion)
 - [Changes in the kernel](#kernel)
 - [Stages](#stages)
+- [Stage H6a: result](#h6a)
 - [Not tried, limits](#limits)
 - [Decisions to take](#decisions)
 
@@ -258,13 +260,79 @@ and disappear: the gap is not a smooth function of q, and a high order has no me
 
 | Stage | Content | Accepted when |
 |---|---|---|
-| H6a | `NewtonEulerDS`, smooth motion and contacts without friction | free rotation: orders 2 and 4; bouncing and resting solid; the Lagrangian results are unchanged **bit for bit** |
+| H6a (**done**) | `NewtonEulerDS`, smooth motion and contacts without friction | free rotation: orders 2 and 4; bouncing and resting solid; the Lagrangian results are unchanged **bit for bit** |
 | H6b | friction in 2D, redundant contacts included | trials of this note found again; comparison with `TimeStepping` and a very small step |
 | H6c | tutorial in 2D: falling block with friction | orders, balance of the impulses |
 | H6d | friction in 3D, contacts not redundant | ball: exact solution; point in 3D; contact with a wall |
 | H6e (separate) | 3D with redundant contacts | to be designed |
 
 H6a and H6b are independent and useful alone. H6d is worth starting only if 3D with a high order is really needed: see decision 2.
+
+<a name="h6a"></a>
+## Stage H6a: result
+
+`HybridTimeStepping` accepts `NewtonEulerDS`, alone or with `LagrangianDS`, and `NewtonImpactNSL` with any relation derived from
+`NewtonEulerR`. Explicit RK, constant step unless stated. Tests: `hybridSmoothOrder` and `hybridSolids`.
+
+**What was done**
+
+- `runge_kutta::Coordinates`: derivative of q and normalization, given to `explicitStep()`. Empty without solids. All the results of the
+  previous tests, with `LagrangianDS`, are the same **to the last digit** (17 digits compared).
+- `SecondOrderDS::solveMass()`, written for `NewtonEulerDS`. Not available for `LagrangianSparseDS` (exception).
+- The relations of `NewtonEulerDS` compute the contact points in `computeh()`, and do not update their matrix in `computeOutput()`:
+  `updateContact()` does both, in the right order.
+- `G' v`: always by a difference along the motion. The function given by `setComputeConstraintJacobianDotFunction()` is not used.
+
+**Smooth motion** (largest error on q and v at t = 1): rotation around an unstable axis at 5 rad/s, with a mass attracted by the solid.
+
+| h | order 2 | RK4 |
+|---|---|---|
+| 0.02 | 1.4e-3 | 1.7e-7 |
+| 0.01 | 3.5e-4 (2.0) | 1.1e-8 (4.0) |
+| 0.005 | 8.6e-5 (2.0) | 6.7e-10 (4.0) |
+
+Dormand-Prince, h = 0.05 to 0.0125: 2.5e-8 to 2.9e-11, order 4.9.
+
+**Block of H2, written with a quaternion** instead of an angle. The reference is the Lagrangian block, with Dormand-Prince: this compares two
+different models of the same motion. Same closed contacts and openings.
+
+| real inertia, h | order 2 | RK4 | large inertia, h | order 2 | RK4 |
+|---|---|---|---|---|---|
+| 0.0025 | 6.8e-5 | 1.3e-8 | 0.02 | 5.4e-5 | 8.6e-9 |
+| 0.00125 | 2.2e-5 (1.6) | 1.3e-9 (3.3) | 0.01 | 1.7e-5 (1.7) | 3.3e-10 (4.7) |
+| 0.000625 | 5.9e-6 (1.9) | 8.8e-11 (3.9) | 0.005 | 4.5e-6 (1.9) | 2.9e-11 (3.5) |
+
+With Dormand-Prince, the difference goes down to 1e-13. **The flights are no longer exact**, unlike with an angle. With the real inertia, the block
+turns at 47 rad/s between two impacts: for h > 0.0025, the error does not decrease regularly, and h must be chosen from the speed of rotation.
+
+**In 3D** (T = 1; reference: same scheme with Dormand-Prince, h = 0.00125):
+
+| h | cube, order 2 | cube, RK4 | h | stack, order 2 | stack, RK4 |
+|---|---|---|---|---|---|
+| 0.005 | 9.0e-3 | 3.1e-7 | 0.01 | 1.1e-4 | 8.9e-9 |
+| 0.0025 | 4.1e-3 (1.1) | 1.6e-8 (4.3) | 0.005 | 2.1e-5 (2.4) | 4.5e-10 (4.3) |
+| 0.00125 | 3.2e-4 (3.7) | 7.9e-10 (4.3) | 0.0025 | 3.1e-6 (2.8) | 5.9e-11 (2.9) |
+
+- *Cube*: three different inertias, 23 rad/s, ends on four corners (redundant contacts). The sum of the impulses balances the weight.
+- *Stack*: a box falls on another one, which lies on the ground; six contacts closed together.
+
+**Two problems found with the solids, and corrected for all the systems**
+
+1. *Cube on four corners*: the method of Lemke fails on the problem on the accelerations, whose solution is simply 1/4 of the weight on each corner,
+   because the four contacts are equivalent up to the round-off errors. `solveComplementarity()` then uses an active set method (Lawson and Hanson,
+   non-negative least squares).
+2. *Very short critical intervals*: a contact which closes slowly (1e-5 m/s during 2e-14 s) moves by less than the round-off error of its position. Its
+   gap did not become negative, it was not in the one-step problem, and the same event was found again. For the stack, the number of intervals was 174,
+   504, then more than 1000 (exception) when h was divided by 2; it is now 171, 268, 332. The contact found by the location is always in the problem.
+
+Also corrected: `NewtonEulerDS::init_lu_mass()` kept the old factorization after `setInertia()` or `setScalarMass()`.
+
+**Limits**
+
+- *Solver of the critical intervals*: with redundant contacts, its matrix is singular. `LCP` with Lemke failed on the cube (exception);
+  `SICONOS_LCP_PGS` works. Without redundant contacts (stack), both give the same intervals.
+- *Gap*: a smooth function of q. The contact points may move on the bodies, but contact detection is refused.
+- *Refused, with an exception*: friction, joints, boundary conditions. *Not tried*: relations of the mechanics component.
 
 <a name="limits"></a>
 ## Not tried, limits

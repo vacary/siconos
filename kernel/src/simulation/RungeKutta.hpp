@@ -74,14 +74,30 @@ using Acceleration = std::function<void(double, const siconos::algebra::SiconosV
                                         const siconos::algebra::SiconosVector&,
                                         Eigen::Ref<siconos::algebra::SiconosVector>)>;
 
+/** Systems whose positions are not the integrals of the velocities, for example a quaternion
+ * and an angular velocity: \f$ \dot q = T(q) v \f$. Both functions are empty if
+ *  \f$ \dot q = v \f$. */
+struct Coordinates {
+  /** function (q, v, rate) which computes the derivative of q, of the size of q */
+  std::function<void(const siconos::algebra::SiconosVector&,
+                     const siconos::algebra::SiconosVector&,
+                     Eigen::Ref<siconos::algebra::SiconosVector>)>
+      rate{};
+  /** puts q exactly on its manifold (quaternion of norm 1), at each stage and at the end of
+   * the step. The correction is of the order of the local error. */
+  std::function<void(siconos::algebra::SiconosVector&)> normalize{};
+};
+
 /** Vectors of the stages, kept from step to step to avoid allocations */
 struct Workspace {
   siconos::algebra::SiconosVector q{}, v{};
-  std::vector<siconos::algebra::SiconosVector> stage_velocities{};
+  /** derivatives of q: the velocities if \f$ \dot q = v \f$ */
+  std::vector<siconos::algebra::SiconosVector> stage_rates{};
   std::vector<siconos::algebra::SiconosVector> stage_accelerations{};
 };
 
-/** One step of an explicit method for \f$ \dot q = v,\ \dot v = a(t, q, v) \f$
+/** One step of an explicit method for \f$ \dot q = v,\ \dot v = a(t, q, v) \f$, or for
+ *  \f$ \dot q = T(q) v \f$ with Coordinates
  *
  *  \param table coefficients, see checkExplicit()
  *  \param acceleration the function a
@@ -92,11 +108,12 @@ struct Workspace {
  *  \param work vectors of the stages, resized if needed
  *  \param first_stage_known the first stage is already in work: same t, q and v as for the
  * last call, only h changes (rejected step)
+ *  \param coordinates derivative of q, if it is not v
  */
 void explicitStep(const ButcherTable& table, const Acceleration& acceleration, double t,
                   double h, siconos::algebra::SiconosVector& q,
                   siconos::algebra::SiconosVector& v, Workspace& work,
-                  bool first_stage_known = false);
+                  bool first_stage_known = false, const Coordinates& coordinates = {});
 
 /** Estimate of the error of the last explicitStep(): difference between the results of the two
  *  methods of the table, \f$ h \sum_i (b_i - \hat b_i) k_i \f$.

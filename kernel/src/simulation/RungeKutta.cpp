@@ -111,9 +111,9 @@ void checkExplicit(const ButcherTable& table) {
 
 void explicitStep(const ButcherTable& table, const Acceleration& acceleration, double t,
                   double h, SiconosVector& q, SiconosVector& v, Workspace& work,
-                  bool first_stage_known) {
+                  bool first_stage_known, const Coordinates& coordinates) {
   const auto s = static_cast<std::size_t>(table.b.size());
-  work.stage_velocities.resize(s);
+  work.stage_rates.resize(s);
   work.stage_accelerations.resize(s);
   for (std::size_t i = first_stage_known ? 1 : 0; i < s; ++i) {
     const auto row = static_cast<siconos::algebra::Index>(i);
@@ -122,19 +122,25 @@ void explicitStep(const ButcherTable& table, const Acceleration& acceleration, d
     for (std::size_t j = 0; j < i; ++j) {
       const double a = table.a(row, static_cast<siconos::algebra::Index>(j));
       if (a == 0.) continue;
-      work.q += h * a * work.stage_velocities[j];
+      work.q += h * a * work.stage_rates[j];
       work.v += h * a * work.stage_accelerations[j];
     }
-    work.stage_velocities[i] = work.v;
+    if (coordinates.normalize) coordinates.normalize(work.q);
+    if (coordinates.rate) {
+      work.stage_rates[i].resize(q.size());
+      coordinates.rate(work.q, work.v, work.stage_rates[i]);
+    } else
+      work.stage_rates[i] = work.v;
     work.stage_accelerations[i].resize(v.size());
     acceleration(t + table.c(row) * h, work.q, work.v, work.stage_accelerations[i]);
   }
   for (std::size_t i = 0; i < s; ++i) {
     const double b = table.b(static_cast<siconos::algebra::Index>(i));
     if (b == 0.) continue;
-    q += h * b * work.stage_velocities[i];
+    q += h * b * work.stage_rates[i];
     v += h * b * work.stage_accelerations[i];
   }
+  if (coordinates.normalize) coordinates.normalize(q);
 }
 
 void errorEstimate(const ButcherTable& table, double h, const Workspace& work,
@@ -143,11 +149,11 @@ void errorEstimate(const ButcherTable& table, double h, const Workspace& work,
     THROW_EXCEPTION("Runge-Kutta: this table has no embedded method.");
   q_error = SiconosVector::Zero(work.q.size());
   v_error = SiconosVector::Zero(work.v.size());
-  for (std::size_t i = 0; i < work.stage_velocities.size(); ++i) {
+  for (std::size_t i = 0; i < work.stage_rates.size(); ++i) {
     const auto row = static_cast<siconos::algebra::Index>(i);
     const double d = table.b(row) - table.b_embedded(row);
     if (d == 0.) continue;
-    q_error += h * d * work.stage_velocities[i];
+    q_error += h * d * work.stage_rates[i];
     v_error += h * d * work.stage_accelerations[i];
   }
 }

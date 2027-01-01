@@ -21,7 +21,8 @@
 
 namespace siconos::modeling {
 class Interaction;
-class LagrangianDS;
+class NewtonEulerDS;
+class SecondOrderDS;
 }  // namespace siconos::modeling
 
 namespace siconos::integrators {
@@ -190,9 +191,13 @@ struct HybridStatistics {
  * the accepted length. The tolerances apply to the error of one step, not to the error at the
  *  final time, which is the accumulation of all of them.
  *
- *  Exceptions: systems other than LagrangianDS (LagrangianLinearTIDS and
- *  LagrangianLinearDiagonalDS included), boundary conditions, additional terms of the
- *  integrator (control), integrator other than MoreauJeanOSI.
+ *  Systems: LagrangianDS (LagrangianLinearTIDS and LagrangianLinearDiagonalDS included) and
+ *  NewtonEulerDS. For the second ones, \f$ \dot q = T(q) v \f$ is integrated with the same
+ *  Runge-Kutta method, and the quaternion is normalized at each stage and at the end of the
+ *  step. The correction of the projection is a displacement d, applied as q + T(q) d.
+ *
+ *  Exceptions: other systems, boundary conditions, additional terms of the integrator
+ *  (control), integrator other than MoreauJeanOSI, friction, contact detection.
  *
  *  The method is explicit: h must be small enough for the stability with stiff forces.
  *
@@ -220,7 +225,7 @@ class HybridTimeStepping : public TimeStepping {
   /** place of the columns of the contact matrix of a contact, for one of its systems */
   struct Columns {
     siconos::algebra::Index local;  /**< first column in the matrix of the relation */
-    siconos::algebra::Index global; /**< first component in q_ and v_ */
+    siconos::algebra::Index global; /**< first component in v_ */
     siconos::algebra::Index size;
   };
   /** for each contact, its one or two systems */
@@ -254,6 +259,10 @@ class HybridTimeStepping : public TimeStepping {
   /** the step just computed ends before an impact: the next one is a critical interval */
   bool critical_is_next_{false};
   double critical_length_{0.};
+  /** the contact which closes in the next critical interval, null if the event is an opening.
+   *  In a very short interval, its displacement may be smaller than the round-off errors: its
+   *  gap does not show that it closes. */
+  std::shared_ptr<siconos::modeling::Interaction> closing_{nullptr};
 
   /** the last computed step is a critical interval */
   bool is_critical_{false};
@@ -268,8 +277,17 @@ class HybridTimeStepping : public TimeStepping {
   unsigned int grid_count_{0};
   double grid_step_{0.};
 
-  /** the systems, in the order of the vectors q_ and v_ */
-  std::vector<std::shared_ptr<siconos::modeling::LagrangianDS>> systems_{};
+  /** a system, and its place in q_ and v_, which may have different sizes */
+  struct System {
+    std::shared_ptr<siconos::modeling::SecondOrderDS> ds;
+    siconos::modeling::NewtonEulerDS* solid; /**< the same one, null if it is Lagrangian */
+    siconos::algebra::Index q, q_size;       /**< first position, number of positions */
+    siconos::algebra::Index v, v_size;
+  };
+  std::vector<System> systems_{};
+
+  /** derivative of q_ and normalization of the quaternions, empty without NewtonEulerDS */
+  runge_kutta::Coordinates coordinates_{};
 
   /** positions and velocities of all the systems */
   siconos::algebra::SiconosVector q_{}, v_{};
@@ -285,6 +303,23 @@ class HybridTimeStepping : public TimeStepping {
   /** copy q and v to the systems */
   void setState(const siconos::algebra::SiconosVector& q,
                 const siconos::algebra::SiconosVector& v);
+
+  /** \return the derivative of the positions: v, or T(q) v for the NewtonEulerDS */
+  siconos::algebra::SiconosVector positionRate(const siconos::algebra::SiconosVector& q,
+                                               const siconos::algebra::SiconosVector& v) const;
+
+  /** \return the positions q after a small displacement: q + d, or q + T(q) d with a
+   *  normalization of the quaternion for the NewtonEulerDS
+   *  \param q positions
+   *  \param d displacement, of the size of v_ */
+  siconos::algebra::SiconosVector displaced(const siconos::algebra::SiconosVector& q,
+                                            const siconos::algebra::SiconosVector& d) const;
+
+  /** compute the contact matrix and the velocity y(1) of a contact, for the present state. The
+   *  relations of the NewtonEulerDS do not update their matrix in computeOutput().
+   *  \param t time
+   *  \param inter the contact */
+  static void updateContact(double t, siconos::modeling::Interaction& inter);
 
   /** a = M(q)^{-1} F(t, q, v), without the contacts. The state of the systems is modified. */
   void computeFreeAcceleration(double t, const siconos::algebra::SiconosVector& q,

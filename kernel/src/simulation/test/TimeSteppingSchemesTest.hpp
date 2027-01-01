@@ -118,6 +118,7 @@ class TimeSteppingSchemesTest : public CppUnit::TestFixture {
   CPPUNIT_TEST(hybridImpacts);
   CPPUNIT_TEST(hybridImpactsNonlinear);
   CPPUNIT_TEST(hybridClosedContacts);
+  CPPUNIT_TEST(hybridSolids);
   CPPUNIT_TEST(hybridErrors);
   // comparison with a dense linear system, or with an analytical solution
   CPPUNIT_TEST(diagonalSystemsMoreauJean);
@@ -214,6 +215,7 @@ class TimeSteppingSchemesTest : public CppUnit::TestFixture {
   void hybridImpacts();
   void hybridImpactsNonlinear();
   void hybridClosedContacts();
+  void hybridSolids();
   void hybridErrors();
   void diagonalSystemsMoreauJean();
   void impactsNewMarkAlpha();

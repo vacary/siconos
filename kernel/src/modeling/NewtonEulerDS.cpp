@@ -346,10 +346,17 @@ void siconos::modeling::NewtonEulerDS::setInertia(double ix, double iy, double i
 }
 
 void siconos::modeling::NewtonEulerDS::init_lu_mass() {
-  if (totalInertiaMatrix_ && !LUMass_) {
+  // hasLUMass_: false again if the mass or the inertia has been modified
+  if (totalInertiaMatrix_ && (!LUMass_ || !hasLUMass_)) {
     LUMass_ = std::make_shared<siconos::algebra::SiconosDenseLUMatrix>(*totalInertiaMatrix_);
     hasLUMass_ = true;
   }
+}
+
+void siconos::modeling::NewtonEulerDS::solveMass(
+    Eigen::Ref<siconos::algebra::SiconosVector> x) {
+  init_lu_mass();
+  x = LUMass_->solve(x).eval();
 }
 
 /////////////////// FEXT  ////////////////////

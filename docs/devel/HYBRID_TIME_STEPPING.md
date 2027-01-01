@@ -1,7 +1,8 @@
 # Kernel: a class `HybridTimeStepping`
 
 **Status**: design note of 2026-12-31. Stages H0 ([result](#h0)), H1 ([result](#h1), impacts), H2
-([result](#h2), lasting contacts), H3 ([tutorial](#h3)) and H5 ([result](#h5)) are implemented; the others are a plan. It details stage A5 of
+([result](#h2), lasting contacts), H3 ([tutorial](#h3)), H5 ([result](#h5)) and H6a
+([result](HYBRID_TIME_STEPPING_FRICTION.md#h6a), `NewtonEulerDS`) are implemented; the others are a plan. It details stage A5 of
 [ADAPTIVE_TIME_STEPPING.md](ADAPTIVE_TIME_STEPPING.md). Source: V. Acary, *Higher order event
 capturing time-stepping schemes for nonsmooth multibody systems with unilateral constraints and
 impacts*, section 5 and Algorithm 1 ("the paper"; equation numbers are those of the paper). Names of
@@ -298,7 +299,7 @@ t_k and t_k + h. To check: `MoreauJeanOSI` reads the length and the instants of 
 
 For `NewtonEulerDS`, q contains a quaternion: the RK stages must update it on the group (or normalise
 it, which keeps the order for a projection at the end of the step). First version: `LagrangianDS` and
-`LagrangianLinearTIDS` only.
+`LagrangianLinearTIDS` only; `NewtonEulerDS` since [H6a](HYBRID_TIME_STEPPING_FRICTION.md#h6a).
 
 <a name="stages"></a>
 ## Stages
@@ -311,7 +312,7 @@ it, which keeps the order for a projection at the end of the step). First versio
 | H3 (**done**) | Total impulse in `lambda(1)`, tutorial, documentation | sum of the impulses = change of momentum |
 | H4 (separate) | Implicit RK (Radau IIA, orders 3 and 5) | stiff problem; order 5 of Fig. 4 of the paper |
 | H5 (**done** without contact) | Choice of h by an embedded pair, with the free functions of `step_control` | same error with fewer evaluations than a constant h |
-| H6 (separate) | Friction, `NewtonEulerDS` | design for review: [HYBRID_TIME_STEPPING_FRICTION.md](HYBRID_TIME_STEPPING_FRICTION.md) |
+| H6 (H6a **done**) | `NewtonEulerDS` (H6a), then friction | separate note: [HYBRID_TIME_STEPPING_FRICTION.md](HYBRID_TIME_STEPPING_FRICTION.md) |
 
 H0 is useful alone: `MoreauJeanOSI` is of order 1 when the mass depends on q, even with theta = 1/2
 ([measure](TIME_STEPPING_SCHEMES.md#adaptive-halving)).
@@ -350,7 +351,7 @@ Differences from the design above:
 - `LagrangianDS::solveMass(x)` is new. `LagrangianLinearDiagonalDS` stores its mass separately, and
   `init_lu_mass()` does not see it.
 - The namespace is `runge_kutta`; the options of the critical intervals (tau...) come with H1.
-- Refused with an exception: contacts, `NewtonEulerDS`, sparse systems (`LagrangianSparseDS`), boundary
+- Refused with an exception at this stage: contacts, `NewtonEulerDS`, sparse systems (`LagrangianSparseDS`), boundary
   conditions, additional terms of control, integrators derived from `MoreauJeanOSI`.
 
 <a name="h5"></a>

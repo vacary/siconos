@@ -553,6 +553,9 @@ class NewtonEulerDS : public SecondOrderDS {
   */
   void init_lu_mass() override;
 
+  /** see SecondOrderDS::solveMass. The inertia is constant: factorized once. */
+  void solveMass(Eigen::Ref<siconos::algebra::SiconosVector> x) override;
+
   /** see SecondOrderDS::addMassTimes */
   void addMassTimes(const Eigen::Ref<const siconos::algebra::SiconosVector>& v,
                     Eigen::Ref<siconos::algebra::SiconosVector> out) const override;

@@ -375,6 +375,13 @@ class SecondOrderDS : public DynamicalSystem {
   */
   virtual void init_lu_mass() = 0;
 
+  /** \f$ x = M(q)^{-1} x \f$, with the mass at the current position (identity if no mass is
+   *  set). Default: exception.
+   *
+   *  \param[in,out] x a vector of size dimension()
+   */
+  virtual void solveMass(Eigen::Ref<siconos::algebra::SiconosVector> x);
+
   bool hasLUMass() const { return hasLUMass_; }
 };
 }  // namespace siconos::modeling

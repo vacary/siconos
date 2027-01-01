@@ -49,6 +49,12 @@ void siconos::modeling::SecondOrderDS::addExternalForces(
       "dynamical system");
 }
 
+void siconos::modeling::SecondOrderDS::solveMass(Eigen::Ref<siconos::algebra::SiconosVector>) {
+  THROW_EXCEPTION(
+      "siconos::modeling::SecondOrderDS::solveMass: not available for this type of "
+      "dynamical system");
+}
+
 void siconos::modeling::SecondOrderDS::assembleIterationMatrix(
     double, double, double, double, siconos::algebra::SiconosSparseMatrix&) {
   THROW_EXCEPTION(
