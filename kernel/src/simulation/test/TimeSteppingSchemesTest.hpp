@@ -104,6 +104,7 @@ class TimeSteppingSchemesTest : public CppUnit::TestFixture {
   CPPUNIT_TEST(variableStepSchatzmanPaoliThrows);
   CPPUNIT_TEST(variableStepNewMarkAlpha);
   CPPUNIT_TEST(variableStepBouncingBall);
+  CPPUNIT_TEST(noOneStepProblem);
   CPPUNIT_TEST(rejectedStep);
   CPPUNIT_TEST(rejectedStepErrors);
   CPPUNIT_TEST(adaptiveStepConstant);
@@ -199,6 +200,7 @@ class TimeSteppingSchemesTest : public CppUnit::TestFixture {
   void variableStepSchatzmanPaoliThrows();
   void variableStepNewMarkAlpha();
   void variableStepBouncingBall();
+  void noOneStepProblem();
   void rejectedStep();
   void rejectedStepErrors();
   void adaptiveStepConstant();

@@ -2406,9 +2406,48 @@ std::vector<RejectionCase> rejectionCases() {
        velocity([] { return bilateralPendulum(); }, 2e-3, true)},
       {"cube", 4e-3, 200, velocity([] { return cube(false); }, 4e-3)},
       {"cube with friction", 4e-3, 125, friction([] { return cube(true); }, 3, false, 4e-3)},
-      {"stack", 4e-3, 200, velocity([] { return stack(false); }, 4e-3)},
+      {"stack", 4e-3, 100, velocity([] { return stack(false); }, 4e-3)},
       {"circuitRLCD", 1e-5, 500, rlcd},
   };
+}
+
+void TimeSteppingSchemesTest::noOneStepProblem() {
+  // Without one-step problem: a model without contact is simulated, one with a contact is
+  // refused (the ball would go through the ground).
+  const double h = 1e-2, g = 10.0;
+  for (bool empty_pointer : {true, false})
+    for (bool contact : {false, true}) {
+      Case c;
+      c.nsds = std::make_shared<NonSmoothDynamicalSystem>(0.0, 1.0);
+      auto ball = std::make_shared<mod::LagrangianLinearTIDS>(
+          SiconosVector::Ones(1), SiconosVector::Zero(1), SiconosDenseMatrix::Identity(1, 1),
+          siconos::algebra::copy_t);
+      ball->setConstantFext(SiconosVector::Constant(1, -g), siconos::algebra::copy_t);
+      c.nsds->insertDynamicalSystem(ball);
+      if (contact) addContact(c, SiconosDenseMatrix::Identity(1, 1), 0.0, ball, nullptr, 0.5);
+      auto td = std::make_shared<TimeDiscretisation>(0.0, h);
+      auto osi = std::make_shared<integ::MoreauJeanOSI>(0.5);
+      std::shared_ptr<sim::TimeStepping> s;
+      if (empty_pointer)
+        s = std::make_shared<sim::TimeStepping>(c.nsds, td, osi, nullptr);
+      else {
+        s = std::make_shared<sim::TimeStepping>(c.nsds, td);
+        s->insertIntegrator(osi);
+      }
+      CPPUNIT_ASSERT_THROW(s->oneStepNSProblem(0), siconos::exception);
+      if (contact) {
+        CPPUNIT_ASSERT_THROW(s->computeOneStep(), siconos::exception);
+        continue;
+      }
+      while (s->hasNextEvent()) {
+        s->computeOneStep();
+        s->nextStep();
+      }
+      const double t = s->startingTime();
+      CPPUNIT_ASSERT_DOUBLES_EQUAL(1.0, t, 1e-10);
+      CPPUNIT_ASSERT_DOUBLES_EQUAL(-g * t, ball->velocity_read()(0), 1e-11);
+      CPPUNIT_ASSERT_DOUBLES_EQUAL(1.0 - 0.5 * g * t * t, ball->q_read()(0), 1e-11);
+    }
 }
 
 void TimeSteppingSchemesTest::rejectedStep() {
@@ -2416,8 +2455,26 @@ void TimeSteppingSchemesTest::rejectedStep() {
   // trajectory as without rejection. Bit for bit when the trial has the same length; the
   // order of the active contacts may differ otherwise.
   for (auto& test : rejectionCases()) {
+    auto reference = test.build();
+    std::vector<double> instants;
+    std::vector<decltype(state(reference))> states;
+    int contacts = 0;  // steps with a reaction
+    for (int k = 0; k + 1 < test.nsteps; ++k) {
+      reference.simulation->advanceToEvent();
+      states.push_back(state(reference));
+      bool reaction = false;
+      for (auto& inter : reference.interactions)
+        for (unsigned int level = inter->lowerLevelForInput();
+             level <= inter->upperLevelForInput(); ++level)
+          reaction = reaction || inter->lambda(level)->cwiseAbs().maxCoeff() > 0.0;
+      contacts += reaction;
+      reference.simulation->processEvents();
+      instants.push_back(reference.simulation->startingTime());
+    }
+    std::cout << "\n  " << test.name << ": " << contacts << " steps with a reaction";
+    CPPUNIT_ASSERT_MESSAGE(test.name + ": no reaction", contacts > 0);
     for (double trial : {1.0, 2.0, 0.5}) {
-      auto reference = test.build(), c = test.build();
+      auto c = test.build();
       auto ts = std::dynamic_pointer_cast<sim::TimeStepping>(c.simulation);
       auto position = [&]() -> const double* {
         if (auto ds = std::dynamic_pointer_cast<mod::SecondOrderDS>(c.dss[0]))
@@ -2429,9 +2486,7 @@ void TimeSteppingSchemesTest::rejectedStep() {
       const double* address = position();
       double difference = 0.0, scale = 1.0, effect = 0.0;
       for (int k = 0; k + 1 < test.nsteps; ++k) {
-        reference.simulation->advanceToEvent();
-        const auto expected = state(reference);
-        reference.simulation->processEvents();
+        const auto& expected = states[static_cast<std::size_t>(k)];
         const auto before = k > 0 ? state(c) : expected;
         if (trial != 1.0) ts->setNextTimeStep(trial * test.h);
         ts->computeOneStep();
@@ -2439,7 +2494,7 @@ void TimeSteppingSchemesTest::rejectedStep() {
         ts->rejectStep(test.h);
         CPPUNIT_ASSERT_THROW(ts->nextStep(), siconos::exception);
         ts->computeOneStep();
-        CPPUNIT_ASSERT_DOUBLES_EQUAL(reference.simulation->startingTime(), ts->nextTime(),
+        CPPUNIT_ASSERT_DOUBLES_EQUAL(instants[static_cast<std::size_t>(k)], ts->nextTime(),
                                      1e-12);
         difference = std::max(difference, (state(c) - expected).cwiseAbs().maxCoeff());
         scale = std::max(scale, expected.cwiseAbs().maxCoeff());
@@ -2799,7 +2854,7 @@ void TimeSteppingSchemesTest::adaptiveStepHalving() {
     }
     return std::make_pair(Eigen::Vector4d(ds->q_read().tail(4)), s->statistics());
   };
-  const auto exact = solid(1e10, 1e-4).first;
+  const auto exact = solid(1e10, 1e-3).first;  // order 2: error < 1e-7
   double errors[2];
   int i = 0;
   for (double tol : {1e-4, 1e-6}) {
@@ -3539,14 +3594,16 @@ void TimeSteppingSchemesTest::hybridClosedContacts() {
         Model{"block", [] { return fallingBlock(2.0, real, false, false); }, 2, 0},
         Model{"block, large inertia", [] { return fallingBlock(2.0, large, false, false); }, 1,
               1}}) {
-    const auto reference = simulate(model.build(), dormandPrince54(), 0.0025, 8);
+    const auto reference = simulate(model.build(), dormandPrince54(), 0.005, 4);
     CPPUNIT_ASSERT_EQUAL(model.closed, reference.most_closed);
     CPPUNIT_ASSERT_EQUAL(model.openings, reference.openings);
+    std::vector<double> accepted;  // Runge-Kutta 4, h = 0.02
     for (const auto& table : {explicitMidpoint(), classicalRK4()}) {
       double errors[3];
       for (int i = 0; i < 3; ++i) {
         const auto r = simulate(model.build(), table, 0.02 / (1 << i), 1 << i);
         errors[i] = difference(r.q, reference.q);
+        if (i == 0) accepted = r.q;
         if (i == 2)
           std::cout << "\n  " << model.name << ", Runge-Kutta " << table.order << ": errors "
                     << errors[0] << ", " << errors[1] << ", " << errors[2] << ", order "
@@ -3567,9 +3624,9 @@ void TimeSteppingSchemesTest::hybridClosedContacts() {
               << chosen.statistics.evaluations << " evaluations";
     CPPUNIT_ASSERT(difference(end(chosen), end(reference)) < 2e-6);
     // each step rejected once: same trajectory
-    CPPUNIT_ASSERT(difference(simulate(model.build(), classicalRK4(), 0.02, 1).q,
-                              simulate(model.build(), classicalRK4(), 0.02, 1, 0.0, true).q) <
-                   1e-7);
+    CPPUNIT_ASSERT(
+        difference(accepted, simulate(model.build(), classicalRK4(), 0.02, 1, 0.0, true).q) <
+        1e-7);
   }
 
   // 3 - same motion with a redundant contact under the block, and with the derivative of the

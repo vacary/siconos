@@ -44,7 +44,7 @@ siconos::simulation::TimeStepping::TimeStepping(
     std::shared_ptr<siconos::nonsmooth_formulations::OneStepNSProblem> osnspb)
     : Simulation(nsds, td) {
   if (osi) insertIntegrator(osi);
-  (*_allNSProblems).resize(SICONOS_NB_OSNSP_TS);
+  // without problem the list stays empty: the integrators would use an empty pointer
   if (osnspb) insertNonSmoothProblem(osnspb, SICONOS_OSNSP_TS_VELOCITY);
 
   if (auto euosi = std::dynamic_pointer_cast<siconos::integrators::EulerMoreauOSI>(osi)) {
@@ -287,6 +287,11 @@ void siconos::simulation::TimeStepping::initializeOneStepNSProblem() {
   auto indexSet0 = topo.indexSet(0);
 
   siconos::graphs::InteractionsGraph::VIterator ui, uiend;
+
+  if (_allNSProblems->empty() && indexSet0->size() > 0)
+    THROW_EXCEPTION(
+        "TimeStepping: the model has interactions, a one-step nonsmooth problem is needed to "
+        "compute their reactions.");
 
   if (!_allNSProblems->empty())  // ie if some Interactions have been
                                  // declared and a Non smooth problem

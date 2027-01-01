@@ -152,8 +152,6 @@ siconos::simulation::HybridTimeStepping::HybridTimeStepping(
     std::shared_ptr<siconos::nonsmooth_formulations::OneStepNSProblem> osnspb)
     : TimeStepping(nsds, td, osi, osnspb), table_{table} {
   runge_kutta::checkExplicit(table_);
-  // no problem at all, rather than an empty pointer that the integrator would use
-  if (!osnspb) _allNSProblems->clear();
 }
 
 siconos::simulation::HybridTimeStepping::HybridTimeStepping(

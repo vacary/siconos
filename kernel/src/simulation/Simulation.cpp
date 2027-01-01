@@ -113,7 +113,7 @@ std::shared_ptr<siconos::graphs::InteractionsGraph> siconos::simulation::Simulat
 
 std::shared_ptr<siconos::nonsmooth_formulations::OneStepNSProblem>
 siconos::simulation::Simulation::oneStepNSProblem(std::size_t Id) {
-  if (!(*_allNSProblems)[Id])
+  if (Id >= _allNSProblems->size() || !(*_allNSProblems)[Id])
     THROW_EXCEPTION(
         "Simulation - oneStepNSProblem(Id) - The One Step NS Problem is not in "
         "the "
@@ -428,7 +428,7 @@ int siconos::simulation::Simulation::computeOneStepNSProblem(std::size_t Id) {
   DEBUG_BEGIN("siconos::simulation::Simulation::computeOneStepNSProblem(int Id)\n");
   DEBUG_PRINTF("with Id = %i\n", Id);
 
-  if (!(*_allNSProblems)[Id])
+  if (Id >= _allNSProblems->size() || !(*_allNSProblems)[Id])
     THROW_EXCEPTION(
         "Simulation - computeOneStepNSProblem, OneStepNSProblem == nullptr, "
         "Id: " +

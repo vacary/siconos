@@ -165,7 +165,8 @@ class TimeStepping : public Simulation {
    *  \param nsds NonSmoothDynamicalSystem to be simulated
    *  \param td pointer to a timeDiscretisation used in the integration
    *  \param osi one step integrator (default none)
-   *  \param osnspb one step non smooth problem (default none)
+   *  \param osnspb one step non smooth problem. It can be empty for a model without
+   *  interaction; with interactions and no problem, the first step throws an exception.
    */
   TimeStepping(std::shared_ptr<siconos::modeling::NonSmoothDynamicalSystem> nsds,
                std::shared_ptr<TimeDiscretisation> td,
