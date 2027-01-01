@@ -730,7 +730,7 @@ Case rockingBlock() {
 
 /* Double pendulum (angles from the vertical, nonlinear mass, gyroscopic and gravity
    forces) released against a wall x = 0 hit by both masses (e = 0.8 and e = 0). */
-Case doublePendulum(bool walls = true) {
+Case doublePendulum(bool walls = true, double restitution = -1.0) {
   Case c;
   c.nsds = std::make_shared<NonSmoothDynamicalSystem>(0.0, 1.0);
   constexpr double m1 = 1.0, m2 = 1.0, l1 = 1.0, l2 = 1.0;
@@ -807,7 +807,10 @@ Case doublePendulum(bool walls = true) {
       Hdot(0, 1) = k == 1 ? -l2 * std::sin(q(1)) * qdot(1) : 0.0;
     });
     auto inter = std::make_shared<Interaction>(
-        std::make_shared<mod::NewtonImpactNSL>(k == 0 ? 0.8 : 0.0), r);
+        std::make_shared<mod::NewtonImpactNSL>(restitution >= 0.0 ? restitution
+                                               : k == 0           ? 0.8
+                                                                  : 0.0),
+        r);
     c.nsds->link(inter, ds);
     c.interactions.push_back(inter);
   }
@@ -2820,9 +2823,10 @@ void TimeSteppingSchemesTest::adaptiveStepHalving() {
 std::shared_ptr<sim::HybridTimeStepping> makeHybrid(
     Case& c, const sim::runge_kutta::ButcherTable& table, double h,
     std::shared_ptr<integ::OneStepIntegrator> osi =
-        std::make_shared<integ::MoreauJeanOSI>(0.5)) {
+        std::make_shared<integ::MoreauJeanOSI>(0.5),
+    std::shared_ptr<osns::OneStepNSProblem> pb = nullptr) {
   auto s = std::make_shared<sim::HybridTimeStepping>(
-      c.nsds, std::make_shared<TimeDiscretisation>(0.0, h), table, osi);
+      c.nsds, std::make_shared<TimeDiscretisation>(0.0, h), table, osi, pb);
   c.simulation = s;
   return s;
 }
@@ -3098,6 +3102,493 @@ void TimeSteppingSchemesTest::hybridAdaptiveStep() {
   CPPUNIT_ASSERT_THROW(adaptive(r, dormandPrince54(), options(-1.0)), siconos::exception);
 }
 
+void TimeSteppingSchemesTest::hybridFormulas() {
+  using namespace sim::hybrid;
+  sim::CriticalIntervalOptions options;
+  options.characteristic_time = 2.0;
+  CPPUNIT_ASSERT_DOUBLES_EQUAL(2.0 * std::pow(0.05, 5), criticalLength(0.1, 4, options, 1e-13),
+                               1e-20);
+  CPPUNIT_ASSERT_EQUAL(1e-3, criticalLength(0.1, 4, options, 1e-3));  // smallest length
+  CPPUNIT_ASSERT_EQUAL(3.0, criticalLength(3.0, 4, options, 1e-13));  // at most h
+  options.local_order = false;
+  CPPUNIT_ASSERT_DOUBLES_EQUAL(2.0 * std::pow(0.05, 4), criticalLength(0.1, 4, options, 1e-13),
+                               1e-19);
+
+  // zeros: regular, triple, jump, close to an end
+  struct Function {
+    std::function<double(double)> f;
+    double zero;
+  };
+  for (const auto& test :
+       {Function{[](double x) { return std::cos(x) - x; }, 0.7390851332151607},
+        Function{[](double x) { return -std::pow(x - 1.0, 3); }, 1.0},
+        Function{[](double x) { return x < 0.3 ? 1.0 : -1e-3; }, 0.3},
+        Function{[](double x) { return 1e-6 - x; }, 1e-6}})
+    for (double width : {1e-3, 1e-8, 1e-13}) {
+      int evaluations = 0;
+      auto f = [&](double x) {
+        ++evaluations;
+        return test.f(x);
+      };
+      const auto x = reduceBracket(f, {0.0, 2.0, test.f(0.0), test.f(2.0)}, width);
+      const int bisection = static_cast<int>(std::ceil(std::log2(2.0 / width)));
+      std::cout << "\n  zero " << test.zero << ", width " << width << ": " << evaluations
+                << " evaluations, " << bisection << " with a bisection";
+      CPPUNIT_ASSERT(x.upper - x.lower <= width * (1.0 + 1e-12));
+      CPPUNIT_ASSERT(x.lower <= test.zero + 1e-15 && x.upper >= test.zero - 1e-15);
+      CPPUNIT_ASSERT(evaluations <= bisection + 1);
+    }
+  CPPUNIT_ASSERT_THROW(reduceBracket([](double x) { return x; }, {0.0, 1.0, 0.0, 1.0}, 0.1),
+                       siconos::exception);
+
+  // problems on the accelerations: regular, redundant (rank 2, a beam on three supports),
+  // contradictory (body between two walls), zero
+  SiconosDenseMatrix G(3, 2);
+  G << 1.0, -1.0, 1.0, 1.0, 1.0, 0.0;
+  const SiconosDenseMatrix W = G * G.transpose();
+  const SiconosVector weight = G * SiconosVector{{-2.0, 0.5}},
+                      up = G * SiconosVector{{1.0, 3.0}};
+  const SiconosVector closed = solveClosed(W, weight), x = solveComplementarity(W, weight),
+                      y = solveComplementarity(W, up), w = W * y + up;
+  CPPUNIT_ASSERT((W * closed + weight).lpNorm<Eigen::Infinity>() < 1e-12);
+  CPPUNIT_ASSERT((W * x + weight).lpNorm<Eigen::Infinity>() < 1e-9 && x.minCoeff() >= 0.0);
+  CPPUNIT_ASSERT(y.minCoeff() >= 0.0 && w.minCoeff() > -1e-9 &&
+                 y.cwiseMin(w).maxCoeff() < 1e-9);
+  CPPUNIT_ASSERT(y(0) > 0.0);
+  SiconosDenseMatrix walls(2, 2);
+  walls << 1.0, -1.0, -1.0, 1.0;
+  const SiconosVector push{{-1.0, 1.0}}, z = solveComplementarity(walls, push);
+  CPPUNIT_ASSERT_DOUBLES_EQUAL(1.0, z(0), 1e-9);
+  CPPUNIT_ASSERT_DOUBLES_EQUAL(0.0, z(1), 1e-9);
+  CPPUNIT_ASSERT(solveComplementarity(walls, SiconosVector::Zero(2)).isZero(0.0));
+}
+
+/* Oscillator with a stop at its equilibrium, period 1, e = 1/2 (Acary, APNUM 2012, example 2),
+   and its position. The impacts are at 1/4, 3/4... */
+Case impactOscillator(double T) {
+  Case c;
+  const double omega = 2.0 * std::numbers::pi;
+  c.nsds = std::make_shared<NonSmoothDynamicalSystem>(0.0, T);
+  const SiconosVector q = SiconosVector::Ones(1), v = SiconosVector::Zero(1);
+  auto ds = std::make_shared<mod::LagrangianLinearTIDS>(
+      q, v, SiconosDenseMatrix::Identity(1, 1), siconos::algebra::copy_t);
+  ds->setStiffnessMatrix(SiconosDenseMatrix::Constant(1, 1, omega * omega),
+                         siconos::algebra::copy_t);
+  c.nsds->insertDynamicalSystem(ds);
+  c.dss.push_back(ds);
+  addContact(c, SiconosDenseMatrix::Identity(1, 1), 0.0, ds, nullptr, 0.5);
+  return c;
+}
+
+double impactOscillatorPosition(double t) {
+  return std::pow(0.5, std::floor(2.0 * t + 0.5)) *
+         std::abs(std::cos(2.0 * std::numbers::pi * t));
+}
+
+void TimeSteppingSchemesTest::hybridImpacts() {
+  using namespace sim::runge_kutta;
+  const double T = 5.0;
+  auto position = [](const Case& c) {
+    return std::dynamic_pointer_cast<mod::SecondOrderDS>(c.dss[0])->q_read()(0);
+  };
+  // the order of the smooth parts is kept, with the two lengths of the critical intervals
+  for (const auto& table : {explicitMidpoint(), classicalRK4(), dormandPrince54()})
+    for (bool local_order : {true, false}) {
+      double errors[4];
+      const double h0 = 0.04;
+      for (int i = 0; i < 4; ++i) {
+        const double h = h0 / (1 << i);
+        auto c = impactOscillator(T);
+        auto s = makeHybrid(c, table, h, std::make_shared<integ::MoreauJeanOSI>(0.5),
+                            std::make_shared<osns::LCP>());
+        sim::CriticalIntervalOptions options;
+        options.characteristic_time = 1.0;
+        options.local_order = local_order;
+        s->setCriticalIntervalOptions(options);
+        double error = 0.0, impulse = 0.0;
+        int regular = 0;  // the regular instants must be reached
+        while (s->hasNextEvent()) {
+          s->computeOneStep();
+          CPPUNIT_ASSERT(s->stepSucceeded());
+          error =
+              std::max(error, std::abs(position(c) - impactOscillatorPosition(s->nextTime())));
+          const double lambda = (*c.interactions[0]->lambda(1))(0);
+          CPPUNIT_ASSERT_EQUAL(s->isCriticalInterval(), lambda > 0.0);
+          impulse += lambda;
+          if (std::abs(s->nextTime() - (regular + 1) * h) < 1e-12) ++regular;
+          s->nextStep();
+        }
+        CPPUNIT_ASSERT_EQUAL(static_cast<int>(std::lround(T / h)), regular);
+        CPPUNIT_ASSERT_EQUAL(10u, s->statistics().critical_intervals);
+        CPPUNIT_ASSERT_DOUBLES_EQUAL(T, s->startingTime(), 1e-12);
+        // sum of (1 + e) omega e^n
+        CPPUNIT_ASSERT_DOUBLES_EQUAL(
+            1.5 * 2.0 * std::numbers::pi * 2.0 * (1.0 - std::pow(0.5, 10)), impulse,
+            50.0 * error + 1e-3);
+        errors[i] = error;
+        if (i == 3)
+          std::cout << "\n  oscillator with a stop, Runge-Kutta " << table.order
+                    << ", interval in h^" << table.order + (local_order ? 1 : 0) << ": errors "
+                    << errors[0] << ", " << errors[1] << ", " << errors[2] << ", " << errors[3]
+                    << ", order " << std::log2(errors[2] / errors[3]) << ", "
+                    << s->statistics().runge_kutta_steps << " Runge-Kutta steps, "
+                    << s->statistics().location_steps << " for the location";
+      }
+      CPPUNIT_ASSERT_MESSAGE("hybrid, impacts: order",
+                             std::log2(errors[2] / errors[3]) > table.order - 0.3);
+    }
+
+  // step chosen by the embedded pair
+  double previous = 1.0;
+  for (double tol : {1e-5, 1e-7, 1e-9}) {
+    auto c = impactOscillator(T);
+    sim::RungeKuttaStepOptions options;
+    options.h_min = 1e-9;
+    options.h_max = 0.2;
+    options.position_tolerance = tol;
+    auto s = std::make_shared<sim::HybridTimeStepping>(
+        c.nsds, 1e-3, options, dormandPrince54(), std::make_shared<integ::MoreauJeanOSI>(0.5),
+        std::make_shared<osns::LCP>());
+    c.simulation = s;
+    sim::CriticalIntervalOptions critical;
+    critical.characteristic_time = 1.0;
+    s->setCriticalIntervalOptions(critical);
+    double error = 0.0;
+    while (s->hasNextEvent()) {
+      s->computeOneStep();
+      error = std::max(error, std::abs(position(c) - impactOscillatorPosition(s->nextTime())));
+      s->nextStep();
+    }
+    const auto& stat = s->statistics();
+    std::cout << "\n  oscillator with a stop, tolerance " << tol << ": error " << error << ", "
+              << stat.evaluations << " evaluations, " << stat.critical_intervals
+              << " critical intervals, longest " << stat.longest_critical_interval;
+    CPPUNIT_ASSERT_EQUAL(10u, stat.critical_intervals);
+    CPPUNIT_ASSERT_MESSAGE("hybrid, impacts: tolerance", error < 0.1 * previous);
+    CPPUNIT_ASSERT(error < 200.0 * tol);
+    previous = error;
+  }
+
+  // Each step rejected once, critical intervals included: same trajectory
+  auto c = impactOscillator(1.0), d = impactOscillator(1.0);
+  std::shared_ptr<sim::HybridTimeStepping> both[2];
+  int i = 0;
+  for (Case* x : {&c, &d}) {
+    both[i] = makeHybrid(*x, classicalRK4(), 0.02, std::make_shared<integ::MoreauJeanOSI>(0.5),
+                         std::make_shared<osns::LCP>());
+    sim::CriticalIntervalOptions options;
+    options.characteristic_time = 1.0;
+    both[i++]->setCriticalIntervalOptions(options);
+  }
+  while (both[0]->hasNextEvent()) {
+    both[0]->computeOneStep();
+    both[1]->computeOneStep();
+    both[1]->rejectStep(both[1]->timeStep());
+    both[1]->computeOneStep();
+    CPPUNIT_ASSERT_DOUBLES_EQUAL(both[0]->nextTime(), both[1]->nextTime(), 1e-9);
+    CPPUNIT_ASSERT_DOUBLES_EQUAL(position(c), position(d), 1e-8);
+    both[0]->nextStep();
+    both[1]->nextStep();
+  }
+}
+
+void TimeSteppingSchemesTest::hybridImpactsNonlinear() {
+  // Double pendulum against a wall, mass depending on q, and beads which hit each other and
+  // the ground: no exact solution, comparison with a small step at the regular instants
+  using namespace sim::runge_kutta;
+  auto simulate = [](Case c, double T, const ButcherTable& table, double h, int every) {
+    auto s = makeHybrid(c, table, h, std::make_shared<integ::MoreauJeanOSI>(0.5),
+                        std::make_shared<osns::LCP>());
+    sim::CriticalIntervalOptions options;
+    options.characteristic_time = 1.0;
+    s->setCriticalIntervalOptions(options);
+    s->setNewtonTolerance(1e-10);
+    std::vector<double> q;
+    int k = 1;
+    while (s->hasNextEvent() && s->startingTime() < T - 1e-10) {
+      s->computeOneStep();
+      if (std::abs(s->nextTime() - k * h) < 1e-12 && k++ % every == 0)
+        for (auto& ds : c.dss) {
+          const auto& x = std::dynamic_pointer_cast<mod::SecondOrderDS>(ds)->q_read();
+          for (Eigen::Index i = 0; i < x.size(); ++i) q.push_back(x(i));
+        }
+      s->nextStep();
+    }
+    return std::make_pair(q, s->statistics());
+  };
+  struct Model {
+    std::string name;
+    std::function<Case()> build;
+    double T;
+  };
+  for (const auto& model :
+       {Model{"double pendulum", [] { return doublePendulum(true, 0.8); }, 1.0},
+        Model{"beads", [] { return beads(); }, 0.4}}) {
+    const auto reference =
+        simulate(model.build(), model.T, dormandPrince54(), 0.00125, 16).first;
+    CPPUNIT_ASSERT(reference.size() >= 40);
+    for (const auto& table : {explicitMidpoint(), classicalRK4()}) {
+      double errors[3] = {0.0, 0.0, 0.0};
+      unsigned int impacts = 0;
+      for (int i = 0; i < 3; ++i) {
+        const auto [q, stat] =
+            simulate(model.build(), model.T, table, 0.01 / (1 << i), 2 << i);
+        CPPUNIT_ASSERT_EQUAL(reference.size(), q.size());
+        for (std::size_t j = 0; j < q.size(); ++j)
+          errors[i] = std::max(errors[i], std::abs(q[j] - reference[j]));
+        impacts = stat.critical_intervals;
+      }
+      const double order = std::log2(errors[1] / errors[2]);
+      std::cout << "\n  " << model.name << " with impacts, Runge-Kutta " << table.order
+                << ": errors " << errors[0] << ", " << errors[1] << ", " << errors[2]
+                << ", order " << order << ", " << impacts << " critical intervals";
+      CPPUNIT_ASSERT(impacts > 1);
+      CPPUNIT_ASSERT_MESSAGE("hybrid, impacts: order", order > table.order - 0.3);
+    }
+  }
+}
+
+/* Ball of mass 1 above the ground, in q = q0, with a force F(t, q, v) */
+Case ballOnGround(double T, double q0, double e,
+                  const std::function<double(double, double, double)>& force) {
+  Case c;
+  c.nsds = std::make_shared<NonSmoothDynamicalSystem>(0.0, T);
+  const SiconosVector q = SiconosVector::Constant(1, q0), v = SiconosVector::Zero(1);
+  auto ds = std::make_shared<mod::LagrangianDS>(q, v, siconos::algebra::copy_t);
+  ds->setConstantMass(SiconosDenseMatrix::Identity(1, 1), siconos::algebra::copy_t);
+  ds->setComputeFintFunction([force](const Eigen::Ref<const SiconosVector>& velocity,
+                                     const Eigen::Ref<const SiconosVector>& position, double t,
+                                     Eigen::Ref<siconos::algebra::MapVectorType> f) {
+    f(0) = -force(t, position(0), velocity(0));
+  });
+  c.nsds->insertDynamicalSystem(ds);
+  c.dss.push_back(ds);
+  addContact(c, SiconosDenseMatrix::Identity(1, 1), 0.0, ds, nullptr, e);
+  return c;
+}
+
+/* Block of length 0.2 and height 0.1 falling on the ground, tilted. Contacts at the corners,
+   and at the middle of the two long sides if redundant. */
+Case fallingBlock(double T, double inertia, bool redundant, bool with_derivative) {
+  Case c;
+  constexpr double L = 0.2, Hb = 0.1;
+  c.nsds = std::make_shared<NonSmoothDynamicalSystem>(0.0, T);
+  SiconosVector q(3), f = SiconosVector::Zero(3);
+  q << 0.0, 1.0, 0.2;
+  f(1) = -9.81;
+  SiconosDenseMatrix M = SiconosDenseMatrix::Identity(3, 3);
+  M(2, 2) = inertia;
+  auto ds = std::make_shared<mod::LagrangianLinearTIDS>(q, SiconosVector::Zero(3), M,
+                                                        siconos::algebra::copy_t);
+  ds->setConstantFext(f, siconos::algebra::copy_t);
+  c.nsds->insertDynamicalSystem(ds);
+  c.dss.push_back(ds);
+  for (double y : {-0.5 * Hb, 0.5 * Hb})
+    for (double x : {-0.5 * L, 0.5 * L, 0.0}) {
+      if (x == 0.0 && !redundant) continue;
+      auto r = std::make_shared<mod::LagrangianScleronomousR>();
+      r->setComputehFunction(
+          [x, y](const siconos::algebra::BlockVector& p, Eigen::Ref<SiconosVector> g) {
+            g(0) = p(1) + x * std::sin(p(2)) + y * std::cos(p(2));
+          });
+      r->setComputeContactMatrixFunction([x, y](const siconos::algebra::BlockVector& p,
+                                                Eigen::Ref<siconos::algebra::MapType> G) {
+        G << 0.0, 1.0, x * std::cos(p(2)) - y * std::sin(p(2));
+      });
+      if (with_derivative)
+        r->setComputeContactMatrixDotFunction(
+            [x, y](const siconos::algebra::BlockVector& p,
+                   const siconos::algebra::BlockVector& v,
+                   Eigen::Ref<siconos::algebra::SiconosMatrix> G) {
+              G << 0.0, 0.0, (-x * std::sin(p(2)) - y * std::cos(p(2))) * v(2);
+            });
+      auto inter =
+          std::make_shared<mod::Interaction>(std::make_shared<mod::NewtonImpactNSL>(0.5), r);
+      c.nsds->link(inter, ds);
+      c.interactions.push_back(inter);
+    }
+  return c;
+}
+
+void TimeSteppingSchemesTest::hybridClosedContacts() {
+  using namespace sim::runge_kutta;
+  struct Result {
+    std::vector<double> q;  // at the regular instants
+    double impulse{0.0}, penetration{0.0}, velocity{0.0}, smallest_lambda{0.0};
+    std::size_t closed{0}, most_closed{0};
+    int openings{0};
+    sim::HybridStatistics statistics;
+  };
+  // tolerance > 0: step chosen by the pair
+  auto simulate = [](Case c, const ButcherTable& table, double h, int every,
+                     double tolerance = 0.0, bool reject = false) {
+    // default solver (Lemke), or one which accepts the singular matrix of redundant contacts
+    auto lcp = c.interactions.size() > 4 ? std::make_shared<osns::LCP>(SICONOS_LCP_PGS)
+                                         : std::make_shared<osns::LCP>();
+    std::shared_ptr<sim::HybridTimeStepping> s;
+    if (tolerance > 0.0) {
+      sim::RungeKuttaStepOptions options;
+      options.h_min = 1e-11;
+      options.h_max = h;
+      options.position_tolerance = tolerance;
+      s = std::make_shared<sim::HybridTimeStepping>(
+          c.nsds, 1e-3, options, table, std::make_shared<integ::MoreauJeanOSI>(0.5), lcp);
+      c.simulation = s;
+    } else
+      s = makeHybrid(c, table, h, std::make_shared<integ::MoreauJeanOSI>(0.5), lcp);
+    sim::CriticalIntervalOptions critical;
+    critical.characteristic_time = 1.0;
+    s->setCriticalIntervalOptions(critical);
+    s->setNewtonTolerance(1e-10);
+    Result r;
+    auto ds = std::dynamic_pointer_cast<mod::SecondOrderDS>(c.dss[0]);
+    int k = 1;
+    while (s->hasNextEvent()) {
+      s->computeOneStep();
+      if (reject) {
+        s->rejectStep(s->timeStep());
+        s->computeOneStep();
+      }
+      CPPUNIT_ASSERT(s->stepSucceeded());
+      for (auto& inter : c.interactions) {
+        r.impulse += (*inter->lambda(1))(0);
+        r.smallest_lambda = std::min(r.smallest_lambda, (*inter->lambda(1))(0));
+        r.penetration = std::max(r.penetration, -(*inter->y(0))(0));
+      }
+      // the closed contacts are exactly on their constraints
+      for (auto& inter : s->closedContacts()) {
+        CPPUNIT_ASSERT(std::abs((*inter->y(0))(0)) < 1e-13);
+        CPPUNIT_ASSERT(std::abs((*inter->y(1))(0)) < 1e-13);
+      }
+      if (s->closedContacts().size() < r.closed) ++r.openings;
+      r.closed = s->closedContacts().size();
+      r.most_closed = std::max(r.most_closed, r.closed);
+      if (tolerance == 0.0 && std::abs(s->nextTime() - k * h) < 1e-12 && k++ % every == 0)
+        for (Eigen::Index i = 0; i < ds->q_read().size(); ++i) r.q.push_back(ds->q_read()(i));
+      s->nextStep();
+    }
+    r.velocity = ds->velocity_read()(0);
+    if (r.q.empty())
+      for (Eigen::Index i = 0; i < ds->q_read().size(); ++i) r.q.push_back(ds->q_read()(i));
+    r.statistics = s->statistics();
+    return r;
+  };
+  auto difference = [](const std::vector<double>& x, const std::vector<double>& y) {
+    CPPUNIT_ASSERT_EQUAL(x.size(), y.size());
+    double error = 0.0;
+    for (std::size_t i = 0; i < x.size(); ++i) error = std::max(error, std::abs(x[i] - y[i]));
+    return error;
+  };
+
+  // 1 - impacts at 1, 2, 2.5..., at rest from t = 3, then the force 2 (t - 4) opens the
+  // contact at t = 4: q = (t - 4)^3 / 3
+  auto lifted = [](double e) {
+    return ballOnGround(5.0, 1.0, e, [](double t, double, double) {
+      return t < 3.0 ? -2.0 : 2.0 * (t - 4.0);
+    });
+  };
+  for (double e : {0.5, 0.0})
+    for (const auto& table : {explicitMidpoint(), classicalRK4()}) {
+      const auto r = simulate(lifted(e), table, 0.01, 1);
+      double error = 0.0;
+      for (std::size_t i = 0; i < r.q.size(); ++i) {
+        const double t = 0.01 * static_cast<double>(i + 1);
+        double exact = 1.0 - t * t;
+        if (t > 1.0) {
+          exact = 0.0;
+          double start = 1.0;
+          for (double width = 2.0 * e; width > 1e-12; width *= e) {
+            if (t >= start && t < start + width) exact = (t - start) * (start + width - t);
+            start += width;
+          }
+          if (t > 4.0) exact = std::pow(t - 4.0, 3) / 3.0;
+        }
+        error = std::max(error, std::abs(r.q[i] - exact));
+      }
+      std::cout << "\n  ball, e = " << e << ", Runge-Kutta " << table.order << ": error "
+                << error << ", " << r.statistics.critical_intervals << " critical intervals, "
+                << r.openings << " opening";
+      CPPUNIT_ASSERT_EQUAL(std::size_t(500), r.q.size());
+      CPPUNIT_ASSERT_MESSAGE("hybrid, rest then opening",
+                             error < (table.order == 4 ? 1e-8 : 1e-4));
+      CPPUNIT_ASSERT_EQUAL(1, r.openings);
+      CPPUNIT_ASSERT(r.smallest_lambda > -1e-12);
+      // momentum: v(5) = 1 = integral of the force (-6) + impulses
+      const double tolerance = table.order == 4 ? 1e-7 : 1e-3;
+      CPPUNIT_ASSERT_DOUBLES_EQUAL(1.0, r.velocity, tolerance);
+      CPPUNIT_ASSERT_DOUBLES_EQUAL(7.0, r.impulse, 10.0 * tolerance);
+    }
+
+  // 2 - several accumulations, lasting contacts and openings; block with four corners:
+  // impacts, accumulation and rest (real inertia), or a pivoting on one corner (large inertia)
+  constexpr double real = (0.2 * 0.2 + 0.1 * 0.1) / 12.0, large = 3.25 / 12.0;
+  struct Model {
+    std::string name;
+    std::function<Case()> build;
+    std::size_t closed;
+    int openings;
+  };
+  for (const auto& model :
+       {Model{"forced ball",
+              [] {
+                return ballOnGround(6.0, 0.3, 0.3, [](double t, double q, double v) {
+                  return -6.0 + 9.0 * std::sin(std::numbers::pi * t) - 0.3 * v - 5.0 * q;
+                });
+              },
+              1, 2},
+        Model{"block", [] { return fallingBlock(2.0, real, false, false); }, 2, 0},
+        Model{"block, large inertia", [] { return fallingBlock(2.0, large, false, false); }, 1,
+              1}}) {
+    const auto reference = simulate(model.build(), dormandPrince54(), 0.0025, 8);
+    CPPUNIT_ASSERT_EQUAL(model.closed, reference.most_closed);
+    CPPUNIT_ASSERT_EQUAL(model.openings, reference.openings);
+    for (const auto& table : {explicitMidpoint(), classicalRK4()}) {
+      double errors[3];
+      for (int i = 0; i < 3; ++i) {
+        const auto r = simulate(model.build(), table, 0.02 / (1 << i), 1 << i);
+        errors[i] = difference(r.q, reference.q);
+        if (i == 2)
+          std::cout << "\n  " << model.name << ", Runge-Kutta " << table.order << ": errors "
+                    << errors[0] << ", " << errors[1] << ", " << errors[2] << ", order "
+                    << std::log2(errors[0] / errors[2]) / 2.0 << ", "
+                    << r.statistics.critical_intervals << " critical intervals, " << r.openings
+                    << " openings, penetration " << r.penetration;
+      }
+      CPPUNIT_ASSERT_MESSAGE("hybrid, closed contacts: order",
+                             std::log2(errors[0] / errors[2]) / 2.0 > table.order - 0.4);
+    }
+    const auto end = [&](const Result& r) {
+      const std::ptrdiff_t n = model.name == "forced ball" ? 1 : 3;
+      return std::vector<double>(r.q.end() - n, r.q.end());
+    };
+    const auto chosen = simulate(model.build(), dormandPrince54(), 0.05, 1, 1e-8);
+    std::cout << "\n  " << model.name << ", tolerance 1e-8: error at the end "
+              << difference(end(chosen), end(reference)) << ", "
+              << chosen.statistics.evaluations << " evaluations";
+    CPPUNIT_ASSERT(difference(end(chosen), end(reference)) < 2e-6);
+    // each step rejected once: same trajectory
+    CPPUNIT_ASSERT(difference(simulate(model.build(), classicalRK4(), 0.02, 1).q,
+                              simulate(model.build(), classicalRK4(), 0.02, 1, 0.0, true).q) <
+                   1e-7);
+  }
+
+  // 3 - same motion with a redundant contact under the block, and with the derivative of the
+  // contact matrix given by the user
+  for (double inertia : {real, large}) {
+    const auto r = simulate(fallingBlock(2.0, inertia, false, false), classicalRK4(), 0.01, 1);
+    const auto redundant =
+        simulate(fallingBlock(2.0, inertia, true, false), classicalRK4(), 0.01, 1);
+    const auto given =
+        simulate(fallingBlock(2.0, inertia, false, true), classicalRK4(), 0.01, 1);
+    std::cout << "\n  block: difference with a redundant contact "
+              << difference(r.q, redundant.q) << ", with the derivative of G "
+              << difference(r.q, given.q);
+    CPPUNIT_ASSERT(difference(r.q, redundant.q) < 1e-7);
+    CPPUNIT_ASSERT(difference(r.q, given.q) < 1e-9);
+    CPPUNIT_ASSERT_EQUAL(std::size_t(inertia == real ? 3 : 1), redundant.closed);
+  }
+}
+
 void TimeSteppingSchemesTest::hybridErrors() {
   // what is not implemented must not give a silent wrong result
   using namespace sim::runge_kutta;
@@ -3107,7 +3598,42 @@ void TimeSteppingSchemesTest::hybridErrors() {
     auto s = makeHybrid(c, classicalRK4(), h, osi);
     CPPUNIT_ASSERT_THROW(s->computeOneStep(), siconos::exception);
   };
-  refused(doublePendulum(true));  // contacts
+  refused(doublePendulum(true));  // contacts without one-step problem
+
+  // contacts: options required, no friction
+  auto contacts = [&](Case c, bool with_options, std::shared_ptr<osns::OneStepNSProblem> pb) {
+    auto s =
+        makeHybrid(c, classicalRK4(), 1e-2, std::make_shared<integ::MoreauJeanOSI>(0.5), pb);
+    sim::CriticalIntervalOptions options;
+    CPPUNIT_ASSERT_THROW(s->setCriticalIntervalOptions(options), siconos::exception);
+    options.characteristic_time = 1.0;
+    if (with_options) s->setCriticalIntervalOptions(options);
+    while (s->hasNextEvent()) {
+      s->computeOneStep();
+      s->nextStep();
+    }
+    return s->statistics().critical_intervals;
+  };
+  auto ball = [](double e, double T) {
+    Case c;
+    c.nsds = std::make_shared<NonSmoothDynamicalSystem>(0.0, T);
+    const SiconosVector q = SiconosVector::Ones(1), v = SiconosVector::Zero(1);
+    auto ds = std::make_shared<mod::LagrangianLinearTIDS>(
+        q, v, SiconosDenseMatrix::Identity(1, 1), siconos::algebra::copy_t);
+    ds->setConstantFext(SiconosVector::Constant(1, -2.0), siconos::algebra::copy_t);
+    c.nsds->insertDynamicalSystem(ds);
+    c.dss.push_back(ds);
+    addContact(c, SiconosDenseMatrix::Identity(1, 1), 0.0, ds, nullptr, e);
+    return c;
+  };
+  // impacts at 1, 2, 2.5, 2.75... with e = 1/2: at rest at t = 3
+  CPPUNIT_ASSERT_THROW(contacts(ball(0.5, 2.9), false, std::make_shared<osns::LCP>()),
+                       siconos::exception);
+  CPPUNIT_ASSERT_EQUAL(4u, contacts(ball(0.5, 2.8), true, std::make_shared<osns::LCP>()));
+  CPPUNIT_ASSERT_EQUAL(1u, contacts(ball(0.0, 1.1), true, std::make_shared<osns::LCP>()));
+  CPPUNIT_ASSERT(contacts(ball(0.5, 3.1), true, std::make_shared<osns::LCP>()) < 30u);
+  CPPUNIT_ASSERT_THROW(contacts(disk2D(), true, std::make_shared<osns::FrictionContact>(2)),
+                       siconos::exception);
   refused(doublePendulum(false), std::make_shared<integ::MoreauJeanGOSI>(0.5));
   auto pendulum = doublePendulum(false);
   std::dynamic_pointer_cast<mod::SecondOrderDS>(pendulum.dss[0])

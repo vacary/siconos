@@ -1,12 +1,12 @@
 # Kernel: a class `HybridTimeStepping`
 
-**Status**: design note of 2026-12-31. Stages H0 ([result](#h0)) and H5 ([result](#h5)) are implemented, for the
-smooth motion; the others are a plan. It details stage A5 of
+**Status**: design note of 2026-12-31. Stages H0 ([result](#h0)), H1 ([result](#h1), impacts), H2
+([result](#h2), lasting contacts), H3 ([tutorial](#h3)) and H5 ([result](#h5)) are implemented; the others are a plan. It details stage A5 of
 [ADAPTIVE_TIME_STEPPING.md](ADAPTIVE_TIME_STEPPING.md). Source: V. Acary, *Higher order event
 capturing time-stepping schemes for nonsmooth multibody systems with unilateral constraints and
 impacts*, section 5 and Algorithm 1 ("the paper"; equation numbers are those of the paper). Names of
 new classes and functions are proposals. The measurements come from Python prototypes, not from the
-kernel, except in the sections on H0 and H5.
+kernel, except in the sections on H0, H1, H2 and H5.
 
 Contents:
 
@@ -19,6 +19,9 @@ Contents:
 - [Stages](#stages)
 - [Stage H0: result](#h0)
 - [Stage H5: embedded pairs, choice of the step](#h5)
+- [Stage H1: impacts](#h1)
+- [Stage H2: lasting contacts](#h2)
+- [Stage H3: tutorial](#h3)
 - [Limits](#limits)
 - [Decisions to take](#decisions)
 
@@ -303,9 +306,9 @@ it, which keeps the order for a projection at the end of the step). First versio
 | Stage | Content | Accepted when |
 |---|---|---|
 | H0 (**done**) | Explicit RK (orders 2 and 4), smooth dynamics without contact, class without events | orders 2 and 4 on the oscillator, and on the slider-crank without contact, whose mass depends on q |
-| H1 | Impacts only: events, critical intervals, dense output or bisection, statistics, python | the oscillator of the paper: figures of [the trials](#trials) found again to round-off |
-| H2 | Closed contacts: linear system, projection, closing rule, reopening | ball, forced ball, block with four corners: orders of this note; redundant contacts: at least a clear message |
-| H3 | Total impulse in `lambda(1)`, tutorial, documentation | sum of the impulses = change of momentum |
+| H1 (**done**) | Impacts only: events, critical intervals, dense output or bisection, statistics, python | the oscillator of the paper: figures of [the trials](#trials) found again to round-off |
+| H2 (**done**) | Closed contacts: linear system, projection, closing rule, reopening | ball, forced ball, block with four corners: orders of this note; redundant contacts: at least a clear message |
+| H3 (**done**) | Total impulse in `lambda(1)`, tutorial, documentation | sum of the impulses = change of momentum |
 | H4 (separate) | Implicit RK (Radau IIA, orders 3 and 5) | stiff problem; order 5 of Fig. 4 of the paper |
 | H5 (**done** without contact) | Choice of h by an embedded pair, with the free functions of `step_control` | same error with fewer evaluations than a constant h |
 | H6 (separate) | Friction, `NewtonEulerDS` | to be designed |
@@ -394,6 +397,143 @@ order 5, and those up to order 4 for the two methods of order 4. The four orders
 
 *With contacts (H1)*: the length h changes at each step, so h̄ = C h^r changes too. A rejection for the error must be decided
 before the event is treated, on the smooth part only: the estimate has no meaning across an impact.
+
+<a name="h1"></a>
+## Stage H1: impacts
+
+```cpp
+auto s = std::make_shared<HybridTimeStepping>(nsds, td, runge_kutta::classicalRK4(), osi, lcp);
+CriticalIntervalOptions options;
+options.characteristic_time = 1.;       // tau, required with contacts
+s->setCriticalIntervalOptions(options); // options.local_order = false: h^p instead of h^(p+1)
+```
+
+**Course of a step.** The Runge-Kutta step is computed over the whole h without the contacts. If a gap becomes negative,
+the first impact is located, and the step is replaced by: Runge-Kutta up to t1, critical interval [t1, t1 + h̄] with the scheme of
+Moreau, Runge-Kutta up to t + h.
+
+**Difference from the design: these parts are steps of the simulation, visible by the user**, and not
+hidden in one `computeOneStep()`:
+
+- the memories, `rejectStep()`, `startingTime()` and `timeStep()` keep their meaning, without copy of the memories;
+- `lambda(1)` is the impulse of the step computed, as in `TimeStepping`: the "total impulse over h" (decision 4) is not
+  needed. Without lasting contact, it is not zero in the critical intervals only (`isCriticalInterval()`);
+- the regular instants t0 + k h are still reached. A loop on `hasNextEvent()` works; a loop on a number of steps known in
+  advance does not, as with `AdaptiveTimeStepping`.
+
+**Location.**
+
+1. *Detection*: gaps at the end of the step and at 7 instants inside, on the cubic interpolation of the positions
+   (no evaluation of the forces). If one is negative, it is checked with a true Runge-Kutta step.
+2. *Reference of the gaps*: just after an impact, the gap may be slightly negative. Each gap is measured from its value at the
+   beginning of the step if this one is negative.
+3. *Reduction to h̄/4* with the ITP method (Oliveira and Takahashi, ACM TOMS 47, 2020), on true Runge-Kutta steps: at most about
+   the number of evaluations of the bisection, and 7 to 9 steps per impact in the trials, instead of 30 to 40. A dense output
+   was not needed.
+4. The threshold of activation of `MoreauJeanOSI` is raised during the interval to the gap of the contacts which close, then
+   put back: with a small velocity, y + h̄ u / 2 may stay positive.
+
+**Length h̄**: `tau (h/tau)^(p+1)` (or p), between a smallest length (`minimal_length`, or about 400 ulp of the time) and h. With an
+embedded pair, also at most `position_tolerance / (2 |v|)`: the error on q in the interval is h̄ times the jump of the velocity, and
+h may be large.
+
+**Oscillator with a stop** (largest error at all the instants, T = 5, 10 impacts):
+
+| h | order 2 | RK4 | Dormand-Prince | RK4, h̄ in h^4 |
+|---|---|---|---|---|
+| 0.04 | 2.3e-2 | 6.7e-5 | 4.9e-7 | 7.5e-5 |
+| 0.02 | 5.9e-3 (1.9) | 4.7e-6 (3.8) | 1.5e-8 (5.1) | 5.3e-6 (3.8) |
+| 0.01 | 1.5e-3 (1.9) | 3.1e-7 (3.9) | 4.6e-10 (5.0) | 3.5e-7 (3.9) |
+| 0.005 | 3.9e-4 (2.0) | 1.9e-8 (4.0) | 1.4e-11 (5.0) | 2.2e-8 (4.0) |
+
+With a chosen step (Dormand-Prince), tolerances 1e-5, 1e-7, 1e-9: errors 1.7e-5, 2.3e-7, 2.6e-9 with 896, 1417 and 2512
+evaluations.
+
+**Block with four corners** until t = 1, before the end of the accumulation (nine impacts, scratch program): order 2 to 5 found; the
+kernel and the Python prototype, written separately, agree to 1e-11.
+
+**Tests**: `hybridFormulas`, `hybridImpacts` (orders, regular instants, sum of the impulses, chosen step, each step
+rejected once), `hybridImpactsNonlinear` (double pendulum with M(q), beads which hit each other), `hybridErrors`, and python.
+
+**Not implemented, with an exception**: friction, relations depending on the time, equality constraints, contact detection
+(`InteractionManager`).
+
+**Known limits**: an impact with a very small velocity, or a penetration shorter than h/8, may be missed at one step. It is then
+found at the next step if the gap is still negative and closing, and measured from its value otherwise.
+
+<a name="h2"></a>
+## Stage H2: lasting contacts
+
+Nothing to add in the program of the user: accumulation, rest and reopening are treated by the same class.
+`closedContacts()` gives the contacts closed at the end of the step.
+
+**Smooth parts.** The closed contacts are bilateral constraints in each Runge-Kutta stage,
+`(G M^-1 G^T) λ = -(G M^-1 F + G' v)`. `G' v` comes from `setComputeContactMatrixDotFunction` if it is given; otherwise from a
+difference of `G v` along v, of order 4, with a step h/16 (decision 5). On the block, both give the same motion to less than 1e-9. At the
+end of the step, q then v are projected, as proposed [above](#projection).
+
+**Events.** The function located by the ITP method is the smallest of the gaps of the open contacts and of the multipliers of the
+closed ones (made dimensionless). The multipliers are checked at the end of the step and at the stages, without additional
+evaluation inside: an unloading shorter than the distance between two stages may be missed.
+
+**Closing**, after each critical interval. Three points complete the [rule](#closing):
+
+1. *Units*. The note compared a height with h̄, which is a time. The bounce is neglected if its height `u^2 / 2a` is
+   smaller than `a τ h̄`, that is `|u| <= a sqrt(2 τ h̄)`: its duration is then smaller than `2 sqrt(2 τ h̄)`. With a chosen step,
+   the height is also smaller than half of `position_tolerance`.
+2. *Acceleration a*. With several contacts, a contact may be held by the reaction on another one:
+   `a = max(-b_i, W_ii λ_i)`, with b the accelerations without reaction. The contacts whose velocity is too large are removed, and the
+   complementarity problem is solved again.
+3. *After the projection*, the choice is made again as long as it adds contacts: to close two supports of a beam also puts the third
+   one at rest.
+
+**Impulses.** In a smooth step, `lambda(1)` is the integral of the reaction (weights of the method) plus the impulse of the
+projection. The sum of all the `lambda(1)` balances the change of momentum (checked in the tests). The mean force is
+`lambda(1) / timeStep()`.
+
+**Redundant contacts.** The smooth parts use the multipliers of minimal norm. A negative one is an event only if the complementarity
+problem has no solution which keeps all the contacts closed. This problem is solved with `W + 1e-12 I` (after scaling), so its
+solution is unique. *The one-step problem of the critical interval is the one of the user*, and its matrix is singular: on
+36 falls of a block with three aligned contacts on each long side, Lemke (the default) fails 2 times, `SICONOS_LCP_PGS` and
+`SICONOS_LCP_ENUM` never. **A failure is now an exception**: before, the simulation went on with a wrong result after a simple warning.
+
+**Ball** (impacts at 1, 2, 2.5..., rest from t = 3, opening at t = 4, exact solution), h = 0.01: error 1.5e-10 with RK4 and e = 1/2,
+3e-15 with e = 0.
+
+**Order** (largest error at the regular instants, reference Dormand-Prince with h = 0.0025):
+
+| h | forced ball, order 2 | RK4 | block, order 2 | RK4 |
+|---|---|---|---|---|
+| 0.02 | 2.1e-3 | 2.4e-7 | 2.0e-3 | 8.2e-7 |
+| 0.01 | 5.1e-4 (2.0) | 1.5e-8 (4.0) | 2.6e-4 (3.0) | 2.5e-8 (5.0) |
+| 0.005 | 1.3e-4 (2.0) | 9.1e-10 (4.0) | 3.2e-5 (3.0) | 7.9e-10 (5.0) |
+
+The free flights of the block are exact, hence one order more.
+
+**Comparison with the Python prototype** (RK4, h = 0.00125), t = 2, constant steps:
+
+| h | real inertia, order 4 | order 5 | large inertia, order 2 | order 4 | order 5 |
+|---|---|---|---|---|---|
+| 0.02 | 8.2e-7 | 1.6e-8 | 1.8e-4 | 8.6e-9 | 4.0e-10 |
+| 0.01 | 2.7e-8 | 2.5e-10 | 5.2e-5 | 4.7e-10 | 6.5e-12 |
+| 0.005 | 8.2e-10 | 9.9e-12 | 1.4e-5 | 4.8e-11 | 8.6e-14 |
+| 0.0025 | 5.7e-12 | 1.0e-11 | 3.5e-6 | 3.8e-12 | 9.9e-14 |
+
+The closings and the opening (first corner, when the second one hits the ground) are at the same instants in both programs.
+
+**Tests**: `hybridClosedContacts` (the cases above, chosen step, each step rejected once, redundant contact, `G'` given or not),
+`hybridFormulas` (the two linear problems), and python (rest after an accumulation, e = 0.9).
+
+**Limits**: no friction; a closed contact is kept closed if the user changes the state of a system between two steps; the mass is
+factorized again for each closed contact when it depends on q; `max_per_step` (1000) critical intervals at most in one step, to be
+increased for e close to 1.
+
+<a name="h3"></a>
+## Stage H3: tutorial
+
+`RockingBlockTS-Hybrid.cpp` in `examples/mechanics/RockingBlock` of siconos-tutorials: block with four corners, orders
+compared with `TimeStepping`, balance of the impulses. `tools/view_hybrid.py` draws the motion, the errors and the
+impacts, with an animation (`--gif`). `lambda(1)` is the impulse of each visible step, see [H1](#h1) and [H2](#h2).
 
 <a name="limits"></a>
 ## Limits

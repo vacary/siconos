@@ -147,12 +147,43 @@ def test_hybrid_time_stepping():
         assert abs(oscillator.q()[0] - math.cos(2.0)) < 1e-6
         assert s.statistics.largest_step > 1e-2
 
-    nsds, _, _ = bouncing_ball(1.0)  # contacts: not implemented yet
+    # impacts of the bouncing ball (exact flights: only the critical intervals have an error)
+    nsds, ball, inter = bouncing_ball(3.0)
     s = ss.HybridTimeStepping(
         nsds,
-        ss.TimeDiscretisation(0.0, 0.01),
+        ss.TimeDiscretisation(0.0, 0.05),
         ss.classicalRK4(),
         si.MoreauJeanOSI(0.5),
+        nsf.LCP(),
     )
-    with pytest.raises(Exception, match="contacts"):
+    with pytest.raises(Exception, match="setCriticalIntervalOptions"):
         s.computeOneStep()
+    s.setCriticalIntervalOptions(ss.CriticalIntervalOptions(1.0))
+    error = 0.0
+    while s.hasNextEvent():
+        s.computeOneStep()
+        error = max(error, abs(ball.q()[0] - exact(s.nextTime())))
+        assert (inter.lambda_python(1)[0] > 0.0) == s.isCriticalInterval()
+        s.nextStep()
+    assert error < 1e-5
+    assert s.statistics.critical_intervals == 4
+
+    # accumulation of the impacts until t = 8.6, then rest: the impulses balance the weight
+    nsds, ball, inter = bouncing_ball(10.0)
+    s = ss.HybridTimeStepping(
+        nsds,
+        ss.TimeDiscretisation(0.0, 0.05),
+        ss.classicalRK4(),
+        si.MoreauJeanOSI(0.5),
+        nsf.LCP(),
+    )
+    s.setCriticalIntervalOptions(ss.CriticalIntervalOptions(1.0, max_per_step=500))
+    impulse = 0.0
+    while s.hasNextEvent():
+        s.computeOneStep()
+        impulse += inter.lambda_python(1)[0]
+        s.nextStep()
+    assert len(s.closedContacts()) == 1
+    assert abs(ball.q()[0]) < 1e-14 and abs(ball.velocity()[0]) < 1e-14
+    assert inter.lambda_python(1)[0] == pytest.approx(G * 0.05, rel=1e-9)
+    assert impulse == pytest.approx(G * 10.0, rel=1e-9)

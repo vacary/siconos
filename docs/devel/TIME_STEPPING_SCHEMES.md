@@ -1009,13 +1009,15 @@ Tests: `TimeSteppingSchemesTest::adaptiveStep*`, `kernel/python/tests/test_adapt
 
 ## Runge-Kutta in the smooth parts (`HybridTimeStepping`)
 
-First stage of a hybrid scheme: Moreau's scheme around the events, a Runge-Kutta method elsewhere. **Only the
-smooth motion is implemented**: a model with contacts throws an exception. Each step is one step of an explicit
-Runge-Kutta method for
+Hybrid scheme (Acary, APNUM 2012, section 5): a Runge-Kutta method of order p in the smooth parts, and Moreau's scheme
+in *critical intervals* of length h̄ ~ h^(p+1) which contain the impacts. The order p is kept with impacts, accumulations
+and lasting contacts. Friction is not implemented (exception).
 
-    M(q) v' = F(t, q, v),    q' = v
+Each smooth step is one step of an explicit Runge-Kutta method for
 
-computed for all the systems together. The order is the one of the method, also with a mass depending on
+    M(q) v' = F(t, q, v) + G^T λ,    q' = v,    G v' + G' v = 0
+
+where G is the contact matrix of the closed contacts, computed for all the systems together, then projected on their constraints. The order is the one of the method, also with a mass depending on
 the position, where `MoreauJeanOSI` is of order 1. The method is explicit: h is limited by the stability with
 stiff forces.
 

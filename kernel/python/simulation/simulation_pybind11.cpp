@@ -321,6 +321,25 @@ PYBIND11_MODULE(simulation, m) {
   m.def("dormandPrince54", &siconos::simulation::runge_kutta::dormandPrince54,
         "pair of Dormand and Prince: order 5, error estimate with the method of order 4");
 
+  using siconos::simulation::CriticalIntervalOptions;
+  py::class_<CriticalIntervalOptions>(
+      m, "CriticalIntervalOptions",
+      "short intervals of HybridTimeStepping which contain the "
+      "impacts, integrated with the scheme of Moreau")
+      .def(py::init([](double characteristic_time, bool local_order, double minimal_length,
+                       unsigned int max_per_step) {
+             return CriticalIntervalOptions{characteristic_time, local_order, minimal_length,
+                                            max_per_step};
+           }),
+           py::arg("characteristic_time"), py::arg("local_order") = true,
+           py::arg("minimal_length") = 0.0, py::arg("max_per_step") = 1000)
+      .def_readwrite("characteristic_time", &CriticalIntervalOptions::characteristic_time)
+      .def_readwrite("local_order", &CriticalIntervalOptions::local_order,
+                     "length in h^(p+1) (True) or h^p (False)")
+      .def_readwrite("minimal_length", &CriticalIntervalOptions::minimal_length)
+      .def_readwrite("max_per_step", &CriticalIntervalOptions::max_per_step,
+                     "largest number of critical intervals in one smooth step");
+
   using siconos::simulation::RungeKuttaStepOptions;
   py::class_<RungeKuttaStepOptions>(m, "RungeKuttaStepOptions",
                                     "choice of the step of HybridTimeStepping, from the error "
@@ -349,6 +368,9 @@ PYBIND11_MODULE(simulation, m) {
   py::class_<HybridStatistics>(m, "HybridStatistics")
       .def_readonly("runge_kutta_steps", &HybridStatistics::runge_kutta_steps)
       .def_readonly("evaluations", &HybridStatistics::evaluations)
+      .def_readonly("location_steps", &HybridStatistics::location_steps)
+      .def_readonly("critical_intervals", &HybridStatistics::critical_intervals)
+      .def_readonly("longest_critical_interval", &HybridStatistics::longest_critical_interval)
       .def_readonly("rejected", &HybridStatistics::rejected)
       .def_readonly("forced", &HybridStatistics::forced)
       .def_readonly("smallest_step", &HybridStatistics::smallest_step)
@@ -357,7 +379,8 @@ PYBIND11_MODULE(simulation, m) {
   py::class_<HybridTimeStepping, siconos::simulation::TimeStepping, py::smart_holder>(
       m, "HybridTimeStepping",
       "time-stepping with an explicit Runge-Kutta method in the smooth parts of the motion. "
-      "Contacts are not implemented yet: a model with interactions raises an exception")
+      "The impacts are enclosed in short intervals, integrated with the scheme of Moreau. The "
+      "contacts which stay closed are constraints of the smooth parts")
       .def(py::init<std::shared_ptr<siconos::modeling::NonSmoothDynamicalSystem>,
                     std::shared_ptr<siconos::simulation::TimeDiscretisation>,
                     const ButcherTable&,
@@ -372,6 +395,12 @@ PYBIND11_MODULE(simulation, m) {
            py::arg("nsds"), py::arg("h0"), py::arg("options"), py::arg("table"),
            py::arg("osi"), py::arg("osnspb") = nullptr,
            "step chosen from the error estimate of an embedded pair")
+      .def("setCriticalIntervalOptions", &HybridTimeStepping::setCriticalIntervalOptions,
+           py::arg("options"), "required if the model has contacts")
+      .def("isCriticalInterval", &HybridTimeStepping::isCriticalInterval,
+           "true if the last computed step is a critical interval")
+      .def("closedContacts", &HybridTimeStepping::closedContacts,
+           "the interactions which are closed at the end of the last computed step")
       .def_property_readonly("table", &HybridTimeStepping::table,
                              py::return_value_policy::copy)
       .def_property_readonly("statistics", &HybridTimeStepping::statistics,

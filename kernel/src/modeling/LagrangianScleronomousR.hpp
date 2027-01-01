@@ -123,6 +123,9 @@ class LagrangianScleronomousR : public LagrangianR {
   void setComputeContactMatrixDotFunction(
       const siconos::modeling::func_prototypes::FunctionBVBV_M& fct);
 
+  /** \return true if a function for \f$ \dot H(q, \dot q) \f$ has been given */
+  bool hasContactMatrixDot() const { return hasContactMatrixDot_; }
+
   /** Update \f$ \dot H(q, \dot q) \f$
    *  @param q 'list' of state vectors (for all ds involved in the interaction)
    *  @param qdot 'list' of state vectors (for all ds involved in the interaction)

@@ -11,6 +11,7 @@
 #ifndef HybridTimeStepping_H
 #define HybridTimeStepping_H
 
+#include <functional>
 #include <limits>
 #include <memory>
 #include <vector>
@@ -19,10 +20,86 @@
 #include "TimeStepping.hpp"
 
 namespace siconos::modeling {
+class Interaction;
 class LagrangianDS;
+}  // namespace siconos::modeling
+
+namespace siconos::integrators {
+class MoreauJeanOSI;
 }
 
 namespace siconos::simulation {
+
+/** Parameters of the critical intervals, the short intervals which contain the impacts */
+struct CriticalIntervalOptions {
+  /** a characteristic time tau of the problem. No default value: with it, the length of the
+   *  intervals does not depend on the unit of time */
+  double characteristic_time{std::numeric_limits<double>::quiet_NaN()};
+  /** true: length in h^{p+1}, the local order of the method (Acary, 2012). false: h^p, enough
+   *  for the global order p, since the number of impacts does not grow as 1/h */
+  bool local_order{true};
+  /** smallest length. 0: from the final time and the round-off errors */
+  double minimal_length{0.};
+  /** largest number of critical intervals in one smooth step: exception beyond. An
+   *  accumulation of impacts needs about log(h) / log(e) of them */
+  unsigned int max_per_step{1000};
+};
+
+/** Formulas of the hybrid scheme, without simulation */
+namespace hybrid {
+
+/** Length of the critical intervals: \f$ \tau (h/\tau)^r \f$, with r = p + 1 or p, between a
+ *  smallest length and h.
+ *
+ *  \param h length of the smooth steps
+ *  \param order order p of the Runge-Kutta method
+ *  \param options parameters
+ *  \param smallest smallest length
+ *  \return the length
+ */
+double criticalLength(double h, int order, const CriticalIntervalOptions& options,
+                      double smallest);
+
+/** Values of an event function at both ends of an interval which contains its zero */
+struct Bracket {
+  double lower; /**< f(lower) >= 0 */
+  double upper; /**< f(upper) < 0 */
+  double f_lower;
+  double f_upper;
+};
+
+/** Reduce an interval which contains a zero with the ITP method (I.F.D. Oliveira, R.H.C.
+ *  Takahashi, ACM Trans. Math. Softw. 47, 2020): never more than one evaluation more than the
+ *  bisection, and much less for a smooth function.
+ *
+ *  \param f the function
+ *  \param bracket the interval, with f(lower) > 0 and f(upper) < 0
+ *  \param width largest width of the result
+ *  \return the reduced interval
+ */
+Bracket reduceBracket(const std::function<double(double)>& f, Bracket bracket, double width);
+
+/** Multipliers of contacts which are all closed: solution of minimal norm of
+ *  \f$ W \lambda + b = 0 \f$ (least squares if the contacts are redundant and W singular).
+ *
+ *  \param W matrix \f$ G M^{-1} G^\top \f$
+ *  \param b accelerations of the contacts without reaction
+ *  \return lambda, of any sign
+ */
+siconos::algebra::SiconosVector solveClosed(const siconos::algebra::SiconosDenseMatrix& W,
+                                            const siconos::algebra::SiconosVector& b);
+
+/** Complementarity problem \f$ 0 \le W \lambda + b \perp \lambda \ge 0 \f$. W is scaled, and
+ *  1e-12 is added to its diagonal: the solution is then unique, redundant contacts included.
+ *
+ *  \param W symmetric positive matrix, may be singular
+ *  \param b vector
+ *  \return lambda
+ */
+siconos::algebra::SiconosVector solveComplementarity(
+    const siconos::algebra::SiconosDenseMatrix& W, const siconos::algebra::SiconosVector& b);
+
+}  // namespace hybrid
 
 /** Parameters of the choice of the step from the error estimate of an embedded Runge-Kutta
  *  pair. The three first have no default value: they depend on the problem. */
@@ -54,11 +131,19 @@ struct HybridStatistics {
   unsigned int runge_kutta_steps{0};
   /** evaluations of the accelerations of the whole model */
   unsigned int evaluations{0};
+  /** steps of the Runge-Kutta method used to locate the impacts, included in the first counter
+   */
+  unsigned int location_steps{0};
+  /** critical intervals, integrated with the scheme of Moreau */
+  unsigned int critical_intervals{0};
+  /** longest critical interval */
+  double longest_critical_interval{0.};
   /** steps rejected by the error estimate */
   unsigned int rejected{0};
   /** steps accepted with h_min although the estimate is larger than the tolerance */
   unsigned int forced{0};
-  /** shortest and longest accepted steps (the last one, cut at the final time, excluded) */
+  /** shortest and longest steps accepted by the error estimate, before they are cut by an
+   *  impact (the last one, cut at the final time, excluded) */
   double smallest_step{std::numeric_limits<double>::infinity()};
   double largest_step{0.};
 };
@@ -70,11 +155,30 @@ struct HybridStatistics {
  *  An event is enclosed in a short interval, integrated with the scheme of Moreau, and the
  *  rest of the step with a Runge-Kutta method.
  *
- *  **Present state (stage H0): smooth motion only.** Each step is one step of an explicit
- *  Runge-Kutta method for
- *  \f[ M(q) \dot v = F(t, q, v), \quad \dot q = v \f]
- *  computed for all the systems together, since the forces may couple them. Contacts are not
- *  implemented: a model with interactions throws an exception.
+ *  The smooth parts are integrated with an explicit Runge-Kutta method for
+ *  \f[ M(q) \dot v = F(t, q, v) + G^\top \lambda, \quad \dot q = v, \quad
+ *  G \dot v + \dot G v = 0 \f]
+ *  where G is the contact matrix of the *closed* contacts, computed for all the systems
+ *  together, since the forces may couple them. At the end of each of these steps, q and v are
+ *  projected on the constraints of the closed contacts. When an open contact closes or a
+ *  closed one opens (lambda < 0) between t and t + h, this step is replaced by up to three
+ *  steps, *all visible by the user*:
+ *  - from t to t1, just before the event (Runge-Kutta);
+ *  - the *critical interval* from t1 to t2 = t1 + hb, with the scheme of Moreau (MoreauJeanOSI
+ *    and the one-step problem). hb is hybrid::criticalLength(), of the order of h^{p+1};
+ *  - from t2 to t + h (Runge-Kutta), where another event may be found.
+ *
+ *  The contacts which are closed after a critical interval are those with a small gap, a small
+ *  velocity u, and a positive multiplier in the complementarity problem on the accelerations.
+ *  With a the acceleration which closes the contact, u is small if the next bounce, of height
+ *  u^2 / 2a, is not larger than a tau hb (and position_tolerance, if given): the end of an
+ *  accumulation of impacts is thus replaced by one closing.
+ *
+ *  The regular instants are still reached. As for any simulation with variable steps, loop
+ * with hasNextEvent() and read nextTime(). lambda(1) is the impulse of the step just computed:
+ *  in a smooth step, the integral of the reaction of the closed contacts.
+ *
+ *  With contacts, setCriticalIntervalOptions() is required. Friction is not implemented.
  *
  *  Same use as TimeStepping: computeOneStep() then nextStep(). setNextTimeStep() and
  *  rejectStep() can be used.
@@ -108,6 +212,62 @@ class HybridTimeStepping : public TimeStepping {
   /** length asked for the next step (adaptive_ only) */
   double next_step_{0.};
 
+  CriticalIntervalOptions critical_options_;
+
+  /** the unilateral contacts */
+  std::vector<std::shared_ptr<siconos::modeling::Interaction>> contacts_{};
+
+  /** place of the columns of the contact matrix of a contact, for one of its systems */
+  struct Columns {
+    siconos::algebra::Index local;  /**< first column in the matrix of the relation */
+    siconos::algebra::Index global; /**< first component in q_ and v_ */
+    siconos::algebra::Index size;
+  };
+  /** for each contact, its one or two systems */
+  std::vector<std::vector<Columns>> columns_{};
+
+  /** closed contacts during the present step, and after it. The second ones become the first
+   *  ones at the next step, unless this one is rejected. */
+  std::vector<std::shared_ptr<siconos::modeling::Interaction>> closed_now_{}, closed_next_{};
+
+  /** closed_now_, by their rank in contacts_ */
+  std::vector<siconos::algebra::Index> closed_{};
+
+  /** Matrices of a set of contacts */
+  struct ContactMatrices {
+    siconos::algebra::SiconosDenseMatrix G{};   /**< one row for each contact */
+    siconos::algebra::SiconosDenseMatrix MiG{}; /**< \f$ M^{-1} G^\top \f$ */
+    siconos::algebra::SiconosDenseMatrix W{};   /**< \f$ G M^{-1} G^\top \f$ */
+  };
+
+  /** multipliers of the closed contacts at the stages of the last Runge-Kutta step, and their
+   *  reactionMargin() */
+  std::vector<siconos::algebra::SiconosVector> stage_lambdas_{};
+  std::vector<double> stage_margins_{};
+
+  /** duration used to differentiate the contact matrices */
+  double difference_{0.};
+
+  /** the integrator, for the critical intervals */
+  std::shared_ptr<siconos::integrators::MoreauJeanOSI> moreau_{nullptr};
+
+  /** the step just computed ends before an impact: the next one is a critical interval */
+  bool critical_is_next_{false};
+  double critical_length_{0.};
+
+  /** the last computed step is a critical interval */
+  bool is_critical_{false};
+
+  /** critical intervals since the last complete smooth step */
+  unsigned int intervals_in_step_{0};
+
+  /** Regular instants, grid_origin_ + grid_count_ grid_step_, used once a step has been cut by
+   *  an impact (constant step only) */
+  bool grid_is_cut_{false};
+  double grid_origin_{0.};
+  unsigned int grid_count_{0};
+  double grid_step_{0.};
+
   /** the systems, in the order of the vectors q_ and v_ */
   std::vector<std::shared_ptr<siconos::modeling::LagrangianDS>> systems_{};
 
@@ -126,7 +286,52 @@ class HybridTimeStepping : public TimeStepping {
   void setState(const siconos::algebra::SiconosVector& q,
                 const siconos::algebra::SiconosVector& v);
 
-  /** a = M(q)^{-1} F(t, q, v). The state of the systems is modified. */
+  /** a = M(q)^{-1} F(t, q, v), without the contacts. The state of the systems is modified. */
+  void computeFreeAcceleration(double t, const siconos::algebra::SiconosVector& q,
+                               const siconos::algebra::SiconosVector& v,
+                               Eigen::Ref<siconos::algebra::SiconosVector> a);
+
+  /** matrices of some contacts, for the present state of the systems
+   *  \param t time
+   *  \param set ranks of the contacts in contacts_ */
+  ContactMatrices contactMatrices(double t, const std::vector<siconos::algebra::Index>& set);
+
+  /** \return \f$ \dot G v \f$ for some contacts: from the function of the relation if it is
+   *  given, otherwise by a difference of G along v (order 4)
+   *  \param t time
+   *  \param set ranks of the contacts
+   *  \param q positions
+   *  \param v velocities */
+  siconos::algebra::SiconosVector contactMatrixDotV(
+      double t, const std::vector<siconos::algebra::Index>& set,
+      const siconos::algebra::SiconosVector& q, const siconos::algebra::SiconosVector& v);
+
+  /** \return a number > 0 if the closed contacts stay closed, < 0 if one must open: smallest
+   *  multiplier, divided by a scale of the accelerations. With redundant contacts, the
+   *  multipliers are not unique: < 0 only if no positive ones exist.
+   *  \param W matrix of the closed contacts
+   *  \param b accelerations without reaction
+   *  \param lambda their multipliers
+   *  \param scale scale of the accelerations */
+  static double reactionMargin(const siconos::algebra::SiconosDenseMatrix& W,
+                               const siconos::algebra::SiconosVector& b,
+                               const siconos::algebra::SiconosVector& lambda, double scale);
+
+  /** Put the closed contacts exactly on their constraints: projection of q_ then v_, in the
+   *  metric of the mass.
+   *  \param t time
+   *  \return the impulses which change v_ */
+  siconos::algebra::SiconosVector project(double t);
+
+  /** Choose the contacts which are closed after a critical interval, from q_ and v_
+   *  \param t end of the interval
+   *  \param h its length
+   *  \param speeds absolute velocities of the contacts before the interval */
+  void chooseClosedContacts(double t, double h, const siconos::algebra::SiconosVector& speeds);
+
+  /** acceleration with the closed contacts as bilateral constraints:
+   *  \f$ M a = F + G^\top \lambda,\ G a + \dot G v = 0 \f$. Adds one element to
+   *  stage_lambdas_ and stage_margins_. The state of the systems is modified. */
   void computeAcceleration(double t, const siconos::algebra::SiconosVector& q,
                            const siconos::algebra::SiconosVector& v,
                            Eigen::Ref<siconos::algebra::SiconosVector> a);
@@ -134,9 +339,44 @@ class HybridTimeStepping : public TimeStepping {
   /** q_ and v_ = state at the beginning of the step */
   void loadInitialState();
 
-  /** compute q_ and v_ at the end of the current step
+  /** compute q_ and v_ after a duration, from the beginning of the current step
+   *  \param h the duration
    *  \param first_stage_known see runge_kutta::explicitStep() */
-  void computeRungeKuttaStep(bool first_stage_known);
+  void computeRungeKuttaStep(double h, bool first_stage_known);
+
+  /** choose the end of the step to compute: a regular instant, or next_step_ */
+  void chooseStepEnd();
+
+  /** \return the smallest length of a step that the events manager accepts */
+  double smallestStep() const;
+
+  /** \return the gaps of contacts_ for given positions. The state is modified.
+   *  \param t time
+   *  \param q positions
+   *  \param v velocities */
+  siconos::algebra::SiconosVector gaps(double t, const siconos::algebra::SiconosVector& q,
+                                       const siconos::algebra::SiconosVector& v);
+
+  /** Look for the first event in the Runge-Kutta step just computed: gap of an open contact
+   *  or multiplier of a closed one which becomes negative. If there is one, q_ and v_ are the
+   *  state just before it.
+   *
+   *  \param[in,out] h length of the step, reduced if there is an event. Zero: event at the
+   *  beginning
+   *  \param critical_length length of the critical interval
+   *  \return true if there is an event
+   */
+  bool locateEvent(double& h, double critical_length);
+
+  /** one step of the scheme of Moreau
+   *  \param h its length */
+  void computeCriticalInterval(double h);
+
+  /** copy q_ and v_ to the systems, with the forces saved in the memories by nextStep() */
+  void finishState();
+
+  /** end of a smooth step: projection, state, forces and outputs of the relations */
+  void finishSmoothStep();
 
   /** \return the estimate of the error of the last step divided by the tolerances */
   double scaledError();
@@ -193,6 +433,23 @@ class HybridTimeStepping : public TimeStepping {
 
   /** \return the coefficients of the Runge-Kutta method */
   const runge_kutta::ButcherTable& table() const { return table_; }
+
+  /** Parameters of the critical intervals. Required if the model has contacts.
+   *
+   *  \param options the parameters, characteristic_time must be given
+   */
+  void setCriticalIntervalOptions(const CriticalIntervalOptions& options);
+
+  /** \return the parameters of the critical intervals */
+  const CriticalIntervalOptions& criticalIntervalOptions() const { return critical_options_; }
+
+  /** \return true if the last computed step is a critical interval */
+  bool isCriticalInterval() const { return is_critical_; }
+
+  /** \return the contacts which are closed at the end of the last computed step */
+  const std::vector<std::shared_ptr<siconos::modeling::Interaction>>& closedContacts() const {
+    return closed_next_;
+  }
 
   /** \return the parameters of the choice of the step */
   const RungeKuttaStepOptions& stepOptions() const { return options_; }
