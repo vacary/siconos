@@ -23,6 +23,7 @@
 #include "Lagrangian2dVelocityR.hpp"
 #include "NewtonEulerVelocityAngularVelocityR.hpp"
 #include "NewtonEulerVelocityR.hpp"
+#include "NonSmoothDynamicalSystem.hpp"
 #include "RigidBody2dDS.hpp"
 #include "RigidBodyDS.hpp"
 #include "SiconosCollisionManager.hpp"
@@ -30,6 +31,7 @@
 #include "SiconosShape.hpp"
 #include "SpaceFilter.hpp"
 #include "StaticBody.hpp"
+#include "TerrainCollisionManager.hpp"
 #include "keep_alive_pybind11.hpp"
 
 // Required, see https://pybind11.readthedocs.io/en/stable/advanced/cast/stl.html
@@ -174,6 +176,39 @@ PYBIND11_MODULE(_collision, m) {
       m, "SiconosCollisionManager")
       .def("insertNonSmoothLaw",
            &siconos::collision::SiconosCollisionManager::insertNonSmoothLaw);
+
+  using siconos::collision::TerrainCollisionManager;
+  py::class_<TerrainCollisionManager, siconos::collision::SiconosCollisionManager,
+             py::smart_holder>(
+      m, "TerrainCollisionManager",
+      "contacts between the vertices of the convex hulls of rigid bodies and a fixed terrain "
+      "made of triangles, z(x, y). Gives the gaps to HybridTimeStepping")
+      .def(py::init<>())
+      .def(
+          "addStaticBody",
+          [](TerrainCollisionManager& self,
+             siconos::collision::SiconosContactorSet& contactors,
+             const std::optional<Eigen::Ref<const siconos::algebra::SiconosVector>>& position,
+             int number) {
+            return self.addStaticBody(
+                std::make_shared<siconos::collision::SiconosContactorSet>(contactors),
+                position, number);
+          },
+          py::arg("contactors"), py::arg("position") = std::nullopt, py::arg("number") = 0)
+      .def("removeStaticBody", &TerrainCollisionManager::removeStaticBody)
+      .def("removeBody", &TerrainCollisionManager::removeBody)
+      .def("setMargin", &TerrainCollisionManager::setMargin, py::arg("margin"),
+           "distance added to the one that a vertex may travel in a step")
+      .def("numberOfContacts", &TerrainCollisionManager::numberOfContacts)
+      .def(
+          "gaps",
+          [](TerrainCollisionManager& self,
+             const siconos::modeling::NonSmoothDynamicalSystem& nsds) {
+            siconos::algebra::SiconosVector gaps;
+            self.computeGaps(nsds, gaps);
+            return gaps;
+          },
+          py::arg("nsds"), "signed distances between the vertices and the terrain");
 
   py::class_<siconos::collision::StaticBody, py::smart_holder>(m, "StaticBody")
       .def(py::init<>())

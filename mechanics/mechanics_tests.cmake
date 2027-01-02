@@ -32,6 +32,10 @@ if(WITH_TESTING)
   begin_tests(src/collision/convex/test DEPS "numerics;kernel;CPPUNIT::CPPUNIT")
   new_test(SOURCES ConvexPolyhedronTest.cpp ${SIMPLE_TEST_MAIN})
 
+  # ---- Vertices of rigid bodies against a terrain, TimeStepping and HybridTimeStepping ----
+  begin_tests(src/collision/test DEPS "numerics;kernel;CPPUNIT::CPPUNIT")
+  new_test(SOURCES TerrainContactTest.cpp ${SIMPLE_TEST_MAIN})
+
   # --- Plasticity Components tests ----
   begin_tests(src/fem/native/test DEPS "numerics;kernel;CPPUNIT::CPPUNIT")
   new_test(SOURCES SolidLinearTIDSTest.cpp ${SIMPLE_TEST_MAIN})
