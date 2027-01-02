@@ -1,8 +1,8 @@
 # Kernel: `HybridTimeStepping` with friction and `NewtonEulerDS`
 
-**Status**: design note of 2027-01-01 for stage H6 of [HYBRID_TIME_STEPPING.md](HYBRID_TIME_STEPPING.md). Stage H6a
-(`NewtonEulerDS` without friction) is implemented: [result](#h6a). **The rest is a plan.** The measurements come from Python prototypes,
-not from the kernel, except in the section on H6a. Names of new classes and functions are proposals.
+**Status**: design note of 2027-01-01 for stage H6 of [HYBRID_TIME_STEPPING.md](HYBRID_TIME_STEPPING.md). Stages H6a
+(`NewtonEulerDS` without friction, [result](#h6a)) and H6b (friction in 2D, [result](#h6b)) are implemented. **The rest is a plan.** The
+measurements come from Python prototypes, not from the kernel, except in the sections on H6a and H6b. Names of new classes and functions are proposals.
 
 Contents:
 
@@ -14,6 +14,7 @@ Contents:
 - [Changes in the kernel](#kernel)
 - [Stages](#stages)
 - [Stage H6a: result](#h6a)
+- [Stage H6b: result](#h6b)
 - [Not tried, limits](#limits)
 - [Decisions to take](#decisions)
 
@@ -261,7 +262,7 @@ and disappear: the gap is not a smooth function of q, and a high order has no me
 | Stage | Content | Accepted when |
 |---|---|---|
 | H6a (**done**) | `NewtonEulerDS`, smooth motion and contacts without friction | free rotation: orders 2 and 4; bouncing and resting solid; the Lagrangian results are unchanged **bit for bit** |
-| H6b | friction in 2D, redundant contacts included | trials of this note found again; comparison with `TimeStepping` and a very small step |
+| H6b (**done**) | friction in 2D, redundant contacts included | trials of this note found again; comparison with `TimeStepping` and a very small step |
 | H6c | tutorial in 2D: falling block with friction | orders, balance of the impulses |
 | H6d | friction in 3D, contacts not redundant | ball: exact solution; point in 3D; contact with a wall |
 | H6e (separate) | 3D with redundant contacts | to be designed |
@@ -314,7 +315,8 @@ turns at 47 rad/s between two impacts: for h > 0.0025, the error does not decrea
 | 0.00125 | 3.2e-4 (3.7) | 7.9e-10 (4.3) | 0.0025 | 3.1e-6 (2.8) | 5.9e-11 (2.9) |
 
 - *Cube*: three different inertias, 23 rad/s, ends on four corners (redundant contacts). The sum of the impulses balances the weight.
-- *Stack*: a box falls on another one, which lies on the ground; six contacts closed together.
+- *Stack*: a box falls on another one, which lies on the ground; six contacts closed together. The test `hybridSolids` stops at t = 0.25 and
+  uses larger steps, since this case is slow without compiler optimization.
 
 **Two problems found with the solids, and corrected for all the systems**
 
@@ -334,13 +336,82 @@ Also corrected: `NewtonEulerDS::init_lu_mass()` kept the old factorization after
 - *Gap*: a smooth function of q. The contact points may move on the bodies, but contact detection is refused.
 - *Refused, with an exception*: friction, joints, boundary conditions. *Not tried*: relations of the mechanics component.
 
+**Defect of this stage, corrected with H6b.** The contact found by the location is always in the problem, but the projection made just before the
+interval moves the system a little: the contact may then close slightly *after* the interval. Another contact which closes at the same
+instant was left out, and one impact on two contacts became two successive impacts, with another result. Found with a block which
+lands flat on three aligned contacts (redundant), I = 1.25/12: 7 runs out of 42 gave an angle wrong by 0.42, without any message. Now the contacts
+which close at the same time, at the precision h̄, enter the problem together. Scan over 21 steps, each one with and without rejected steps,
+for 20 blocks without friction and 24 with friction: no wrong run out of 1848.
+
+<a name="h6b"></a>
+## Stage H6b: result
+
+Friction in 2D: `NewtonImpactFrictionNSL` of size 2 with e_t = 0, `LagrangianScleronomousR` or `LagrangianLinearTIR`, one-step problem
+`FrictionContact(2, solver)`. Test: `hybridFriction`.
+
+    osnspb = siconos.nonsmooth_formulations.FrictionContact(2, siconos.numerics.solver_ids.SICONOS_FRICTION_2D_LEMKE)
+    s = siconos.simulation.HybridTimeStepping(nsds, td, classicalRK4(), MoreauJeanOSI(0.5), osnspb)
+    s.setCriticalIntervalOptions(CriticalIntervalOptions(1.0))
+    ...
+    s.closedContacts()       # interactions
+    s.slidingDirections()    # for each of them: 0 (sticks), +1 or -1 (sign of the sliding velocity)
+
+**What was done**
+
+- `HybridFriction.{hpp,cpp}`: formulas on the contacts only (reactions for given states, projection of the velocities, choice of the states).
+  They are functions without simulation, tested alone.
+- `HybridTimeStepping`: states of the contacts, two rows for each contact, event u_T·s, normal and tangential impulses in `lambda(1)`.
+- Without friction, the former formulas are used: the results are the same **to the last digit** (17 digits compared).
+
+**Errors** with RK4 (largest difference on q at the regular instants, on x when there is an exact solution). They are those of the prototype:
+
+| Case | h | error, RK4 | order | order of the midpoint method |
+|---|---|---|---|---|
+| point, accumulation then sliding, exact solution | 0.05 to 0.0125 | 1.3e-7, 4.1e-9, 1.3e-10 | 5.0 | 3.2 |
+| point, stick and reversals | 0.05 to 0.0125 | 9.1e-6, 5.7e-7, 3.6e-8 | 4.0 | 2.0 |
+| block on two corners (redundant), exact solution | 0.05 to 0.0125 | 4.5e-9, 2.8e-10, 1.8e-11 | 4.0 | 2.0 |
+| falling block, real inertia | 0.02 to 0.005 | 8.2e-9, 3.4e-10, 7.9e-12 | 5.0 | 3.7 |
+| falling block, large inertia | 0.02 to 0.005 | 2.0e-8, 7.8e-10, 3.3e-11 | 4.6 | 2.2 |
+
+Step chosen by Dormand-Prince with a tolerance 1e-9: errors on x at the end below 3e-10.
+
+**Comparison with other programs**, for the falling blocks, which have no exact solution:
+
+- the Python prototype, with Dormand-Prince: same final x, 0.513648884575 and 0.29885102264, to 1e-10;
+- `TimeStepping`, final x. The difference decreases with its step:
+
+| h of `TimeStepping` | 2e-3 | 5e-4 | 1.25e-4 | 3.1e-5 |
+|---|---|---|---|---|
+| point, reversals | 2.1e-3 | 6.6e-4 | 1.7e-4 | 4.5e-5 |
+| falling block, real inertia | 1.9e-4 | 1.3e-4 | 7.2e-5 | 1.9e-5 |
+| falling block, large inertia | 3.0e-3 | 5.8e-4 | 5.6e-5 | 4.3e-5 |
+
+**Differences with the plan**
+
+- *Problem on the accelerations*: all the combinations are tried, the most sticking ones first, for 6 contacts close together at most (exception
+  beyond). The iterative start from the previous states was not written: not needed for these sizes.
+- *Redundant contacts*: non-negative least squares written in `HybridFriction.cpp`, not `solveComplementarity()`.
+- *Python*: `slidingDirections()` instead of `contactStates()`.
+
+**To know**
+
+- *Impulse outside the cone at the beginning of a lasting contact.* The velocity of the neglected bounces, of the order of sqrt(h̄), is removed by
+  the projection in one step. If the contact then sticks, |λ_T| may be larger than μ λ_N in this step, by about sqrt(h̄): 6e-5, 1.6e-5 and 2e-6 measured for
+  the falling block. Real friction needs a time of this order to do the same: the change on the positions is about h̄, and the order is kept. In the other steps,
+  the impulses are in the cone.
+- *Rejected steps* change the instants of the critical intervals, hence the result, by an amount comparable with the error of the scheme (4.7e-7 for the
+  accumulation with h = 0.05). Same thing without friction.
+- *Painlevé*: exception if `W_NN - μ W_NT s <= 0` for a sliding contact, or if no state is possible. With several contacts, only this condition is checked for
+  each of them, not the whole matrix. Tested on the formulas only, not in a simulation.
+
+**Limits**: 3D friction and friction with a `NewtonEulerDS` are refused, as e_t ≠ 0. *Not tried*: two moving bodies with friction, contacts with and without friction
+together, other solvers than `SICONOS_FRICTION_2D_LEMKE`, mass depending on q.
+
 <a name="limits"></a>
 ## Not tried, limits
 
 - **3D with several contacts**, and impacts with friction in 3D.
-- **Comparison with an independent program** for the falling block: its reference is the same scheme with a smaller step. The other cases in 2D have an exact
-  solution, except the first one.
-- **Several solutions or none** (Painlevé): no case.
+- **Several solutions or none** (Painlevé): no case of simulation.
 - **Forces depending on q and v with friction**: only a spring.
 - **Rolling friction, e_t ≠ 0, cohesive laws, joints**: refused.
 - **Cost for many contacts**: as in H2, keep `TimeStepping` for granular materials.

@@ -1,8 +1,9 @@
 # Kernel: a class `HybridTimeStepping`
 
 **Status**: design note of 2026-12-31. Stages H0 ([result](#h0)), H1 ([result](#h1), impacts), H2
-([result](#h2), lasting contacts), H3 ([tutorial](#h3)), H5 ([result](#h5)) and H6a
-([result](HYBRID_TIME_STEPPING_FRICTION.md#h6a), `NewtonEulerDS`) are implemented; the others are a plan. It details stage A5 of
+([result](#h2), lasting contacts), H3 ([tutorial](#h3)), H5 ([result](#h5)), H6a
+([result](HYBRID_TIME_STEPPING_FRICTION.md#h6a), `NewtonEulerDS`) and H6b
+([result](HYBRID_TIME_STEPPING_FRICTION.md#h6b), friction in 2D) are implemented; the others are a plan. It details stage A5 of
 [ADAPTIVE_TIME_STEPPING.md](ADAPTIVE_TIME_STEPPING.md). Source: V. Acary, *Higher order event
 capturing time-stepping schemes for nonsmooth multibody systems with unilateral constraints and
 impacts*, section 5 and Algorithm 1 ("the paper"; equation numbers are those of the paper). Names of
@@ -312,7 +313,7 @@ it, which keeps the order for a projection at the end of the step). First versio
 | H3 (**done**) | Total impulse in `lambda(1)`, tutorial, documentation | sum of the impulses = change of momentum |
 | H4 (separate) | Implicit RK (Radau IIA, orders 3 and 5) | stiff problem; order 5 of Fig. 4 of the paper |
 | H5 (**done** without contact) | Choice of h by an embedded pair, with the free functions of `step_control` | same error with fewer evaluations than a constant h |
-| H6 (H6a **done**) | `NewtonEulerDS` (H6a), then friction | separate note: [HYBRID_TIME_STEPPING_FRICTION.md](HYBRID_TIME_STEPPING_FRICTION.md) |
+| H6 (H6a, H6b **done**) | `NewtonEulerDS` (H6a), friction in 2D (H6b), then in 3D | separate note: [HYBRID_TIME_STEPPING_FRICTION.md](HYBRID_TIME_STEPPING_FRICTION.md) |
 
 H0 is useful alone: `MoreauJeanOSI` is of order 1 when the mass depends on q, even with theta = 1/2
 ([measure](TIME_STEPPING_SCHEMES.md#adaptive-halving)).
@@ -456,7 +457,7 @@ kernel and the Python prototype, written separately, agree to 1e-11.
 **Tests**: `hybridFormulas`, `hybridImpacts` (orders, regular instants, sum of the impulses, chosen step, each step
 rejected once), `hybridImpactsNonlinear` (double pendulum with M(q), beads which hit each other), `hybridErrors`, and python.
 
-**Not implemented, with an exception**: friction, relations depending on the time, equality constraints, contact detection
+**Not implemented, with an exception**: friction (in 2D since [H6b](HYBRID_TIME_STEPPING_FRICTION.md#h6b)), relations depending on the time, equality constraints, contact detection
 (`InteractionManager`).
 
 **Known limits**: an impact with a very small velocity, or a penetration shorter than h/8, may be missed at one step. It is then
@@ -525,7 +526,7 @@ The closings and the opening (first corner, when the second one hits the ground)
 **Tests**: `hybridClosedContacts` (the cases above, chosen step, each step rejected once, redundant contact, `G'` given or not),
 `hybridFormulas` (the two linear problems), and python (rest after an accumulation, e = 0.9).
 
-**Limits**: no friction; a closed contact is kept closed if the user changes the state of a system between two steps; the mass is
+**Limits**: friction in 2D only ([H6b](HYBRID_TIME_STEPPING_FRICTION.md#h6b)); a closed contact is kept closed if the user changes the state of a system between two steps; the mass is
 factorized again for each closed contact when it depends on q; `max_per_step` (1000) critical intervals at most in one step, to be
 increased for e close to 1.
 
@@ -547,8 +548,8 @@ impacts, with an animation (`--gif`). `lambda(1)` is the impulse of each visible
   any scheme which does not locate the impact exactly.
 - **Friction**: a change between sticking and sliding is an event. A sliding velocity which vanishes, and the
   problem on the accelerations with friction, are not in Algorithm 1. The paper says that friction "may also be treated
-  without any major technical difficulties"; not implemented, see the
-  [design](HYBRID_TIME_STEPPING_FRICTION.md) and its trials.
+  without any major technical difficulties". Implemented in 2D, see the
+  [design, the trials and the result](HYBRID_TIME_STEPPING_FRICTION.md).
 - **Round-off**: with p = 4, h̄ reaches it for h close to 1e-3 (times close to 1 s). A smaller h does not
   improve the result.
 - **Stiff systems** (FEM, compliant contacts): not with explicit RK. Stage H4.
