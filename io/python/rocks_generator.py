@@ -253,12 +253,11 @@ def generate_random_blocks(io, drop_config, rock_config):
         cm = ch.centroid()
         # move the vertices to center the center of mass at 0.0
         vertices = np.array(vertices)[:] - cm[:]
-        # ch = ConvexHull(vertices)
-        # cm = ch.centroid()
-        inertia, _area = ch.inertia(cm)
-        mass_block = rock_config.density * rock_config.volume_max
-
-        inertia = inertia * mass_block
+        # inertia about the center of mass (now the origin), for a density equal to 1
+        ch = ConvexHull(vertices)
+        inertia, volume = ch.inertia([0.0, 0.0, 0.0])
+        mass_block = rock_config.density * volume
+        inertia = rock_config.density * inertia
         # random block shape
         io.add_convex_shape(nameShape, vertices, outsideMargin=0.0)
         io.add_object(

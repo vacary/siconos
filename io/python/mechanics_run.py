@@ -550,6 +550,15 @@ class MechanicsHdf5Runner_run_options(dict):
         )
         create_option(
             d,
+            "build_simulation",
+            "python function, optional",
+            None,
+            """ function (nsds, time_discretisation, osi, osnspb) -> simulation, for the
+                      simulations whose constructor needs other arguments, e.g.
+                      siconos.simulation.HybridTimeStepping. Replaces time_stepping.""",
+        )
+        create_option(
+            d,
             "interaction_manager",
             "SiconosCollisionManager, optional",
             None,
@@ -774,6 +783,15 @@ class MechanicsHdf5Runner_run_options(dict):
             """ log and screen outputs frequency
                       The initial step (k=0) and the first step (k=1) are always written in hdf5 file.
                       if None set equal to 1. set equal to 0 to cancel output""",
+        )
+        create_option(
+            d,
+            "output_period",
+            "float, optional",
+            None,
+            """ results written at the end of the first step after each multiple of this
+                      duration, instead of output_frequency. For the simulations with variable
+                      steps.""",
         )
         create_option(
             d,
@@ -4412,6 +4430,7 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
         if integrator_scheme is not None:
             d["scheme"] = integrator_scheme()
         d["time_stepping"] = "not serialized"  # fix it
+        d["build_simulation"] = "not serialized"
 
         d["start_run_iteration_hook"] = "not serialized"  # fix it
         d["before_next_step_iteration_hook"] = "not serialized"  # fix it
@@ -5244,6 +5263,10 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
                 run_options["projection_tolerance_unilateral"]
             )
             simulation.setConstraintTol(run_options["projection_tolerance"])
+        elif run_options.get("build_simulation") is not None:
+            simulation = run_options["build_simulation"](
+                nsds, timedisc, self._osi, osnspb
+            )
         else:
             simulation = self._time_stepping_class(nsds, timedisc)
             simulation.insertIntegrator(self._osi)
@@ -5455,7 +5478,8 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
         # collected by the collision engine, but it's possible some
         # are not in indexset1.  Meanwhile checking the size of
         # the non-smooth problem is wrong when there are joints.
-        if self.config.use_bullet:
+        # Another interaction manager may have no statistics.
+        if self.config.use_bullet and hasattr(self._interman, "statistics"):
             number_of_contacts = self._interman.statistics().new_interactions_created
             number_of_contacts += (
                 self._interman.statistics().existing_interactions_processed
@@ -5509,6 +5533,8 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
         t0 = self._run_options.get("t0")
         T = self._run_options.get("T")
         h = self._run_options.get("h")
+        output_period = self._run_options.get("output_period")
+        written_period = 0
 
         while self._simulation.hasNextEvent():
             if self._run_options.get("verbose_progress"):
@@ -5548,7 +5574,7 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
                 else:
                     self.print_verbose(
                         "| [warning]. simulation of type",
-                        self._time_stepping_clasimu.__name__,
+                        self._time_stepping_class.__name__,
                         " has no exploded version",
                     )
                     if self.config.backend == "vnative":
@@ -5598,7 +5624,15 @@ class MechanicsHdf5Runner(siconos.io.mechanics_hdf5.MechanicsHdf5):
 
             self.log(self.solver_verbose, with_timer)(number_of_contacts)
 
-            cond = self._output_frequency and (self._k % self._output_frequency == 0)
+            if output_period is not None:
+                # written once for each period, whatever the steps are
+                period = int((self.current_time() - t0) / output_period + 1e-9)
+                cond = period > written_period
+                written_period = period
+            else:
+                cond = self._output_frequency and (
+                    self._k % self._output_frequency == 0
+                )
             if cond or self._k == 1:
                 if verbose:
                     self.print_verbose(

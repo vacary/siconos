@@ -7,11 +7,14 @@
 """The attributes of a bullet body given to add_object are applied by the runner:
 fext replaces the constant external force (the weight), as setConstantFext;
 allow_self_collide: the bodies jointed to a body that does not allow it do not
-collide with it. Rejection of a step with contacts detected by Bullet."""
+collide with it. Rejection of a step with contacts detected by Bullet. Options of the runner
+for another contact detection and another simulation."""
 
 import numpy as np
 import pytest
+import siconos.numerics as sn
 import siconos.simulation as ss
+from scipy import constants
 
 has_bullet = False
 try:
@@ -214,3 +217,84 @@ def test_rejected_steps(tmp_path, monkeypatch):
     assert np.array_equal(dynamic, again[0])
     assert np.array_equal(velocities, again[1])
     assert np.array_equal(contacts, again[2])
+
+
+def test_terrain_build_simulation(tmp_path):
+    """A box falls on a slope made of two triangles, then slides, with the hybrid scheme: run
+    options interaction_manager, build_simulation and output_period
+    (docs/devel/TERRAIN_CONTACT.md). Exact solution: free fall, impact with friction, then
+    sliding with the acceleration g (sin a - mu cos a)."""
+    from siconos.mechanics.collision import TerrainCollisionManager
+
+    g = constants.g  # the one of apply_gravity
+    mu, a, drop, T, period = 0.2, 0.5, 0.5, 0.8, 0.05
+    c, s = np.cos(a), np.sin(a)
+    normal, down = np.array([s, 0, c]), np.array([c, 0, -s])
+    corners = [(x, y, -x * s / c) for x, y in ((-9, -9), (9, -9), (9, 9), (-9, 9))]
+    with open(tmp_path / "slope.stl", "w") as f:
+        f.write("solid slope\n")
+        for triangle in ((0, 1, 2), (0, 2, 3)):
+            f.write("facet normal {} {} {}\nouter loop\n".format(*normal))
+            f.writelines(
+                "vertex {!r} {!r} {!r}\n".format(*map(float, corners[k]))
+                for k in triangle
+            )
+            f.write("endloop\nendfacet\n")
+        f.write("endsolid slope\n")
+
+    filename, simulations = str(tmp_path / "slope.hdf5"), []
+    config = smrun.RunnerConfig(backend="bullet")
+    with smrun.MechanicsHdf5Runner(io_filename=filename, config=config) as io:
+        io.add_mesh_from_file("Slope", str(tmp_path / "slope.stl"))
+        io.add_convex_shape(
+            "Box",
+            [(x, y, z) for x in (-0.3, 0.3) for y in (-0.3, 0.3) for z in (-0.1, 0.1)],
+        )
+        io.add_Newton_impact_friction_nsl("contact", mu=mu, e=0.0)
+        io.add_object("slope", [smct.Contactor("Slope")], translation=[0, 0, 0])
+        io.add_object(
+            "box",
+            [smct.Contactor("Box")],
+            translation=0.1 * normal + [0, 0, drop],
+            orientation=[np.cos(a / 2), 0, np.sin(a / 2), 0],
+            mass=1,
+            inertia=[0.4 / 12, 0.4 / 12, 0.72 / 12],
+        )
+
+    def hybrid(nsds, _time_discretisation, osi, osnspb):
+        flight = ss.RungeKuttaStepOptions(
+            h_min=1e-7, h_max=0.05, position_tolerance=1e-8
+        )
+        simulation = ss.HybridTimeStepping(
+            nsds, 1e-2, flight, ss.dormandPrince54(), osi, osnspb
+        )
+        simulation.setContactStepOptions(ss.ContactStepOptions(1e-7, 1e-2, 1e-6))
+        simulations.append(simulation)
+        return simulation
+
+    options = smrun.MechanicsHdf5Runner_run_options()
+    options["T"], options["h"] = T, 1e-2
+    options["interaction_manager"] = lambda _options: TerrainCollisionManager()
+    options["build_simulation"] = hybrid
+    options["output_period"] = period
+    options["verbose"] = False
+    solver = sn.SolverOptions(sn.solver_ids.SICONOS_FRICTION_3D_NSGS)
+    solver.iparam[sn.params.SICONOS_IPARAM_MAX_ITER] = 1000
+    solver.dparam[sn.params.SICONOS_DPARAM_TOL] = 1e-10
+    options["solver_options"] = solver
+    with smrun.MechanicsHdf5Runner(
+        io_filename=filename, mode="r+", config=config
+    ) as io:
+        io.run(options)
+        dynamic = io.dynamic_data()[()]
+
+    fall = np.sqrt(2 * drop / g)
+    acceleration, t = g * (s - mu * c), T - fall
+    distance = acceleration * (fall * t + t * t / 2)
+    assert dynamic[-1, 0] == pytest.approx(T)
+    assert dynamic[-1, 2:5] == pytest.approx(0.1 * normal + distance * down, abs=2e-6)
+    statistics = simulations[0].statistics
+    assert statistics.contact_steps > 0 and statistics.unsolved == 0
+    # one result for each period, the initial state and the first steps
+    times = np.unique(dynamic[:, 0])
+    assert T / period <= len(times) <= T / period + 3
