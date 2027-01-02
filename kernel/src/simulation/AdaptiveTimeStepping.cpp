@@ -307,7 +307,7 @@ void siconos::simulation::AdaptiveTimeStepping::advanceToEvent() {
   Trial trial;
   while (true) {
     h = timeStep();
-    const bool at_h_min = h <= options_.h_min * (1. + same_step);
+    const bool at_h_min = step_control::isSmallest(h, options_.h_min);
     if (options_.halving)
       trial = computeWithHalving(h, at_h_min && !options_.stop_at_h_min, start);
     else {

@@ -16,6 +16,7 @@
 #include "Event.hpp"
 #include "EventsManager.hpp"
 #include "Interaction.hpp"
+#include "InteractionManager.hpp"
 #include "LagrangianDS.hpp"
 #include "LagrangianScleronomousR.hpp"
 #include "LinearComplementarityProblem.h"
@@ -278,13 +279,16 @@ void siconos::simulation::HybridTimeStepping::updateSystems() {
   contacts_.clear();
   mu_.clear();
   friction_ = false;
-  if (nsds->getNumberOfInteractions() > 0) {
+  // the interactions of the detection are seen by the scheme of Moreau only
+  if (!detection_ && nsds->getNumberOfInteractions() > 0) {
     if (_allOSI->size() != 1)
       THROW_EXCEPTION("HybridTimeStepping: a single integrator is needed with contacts.");
     if (_allNSProblems->empty() || !(*_allNSProblems)[SICONOS_OSNSP_TS_VELOCITY])
       THROW_EXCEPTION("HybridTimeStepping: a one-step problem is needed with contacts.");
     if (_interman)
-      THROW_EXCEPTION("HybridTimeStepping: contact detection is not implemented.");
+      THROW_EXCEPTION(
+          "HybridTimeStepping: this contact detection does not give the gaps "
+          "(InteractionManager::providesGaps()).");
     if (!(critical_options_.characteristic_time > 0.))
       THROW_EXCEPTION(
           "HybridTimeStepping: with contacts, setCriticalIntervalOptions() is required.");
@@ -751,7 +755,7 @@ void siconos::simulation::HybridTimeStepping::computeAdaptiveStep() {
         step_control::stepFactor(error, table_.estimateOrder(), options_.safety_factor,
                                  options_.decrease_factor, options_.increase_factor);
     const bool accepted = error <= 1.;
-    const bool at_h_min = h <= options_.h_min * (1. + 1e-10);
+    const bool at_h_min = step_control::isSmallest(h, options_.h_min);
     if (!accepted && at_h_min) {
       if (options_.stop_at_h_min)
         THROW_EXCEPTION("HybridTimeStepping: step rejected with h_min, near time " +
@@ -813,6 +817,11 @@ void siconos::simulation::HybridTimeStepping::chooseStepEnd() {
 SiconosVector siconos::simulation::HybridTimeStepping::gaps(double t, const SiconosVector& q,
                                                             const SiconosVector& v) {
   setState(q, v);
+  if (detection_) {
+    SiconosVector result;
+    _interman->computeGaps(*nonSmoothDynamicalSystem(), result);
+    return result;
+  }
   moreau_->updateOutput(t, 0);
   SiconosVector result(static_cast<siconos::algebra::Index>(contacts_.size()));
   siconos::algebra::Index i = 0;
@@ -830,7 +839,7 @@ bool siconos::simulation::HybridTimeStepping::locateEvent(double& h, double crit
   // is measured from this value. A contact at the beginning of the step is then at zero.
   const SiconosVector start = gaps(t, q_start, v_start);
   const SiconosVector reference = start.cwiseMin(0.);
-  std::vector<bool> is_open(contacts_.size(), true);
+  std::vector<bool> is_open(static_cast<std::size_t>(start.size()), true);
   for (Index i : closed_) is_open[static_cast<std::size_t>(i)] = false;
   std::size_t lowest = 0;
   auto smallest_gap = [&](const SiconosVector& g) {
@@ -861,7 +870,7 @@ bool siconos::simulation::HybridTimeStepping::locateEvent(double& h, double crit
       value = std::min({value, stage_margins_.back(), stage_slips_.back() - slip_reference});
     }
     // the last negative value is the one of the upper end of the interval
-    if (value < 0.) closing_ = value == gap ? contacts_[lowest] : nullptr;
+    if (value < 0.) closing_ = value == gap && !detection_ ? contacts_[lowest] : nullptr;
     return value;
   };
   // true value after a duration s, and the state before the impact
@@ -1083,7 +1092,183 @@ void siconos::simulation::HybridTimeStepping::computeCriticalInterval(double h) 
   statistics_.longest_critical_interval = std::max(statistics_.longest_critical_interval, h);
 }
 
+void siconos::simulation::HybridTimeStepping::setContactStepOptions(
+    const ContactStepOptions& options) {
+  if (!(options.h_min > 0.) || !(options.h_min <= options.h_max) ||
+      !std::isfinite(options.h_max) || !(options.tolerance >= 0.) ||
+      !std::isfinite(options.tolerance))
+    THROW_EXCEPTION(
+        "HybridTimeStepping: for the steps with contacts, 0 < h_min <= h_max, both must be "
+        "given, and tolerance >= 0.");
+  contact_options_ = options;
+}
+
+double siconos::simulation::HybridTimeStepping::contactStepFor(double speed) const {
+  const auto& o = contact_options_;
+  return std::clamp(o.tolerance / std::max(speed, 1e-300), o.h_min, o.h_max);
+}
+
+double siconos::simulation::HybridTimeStepping::closingSpeed(double s) {
+  const double t = startingTime(), near = contact_options_.tolerance;
+  const SiconosVector q = q_, now = gaps(t, q, v_), next = gaps(t, displaced(q, s * v_), v_);
+  double speed = 0.;
+  for (Index i = 0; i < now.size(); ++i)
+    if (std::isfinite(now(i)) && std::isfinite(next(i)) &&
+        next(i) <= std::min(now(i), 0.) + near)
+      speed = std::max(speed, (now(i) - next(i)) / s);
+  return speed;
+}
+
+void siconos::simulation::HybridTimeStepping::prepareContacts(double h) {
+  _interman->setHorizon(h);
+  updateInteractions();
+  _interman->setHorizon(std::numeric_limits<double>::quiet_NaN());
+  initializeNSDSChangelog();
+}
+
+void siconos::simulation::HybridTimeStepping::computeContactStep(bool control) {
+  const auto& o = contact_options_;
+  loadInitialState();
+  const SiconosVector before = gaps(startingTime(), q_, v_).cwiseMin(0.);
+  bool first_attempt = true;
+  while (true) {
+    const double h = timeStep();
+    resetLambdas();
+    // A contact closer than the tolerance is closed: otherwise a lasting contact with a gap of
+    // the order of the round-off errors has no reaction in one step of two
+    const double threshold = moreau_->constraintActivationThreshold();
+    moreau_->setConstraintActivationThreshold(std::max(threshold, o.tolerance));
+    try {
+      newtonSolve(_newtonTolerance, _newtonMaxIteration);
+    } catch (...) {
+      moreau_->setConstraintActivationThreshold(threshold);
+      throw;
+    }
+    moreau_->setConstraintActivationThreshold(threshold);
+    loadInitialState();
+    double change = 0.;
+    for (auto& x : systems_)
+      change = std::max(change, (x.ds->velocity_read() - v_.segment(x.v, x.v_size))
+                                    .template lpNorm<Eigen::Infinity>());
+    if (std::isnan(change)) THROW_EXCEPTION("HybridTimeStepping: a velocity is NaN.");
+    if (!control) break;
+    // penetration created in the step: contact which closes after the prediction of the
+    // integrator, or on a triangle which was not under the vertex
+    for (auto& x : systems_) {
+      q_.segment(x.q, x.q_size) = x.ds->q_read();
+      v_.segment(x.v, x.v_size) = x.ds->velocity_read();
+    }
+    const SiconosVector after = gaps(nextTime(), q_, v_);
+    const double penetration = before.size() > 0 ? (before - after).maxCoeff() : 0.;
+    // (a failure of the one-step solver does not reject the step: a smaller step does not make
+    // the convergence easier)
+    // estimate / tolerance. The velocity changes in proportion to h, or jumps: then only the
+    // steps before the jump are accepted
+    const double ratio = o.tolerance > 0. ? std::max(h * change, penetration) / o.tolerance
+                                          : std::numeric_limits<double>::infinity();
+    if (step_control::isSmallest(h, o.h_min) || (ratio <= 1. && _isNewtonConverge)) {
+      double factor = std::clamp(0.9 / std::sqrt(std::max(ratio, 1e-300)), 0.2, 2.);
+      if (!first_attempt) factor = std::min(factor, 1.);
+      contact_step_ = std::clamp(factor * h, o.h_min, o.h_max);
+      break;
+    }
+    statistics_.rejected_contact_steps++;
+    first_attempt = false;
+    TimeStepping::setNextTimeStep(std::max(o.h_min, 0.25 * h));
+    nonSmoothDynamicalSystem()->rollbackState();
+    updateForTimeStep();
+  }
+  if (_solverInfo != 0) statistics_.unsolved++;
+  statistics_.contact_steps++;
+  statistics_.longest_critical_interval =
+      std::max(statistics_.longest_critical_interval, timeStep());
+  is_critical_ = true;
+  // flight after a step without reaction
+  critical_is_next_ = false;
+  auto& indexSet0 = *topology().indexSet0();
+  siconos::graphs::InteractionsGraph::VIterator ui, uiend;
+  for (std::tie(ui, uiend) = indexSet0.vertices(); ui != uiend; ++ui)
+    if ((*indexSet0.bundle(*ui)->lambda(1))(0) > 0.) critical_is_next_ = true;
+}
+
+void siconos::simulation::HybridTimeStepping::advanceWithDetection() {
+  if (_allOSI->size() != 1 || _allNSProblems->empty() ||
+      !(*_allNSProblems)[SICONOS_OSNSP_TS_VELOCITY])
+    THROW_EXCEPTION(
+        "HybridTimeStepping: one integrator and a one-step problem are needed with a contact "
+        "detection.");
+  if (!(contact_options_.h_min > 0.))
+    THROW_EXCEPTION(
+        "HybridTimeStepping: with a contact detection, setContactStepOptions() is required.");
+
+  const bool rejected = _stepIsRejected;
+  // a step rejected by the user is computed again with the same method
+  bool contact = rejected ? is_critical_ : critical_is_next_;
+  critical_is_next_ = false;
+  if (rejected)
+    updateForTimeStep();
+  else {
+    if (contact)
+      TimeStepping::setNextTimeStep(
+          step_control::fitToEnd(std::max(contact_step_, smallestStep()),
+                                 _eventsManager->finalTime() - startingTime()));
+    else
+      chooseStepEnd();
+    _interman->setHorizon(contact ? timeStep() : 0.);
+    initialize();
+    _interman->setHorizon(std::numeric_limits<double>::quiet_NaN());
+  }
+  _stepIsRejected = false;
+  _stepIsComputed = false;
+  updateSystems();
+
+  if (!contact) {
+    if (adaptive_ && !rejected)
+      computeAdaptiveStep();
+    else
+      computeRungeKuttaStep(timeStep(), false);
+    double h = timeStep();
+    const double whole = h;
+    // step which contains the impact: the change of velocity is about the velocity itself
+    const double length = std::min(
+        whole, std::max(contactStepFor(v_.lpNorm<Eigen::Infinity>()), smallestStep()));
+    if (locateEvent(h, length)) {
+      grid_is_cut_ = true;
+      contact_step_ = std::max(contactStepFor(closingSpeed(length)), smallestStep());
+      contact = h == 0.;
+      if (contact) {
+        contact_step_ = step_control::fitToEnd(contact_step_,
+                                               _eventsManager->finalTime() - startingTime());
+        contact_step_ = std::min(contact_step_, _eventsManager->finalTime() - startingTime());
+        TimeStepping::setNextTimeStep(contact_step_);
+        // the location has modified the state
+        nonSmoothDynamicalSystem()->rollbackState();
+        updateForTimeStep();
+        prepareContacts(contact_step_);
+      } else {
+        critical_is_next_ = true;
+        TimeStepping::setNextTimeStep(h);
+      }
+    }
+    if (!contact) {
+      // the contacts of the last contact phase are not active any more
+      if (topology().indexSetsSize() > 1 && topology().indexSet(1)->size() > 0)
+        updateIndexSets();
+      finishSmoothStep();
+    }
+  }
+  if (contact) computeContactStep(!rejected);
+
+  _stepIsComputed = true;
+  _computedStepIndex = _eventsManager->index();
+}
+
 void siconos::simulation::HybridTimeStepping::advanceToEvent() {
+  detection_ = _interman && _interman->providesGaps();
+  if (detection_) {
+    advanceWithDetection();
+    return;
+  }
   bool critical = critical_is_next_ && !_stepIsRejected;
   critical_is_next_ = false;
   const bool rejected = _stepIsRejected;

@@ -17,8 +17,10 @@
 #include "DynamicalSystem.hpp"
 #include "NSLawMatrix.hpp"
 #include "SiconosSerialization.hpp"
+#include "SiconosVector.hpp"
 
 namespace siconos::modeling {
+class NonSmoothDynamicalSystem;
 class NonSmoothLaw;
 class NSLawMatrix;
 class Relation;
@@ -48,6 +50,30 @@ class InteractionManager : public std::enable_shared_from_this<InteractionManage
    * the Newton loop. */
   virtual void updateInteractions(
       std::shared_ptr<siconos::simulation::Simulation> simulation) {}
+
+  /** \return true if computeGaps() and setHorizon() are implemented. HybridTimeStepping then
+   *  uses this detection. */
+  virtual bool providesGaps() const { return false; }
+
+  /** Distances between the bodies for the present positions of the systems, *without creating
+   *  interactions*. Their signs must be exact (positive: no contact) and change only when a
+   *  contact closes or opens: a simulation finds the instant of an impact from them. Their
+   *  number and their order must not change for the same systems.
+   *
+   *  \param nsds the model
+   *  \param[out] gaps the distances; infinity without possible contact
+   */
+  virtual void computeGaps(const siconos::modeling::NonSmoothDynamicalSystem& nsds,
+                           siconos::algebra::SiconosVector& gaps) {
+    gaps.resize(0);
+  }
+
+  /** Duration for which the next updateInteractions() must prepare the contacts.
+   *
+   *  \param duration NaN (default): the time step of the simulation. 0: no contact, all the
+   *  interactions of the detection are removed.
+   */
+  virtual void setHorizon(double duration) {}
 
   /** Specify a non-smooth law to use for a given combination of
    *  interaction groups.

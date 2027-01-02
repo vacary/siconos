@@ -340,6 +340,21 @@ PYBIND11_MODULE(simulation, m) {
       .def_readwrite("max_per_step", &CriticalIntervalOptions::max_per_step,
                      "largest number of critical intervals in one smooth step");
 
+  using siconos::simulation::ContactStepOptions;
+  py::class_<ContactStepOptions>(
+      m, "ContactStepOptions",
+      "steps of the scheme of Moreau in HybridTimeStepping while bodies are in contact, with "
+      "a "
+      "contact detection. The change of the velocities times the step is smaller than "
+      "tolerance (a length), unless the step is h_min")
+      .def(py::init([](double h_min, double h_max, double tolerance) {
+             return ContactStepOptions{h_min, h_max, tolerance};
+           }),
+           py::arg("h_min"), py::arg("h_max"), py::arg("tolerance") = 0.0)
+      .def_readwrite("h_min", &ContactStepOptions::h_min)
+      .def_readwrite("h_max", &ContactStepOptions::h_max)
+      .def_readwrite("tolerance", &ContactStepOptions::tolerance);
+
   using siconos::simulation::RungeKuttaStepOptions;
   py::class_<RungeKuttaStepOptions>(m, "RungeKuttaStepOptions",
                                     "choice of the step of HybridTimeStepping, from the error "
@@ -371,6 +386,9 @@ PYBIND11_MODULE(simulation, m) {
       .def_readonly("location_steps", &HybridStatistics::location_steps)
       .def_readonly("critical_intervals", &HybridStatistics::critical_intervals)
       .def_readonly("longest_critical_interval", &HybridStatistics::longest_critical_interval)
+      .def_readonly("contact_steps", &HybridStatistics::contact_steps)
+      .def_readonly("rejected_contact_steps", &HybridStatistics::rejected_contact_steps)
+      .def_readonly("unsolved", &HybridStatistics::unsolved)
       .def_readonly("rejected", &HybridStatistics::rejected)
       .def_readonly("forced", &HybridStatistics::forced)
       .def_readonly("smallest_step", &HybridStatistics::smallest_step)
@@ -397,6 +415,8 @@ PYBIND11_MODULE(simulation, m) {
            "step chosen from the error estimate of an embedded pair")
       .def("setCriticalIntervalOptions", &HybridTimeStepping::setCriticalIntervalOptions,
            py::arg("options"), "required if the model has contacts")
+      .def("setContactStepOptions", &HybridTimeStepping::setContactStepOptions,
+           py::arg("options"), "required with a contact detection")
       .def("isCriticalInterval", &HybridTimeStepping::isCriticalInterval,
            "true if the last computed step is a critical interval")
       .def("closedContacts", &HybridTimeStepping::closedContacts,

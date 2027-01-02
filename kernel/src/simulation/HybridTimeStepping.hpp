@@ -127,6 +127,27 @@ struct RungeKuttaStepOptions {
   bool stop_at_h_min{true};
 };
 
+/** Steps of the scheme of Moreau while bodies are in contact, when the contacts are found by a
+ *  detection (InteractionManager::providesGaps()). The error of a step on the positions is
+ *  estimated by h |dv|, with dv the change of the velocities in the step, or by the
+ * penetration created in the step if it is larger:
+ *  - an impact changes the velocities whatever h is: the step which contains it is reduced to
+ *    tolerance / |dv|;
+ *  - in a lasting contact dv is proportional to h: the step grows up to about
+ *    sqrt(tolerance / acceleration).
+ *  The two first have no default value: they depend on the problem. */
+struct ContactStepOptions {
+  /** smallest step, accepted whatever its estimate is: the length of the steps which contain
+   *  the impacts if it is larger than tolerance / |dv| */
+  double h_min{std::numeric_limits<double>::quiet_NaN()};
+  /** largest step */
+  double h_max{std::numeric_limits<double>::quiet_NaN()};
+  /** largest h |dv| and largest penetration created in a step, a length (an angular velocity
+   *  counts as a velocity at a distance 1). A contact whose gap is smaller is closed. Zero:
+   * all the steps have the length h_min */
+  double tolerance{0.};
+};
+
 /** Counters of HybridTimeStepping */
 struct HybridStatistics {
   /** steps of the Runge-Kutta method, the rejected ones included */
@@ -140,6 +161,13 @@ struct HybridStatistics {
   unsigned int critical_intervals{0};
   /** longest critical interval */
   double longest_critical_interval{0.};
+  /** with a detection: steps of the scheme of Moreau, the rejected ones excluded */
+  unsigned int contact_steps{0};
+  /** with a detection: steps of the scheme of Moreau which were rejected */
+  unsigned int rejected_contact_steps{0};
+  /** with a detection: one-step problems solved with an error larger than the tolerance of
+   *  their solver, in the accepted steps */
+  unsigned int unsolved{0};
   /** steps rejected by the error estimate */
   unsigned int rejected{0};
   /** steps accepted with h_min although the estimate is larger than the tolerance */
@@ -204,8 +232,18 @@ struct HybridStatistics {
  *  step. The correction of the projection is a displacement d, applied as q + T(q) d.
  *
  *  Exceptions: other systems, boundary conditions, additional terms of the integrator
- *  (control), integrator other than MoreauJeanOSI, friction in 3D or with a NewtonEulerDS,
- *  contact detection.
+ *  (control), integrator other than MoreauJeanOSI, friction in 3D or with a NewtonEulerDS
+ *  (without detection).
+ *
+ *  Contact detection, with an InteractionManager which gives the gaps (providesGaps(), for
+ *  example TerrainCollisionManager): another algorithm, for all the nonsmooth laws accepted by
+ *  the one-step problem, friction in 3D and rolling friction included:
+ *  - flight: Runge-Kutta method without interaction, up to the first gap which closes;
+ *  - contact: steps of the scheme of Moreau, with a length given by ContactStepOptions, until
+ *    a step without reaction.
+ *  The contacts are never constraints of the Runge-Kutta method: the order p is the one of the
+ *  flights only. setContactStepOptions() is required, and setCriticalIntervalOptions() is not
+ *  used. isCriticalInterval() is true for the steps with contacts.
  *
  *  The method is explicit: h must be small enough for the stability with stiff forces.
  *
@@ -226,6 +264,12 @@ class HybridTimeStepping : public TimeStepping {
   double next_step_{0.};
 
   CriticalIntervalOptions critical_options_;
+
+  /** with a detection */
+  ContactStepOptions contact_options_;
+  bool detection_{false};
+  /** length of the next step with contacts */
+  double contact_step_{0.};
 
   /** the unilateral contacts */
   std::vector<std::shared_ptr<siconos::modeling::Interaction>> contacts_{};
@@ -416,7 +460,8 @@ class HybridTimeStepping : public TimeStepping {
   /** \return the smallest length of a step that the events manager accepts */
   double smallestStep() const;
 
-  /** \return the gaps of contacts_ for given positions. The state is modified.
+  /** \return the gaps of contacts_, or those of the detection, for given positions. The state
+   *  is modified.
    *  \param t time
    *  \param q positions
    *  \param v velocities */
@@ -437,6 +482,27 @@ class HybridTimeStepping : public TimeStepping {
   /** one step of the scheme of Moreau
    *  \param h its length */
   void computeCriticalInterval(double h);
+
+  /** compute the next step, with a detection */
+  void advanceWithDetection();
+
+  /** \return the largest velocity of the contacts which close, for the state q_ and v_ just
+   *  before an impact. The state of the systems is modified.
+   *  \param s a short duration */
+  double closingSpeed(double s);
+
+  /** create the interactions for a step, or remove them
+   *  \param h its length, 0: flight, without interaction */
+  void prepareContacts(double h);
+
+  /** Step of the scheme of Moreau with the interactions of the detection, computed again with
+   *  a smaller length until it is accepted
+   *  \param control false: the length is not changed */
+  void computeContactStep(bool control);
+
+  /** \return the length of a step with contacts for a change of the velocities
+   *  \param speed change of the velocities */
+  double contactStepFor(double speed) const;
 
   /** lambda(1) += impulses of a closed contact
    *  \param inter the contact
@@ -517,7 +583,16 @@ class HybridTimeStepping : public TimeStepping {
   /** \return the parameters of the critical intervals */
   const CriticalIntervalOptions& criticalIntervalOptions() const { return critical_options_; }
 
-  /** \return true if the last computed step is a critical interval */
+  /** Steps with contacts when they are found by a detection. Required in this case.
+   *
+   *  \param options the parameters, h_min and h_max must be given
+   */
+  void setContactStepOptions(const ContactStepOptions& options);
+
+  /** \return the parameters of the steps with contacts */
+  const ContactStepOptions& contactStepOptions() const { return contact_options_; }
+
+  /** \return true if the last computed step is a critical interval, or a step with contacts */
   bool isCriticalInterval() const { return is_critical_; }
 
   /** \return the contacts which are closed at the end of the last computed step */

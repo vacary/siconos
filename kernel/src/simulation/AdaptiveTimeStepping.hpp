@@ -90,6 +90,13 @@ double stepFactor(double error, int order, double safety, double f_min, double f
  */
 double fitToEnd(double h, double remaining);
 
+/** \return true if h is the smallest step, with a margin: the length of a step is the
+ *  difference of two instants, with a round-off error which is not small compared to a very
+ *  short step
+ *  \param h length of a step
+ *  \param h_min smallest step */
+inline bool isSmallest(double h, double h_min) { return h <= h_min * (1. + 1e-3); }
+
 }  // namespace step_control
 
 /** Parameters of AdaptiveTimeStepping. The three first have no default value: they are
