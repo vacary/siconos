@@ -13,6 +13,7 @@ import pytest
 import siconos.integrators as si
 import siconos.modeling as sm
 import siconos.nonsmooth_formulations as nsf
+import siconos.numerics as sn
 import siconos.simulation as ss
 
 G, E, HEIGHT = 9.81, 0.9, 1.0
@@ -187,3 +188,33 @@ def test_hybrid_time_stepping():
     assert abs(ball.q()[0]) < 1e-14 and abs(ball.velocity()[0]) < 1e-14
     assert inter.lambda_python(1)[0] == pytest.approx(G * 0.05, rel=1e-9)
     assert impulse == pytest.approx(G * 10.0, rel=1e-9)
+
+    # friction: a point slides on the ground from v = 1, stops at t = 1 / (mu g), then sticks
+    mu = 0.25
+    point = sm.LagrangianLinearTIDS(
+        np.zeros(2), np.array([1.0, 0.0]), np.eye(2), sm.copy_t
+    )
+    point.setConstantFext(np.array([0.0, -G]), sm.copy_t)
+    H = np.array([[0.0, 1.0], [1.0, 0.0]], order="F")
+    inter = sm.Interaction(
+        sm.NewtonImpactFrictionNSL(0.5, 0.0, mu, 2), sm.LagrangianLinearTIR(H)
+    )
+    nsds = sm.NonSmoothDynamicalSystem(0.0, 1.0)
+    nsds.insertDynamicalSystem(point)
+    nsds.link(inter, point)
+    s = ss.HybridTimeStepping(
+        nsds,
+        ss.TimeDiscretisation(0.0, 0.05),
+        ss.classicalRK4(),
+        si.MoreauJeanOSI(0.5),
+        nsf.FrictionContact(2, sn.solver_ids.SICONOS_FRICTION_2D_LEMKE),
+    )
+    s.setCriticalIntervalOptions(ss.CriticalIntervalOptions(1.0))
+    directions = []
+    while s.hasNextEvent():
+        s.computeOneStep()
+        if s.slidingDirections() and s.slidingDirections()[0] not in directions:
+            directions.append(s.slidingDirections()[0])
+        s.nextStep()
+    assert directions == [1, 0]
+    assert point.q()[0] == pytest.approx(0.5 / (mu * G), rel=1e-6)

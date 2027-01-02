@@ -401,6 +401,10 @@ PYBIND11_MODULE(simulation, m) {
            "true if the last computed step is a critical interval")
       .def("closedContacts", &HybridTimeStepping::closedContacts,
            "the interactions which are closed at the end of the last computed step")
+      .def(
+          "slidingDirections", &HybridTimeStepping::slidingDirections,
+          "for each one of closedContacts(), 0 if it sticks or has no friction, otherwise the "
+          "sign of its sliding velocity")
       .def_property_readonly("table", &HybridTimeStepping::table,
                              py::return_value_policy::copy)
       .def_property_readonly("statistics", &HybridTimeStepping::statistics,

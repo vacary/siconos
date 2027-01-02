@@ -22,6 +22,7 @@
 #include "MoreauJeanOSI.hpp"
 #include "NewtonEulerDS.hpp"
 #include "NewtonEulerR.hpp"
+#include "NewtonImpactFrictionNSL.hpp"
 #include "NewtonImpactNSL.hpp"
 #include "NonSmoothDrivers.h"
 #include "NonSmoothDynamicalSystem.hpp"
@@ -37,16 +38,14 @@
 using siconos::algebra::Index;
 using siconos::algebra::SiconosDenseMatrix;
 using siconos::algebra::SiconosVector;
+using siconos::simulation::hybrid::acceleration_tolerance;
+using Mode = siconos::simulation::hybrid::ContactState::Mode;
 
 namespace {
 
 /** interpolated positions checked inside a step, to find a flight or a penetration shorter
  *  than the step */
 constexpr int samples = 8;
-
-/** accelerations and multipliers below this value, relative to the accelerations of the
- *  contacts without reaction, are zero */
-constexpr double acceleration_tolerance = 1e-10;
 
 /** scaling 1 / sqrt(W_ii), 1 for a row of zeros */
 SiconosVector scaling(const SiconosDenseMatrix& W) {
@@ -94,6 +93,14 @@ SiconosVector activeSet(const SiconosDenseMatrix& S, const SiconosVector& q) {
     }
   }
   return z;
+}
+
+/** rows of some contacts, in vectors with several components for each of them */
+std::vector<Index> rowsOf(const std::vector<Index>& set, Index dimension) {
+  std::vector<Index> rows;
+  for (Index i : set)
+    for (Index k = 0; k < dimension; ++k) rows.push_back(dimension * i + k);
+  return rows;
 }
 
 /** the relation as a NewtonEulerR, null if it is not one */
@@ -269,6 +276,8 @@ void siconos::simulation::HybridTimeStepping::updateSystems() {
   }
 
   contacts_.clear();
+  mu_.clear();
+  friction_ = false;
   if (nsds->getNumberOfInteractions() > 0) {
     if (_allOSI->size() != 1)
       THROW_EXCEPTION("HybridTimeStepping: a single integrator is needed with contacts.");
@@ -285,16 +294,32 @@ void siconos::simulation::HybridTimeStepping::updateSystems() {
       auto inter = indexSet0->bundle(*ui);
       const auto& law = *inter->nonSmoothLaw();
       const auto type = inter->relation()->getSubType();
-      if (typeid(law) != typeid(siconos::modeling::NewtonImpactNSL) ||
-          (!newtonEuler(*inter) && type != siconos::modeling::RelationSubType::ScleronomousR &&
-           type != siconos::modeling::RelationSubType::LinearTIR))
+      const auto* friction =
+          typeid(law) == typeid(siconos::modeling::NewtonImpactFrictionNSL)
+              ? static_cast<const siconos::modeling::NewtonImpactFrictionNSL*>(&law)
+              : nullptr;
+      const bool lagrangian = type == siconos::modeling::RelationSubType::ScleronomousR ||
+                              type == siconos::modeling::RelationSubType::LinearTIR;
+      if (friction) {
+        if (friction->size() != 2 || newtonEuler(*inter) || !lagrangian)
+          THROW_EXCEPTION(
+              "HybridTimeStepping: friction in 2D only (NewtonImpactFrictionNSL of size 2), "
+              "with LagrangianScleronomousR or LagrangianLinearTIR.");
+        if (friction->et() != 0. || !(friction->mu() >= 0.))
+          THROW_EXCEPTION("HybridTimeStepping: with friction, et = 0 and mu >= 0 required.");
+        friction_ = true;
+      } else if (typeid(law) != typeid(siconos::modeling::NewtonImpactNSL) ||
+                 (!newtonEuler(*inter) && !lagrangian))
         THROW_EXCEPTION(
-            "HybridTimeStepping: implemented for unilateral contacts without friction "
-            "(NewtonImpactNSL with LagrangianScleronomousR, LagrangianLinearTIR or "
-            "NewtonEulerR) only.");
+            "HybridTimeStepping: implemented for unilateral contacts only (NewtonImpactNSL or "
+            "NewtonImpactFrictionNSL, with LagrangianScleronomousR, LagrangianLinearTIR or "
+            "NewtonEulerR).");
+      mu_.push_back(friction ? friction->mu() : 0.);
       contacts_.push_back(inter);
     }
   }
+
+  dimension_ = friction_ ? 2 : 1;
 
   systems_.clear();
   coordinates_ = {};
@@ -329,8 +354,10 @@ void siconos::simulation::HybridTimeStepping::updateSystems() {
   // columns of the contact matrices, and closed contacts which still exist
   columns_.clear();
   closed_.clear();
+  states_.clear();
   if (contacts_.empty()) {
     closed_now_.clear();
+    states_now_.clear();
     return;
   }
   auto columns = [&](const std::shared_ptr<siconos::modeling::DynamicalSystem>& system,
@@ -348,12 +375,16 @@ void siconos::simulation::HybridTimeStepping::updateSystems() {
       c.push_back(columns(properties.target, properties.target_pos));
   }
   std::vector<std::shared_ptr<siconos::modeling::Interaction>> kept;
-  for (std::size_t i = 0; i < contacts_.size(); ++i)
-    if (std::find(closed_now_.begin(), closed_now_.end(), contacts_[i]) != closed_now_.end()) {
-      closed_.push_back(static_cast<Index>(i));
-      kept.push_back(contacts_[i]);
-    }
+  for (std::size_t i = 0; i < contacts_.size(); ++i) {
+    const auto place = std::find(closed_now_.begin(), closed_now_.end(), contacts_[i]);
+    if (place == closed_now_.end()) continue;
+    closed_.push_back(static_cast<Index>(i));
+    kept.push_back(contacts_[i]);
+    if (friction_)
+      states_.push_back(states_now_.at(static_cast<std::size_t>(place - closed_now_.begin())));
+  }
   closed_now_ = kept;
+  states_now_ = states_;
 }
 
 void siconos::simulation::HybridTimeStepping::setState(const SiconosVector& q,
@@ -411,14 +442,17 @@ siconos::simulation::HybridTimeStepping::contactMatrices(double t,
                                                          const std::vector<Index>& set) {
   const auto n = static_cast<Index>(set.size());
   ContactMatrices m;
-  m.G = SiconosDenseMatrix::Zero(n, v_.size());
+  m.G = SiconosDenseMatrix::Zero(dimension_ * n, v_.size());
   for (Index i = 0; i < n; ++i) {
     const auto c = static_cast<std::size_t>(set[static_cast<std::size_t>(i)]);
     auto& inter = *contacts_[c];
     updateContact(t, inter);
     auto copy = [&](const auto& H) {
-      for (const auto& x : columns_[c])
-        m.G.row(i).segment(x.global, x.size) = H.row(0).segment(x.local, x.size);
+      // a contact without friction among others with friction may have one row
+      for (Index k = 0; k < std::min<Index>(dimension_, static_cast<Index>(H.rows())); ++k)
+        for (const auto& x : columns_[c])
+          m.G.row(dimension_ * i + k).segment(x.global, x.size) =
+              H.row(k).segment(x.local, x.size);
     };
     if (auto* relation = newtonEuler(inter))
       copy(relation->contactMatrix());
@@ -428,7 +462,7 @@ siconos::simulation::HybridTimeStepping::contactMatrices(double t,
   }
   m.MiG = m.G.transpose();
   for (auto& system : systems_)
-    for (Index i = 0; i < n; ++i) {
+    for (Index i = 0; i < dimension_ * n; ++i) {
       auto x = m.MiG.col(i).segment(system.v, system.v_size);
       if (!x.isZero(0.)) system.ds->solveMass(x);
     }
@@ -438,7 +472,10 @@ siconos::simulation::HybridTimeStepping::contactMatrices(double t,
 
 SiconosVector siconos::simulation::HybridTimeStepping::contactMatrixDotV(
     double t, const std::vector<Index>& set, const SiconosVector& q, const SiconosVector& v) {
-  SiconosVector result = SiconosVector::Zero(static_cast<Index>(set.size()));
+  SiconosVector result = SiconosVector::Zero(dimension_ * static_cast<Index>(set.size()));
+  auto components = [&](const auto& x) {
+    return std::min<Index>(dimension_, static_cast<Index>(x.size()));
+  };
   setState(q, v);
   std::vector<Index> differentiated;  // positions in the result
   for (std::size_t i = 0; i < set.size(); ++i) {
@@ -452,7 +489,9 @@ SiconosVector siconos::simulation::HybridTimeStepping::contactMatrixDotV(
     if (!relation) continue;  // linear
     if (relation->hasContactMatrixDot()) {
       relation->computeContactMatrixDotV(t, inter);
-      result(static_cast<Index>(i)) = relation->contactMatrixDotV()(0);
+      const auto& x = relation->contactMatrixDotV();
+      for (Index k = 0; k < components(x); ++k)
+        result(dimension_ * static_cast<Index>(i) + k) = x(k);
     } else
       differentiated.push_back(static_cast<Index>(i));
   }
@@ -464,7 +503,9 @@ SiconosVector siconos::simulation::HybridTimeStepping::contactMatrixDotV(
       for (Index i : differentiated) {
         auto& inter = *contacts_[static_cast<std::size_t>(set[static_cast<std::size_t>(i)])];
         updateContact(t, inter);
-        result(i) += weight * (*inter.y(1))(0) / (12. * s);
+        const auto& y = *inter.y(1);
+        for (Index k = 0; k < components(y); ++k)
+          result(dimension_ * i + k) += weight * y(k) / (12. * s);
       }
     }
   }
@@ -494,10 +535,46 @@ void siconos::simulation::HybridTimeStepping::computeAcceleration(
   const SiconosVector curvature = contactMatrixDotV(t, closed_, q, v);
   const SiconosVector b = m.G * a + curvature;
   const double scale = (m.G.cwiseAbs() * a.cwiseAbs() + curvature.cwiseAbs()).maxCoeff();
-  const SiconosVector lambda = hybrid::solveClosed(m.W, b);
-  a += m.MiG * lambda;
-  stage_margins_.push_back(reactionMargin(m.W, b, lambda, scale));
-  stage_lambdas_.push_back(lambda);
+  double slip = std::numeric_limits<double>::infinity();
+  if (friction_) {
+    const auto solution =
+        hybrid::solveStates(frictionProblem(m.W, b, closed_, scale), states_);
+    if (!solution.regular)
+      THROW_EXCEPTION(
+          "HybridTimeStepping: a contact slides with too much friction, its reaction does not "
+          "prevent the penetration (paradox of Painleve), near time " +
+          std::to_string(t) + ".");
+    a += m.MiG * solution.lambda;
+    stage_margins_.push_back(solution.margin + 2. * acceleration_tolerance);
+    stage_lambdas_.push_back(solution.lambda);
+    const SiconosVector u = m.G * v;
+    for (std::size_t i = 0; i < closed_.size(); ++i)
+      if (states_[i].direction != 0.)
+        slip = std::min(slip, states_[i].direction * u(2 * static_cast<Index>(i) + 1));
+  } else {
+    const SiconosVector lambda = hybrid::solveClosed(m.W, b);
+    a += m.MiG * lambda;
+    stage_margins_.push_back(reactionMargin(m.W, b, lambda, scale));
+    stage_lambdas_.push_back(lambda);
+  }
+  stage_slips_.push_back(slip);
+}
+
+siconos::simulation::hybrid::FrictionProblem
+siconos::simulation::HybridTimeStepping::frictionProblem(const SiconosDenseMatrix& W,
+                                                         const SiconosVector& b,
+                                                         const std::vector<Index>& set,
+                                                         double scale) const {
+  hybrid::FrictionProblem problem{W, b, {}, scale};
+  for (Index i : set) problem.mu.push_back(mu_[static_cast<std::size_t>(i)]);
+  return problem;
+}
+
+std::vector<int> siconos::simulation::HybridTimeStepping::slidingDirections() const {
+  std::vector<int> result(closed_next_.size(), 0);
+  for (std::size_t i = 0; i < states_next_.size(); ++i)
+    result[i] = static_cast<int>(states_next_[i].direction);
+  return result;
 }
 
 SiconosVector siconos::simulation::HybridTimeStepping::project(double t) {
@@ -512,11 +589,22 @@ SiconosVector siconos::simulation::HybridTimeStepping::project(double t) {
     if (!(largest > 0.) || largest > 0.5 * previous) break;
     previous = largest;
     const auto m = contactMatrices(t, closed_);
-    q_ = displaced(q_, m.MiG * hybrid::solveClosed(m.W, g));
+    if (friction_) {  // along the normals
+      std::vector<Index> normals;
+      for (Index j = 0; j < g.size(); ++j) normals.push_back(dimension_ * j);
+      SiconosVector impulses = SiconosVector::Zero(m.W.rows());
+      impulses(normals) = hybrid::solveClosed(m.W(normals, normals), g);
+      q_ = displaced(q_, m.MiG * impulses);
+    } else
+      q_ = displaced(q_, m.MiG * hybrid::solveClosed(m.W, g));
   }
   setState(q_, v_);
   const auto m = contactMatrices(t, closed_);
-  const SiconosVector impulses = hybrid::solveClosed(m.W, m.G * v_);
+  const SiconosVector u = m.G * v_;
+  const SiconosVector impulses =
+      friction_
+          ? hybrid::projectVelocities(m.W, u, frictionProblem(m.W, u, closed_, 1.).mu, states_)
+          : hybrid::solveClosed(m.W, u);
   v_ += m.MiG * impulses;
   return impulses;
 }
@@ -525,6 +613,7 @@ void siconos::simulation::HybridTimeStepping::chooseClosedContacts(
     double t, double h, const SiconosVector& speeds) {
   closed_.clear();
   closed_next_.clear();
+  states_.clear();
   SiconosVector a(v_.size());
   computeFreeAcceleration(t, q_, v_, a);
   std::vector<Index> all(contacts_.size());
@@ -542,10 +631,11 @@ void siconos::simulation::HybridTimeStepping::chooseClosedContacts(
   auto small = [&](Index i, double acceleration) {
     const double x = height(acceleration);
     // errors of the critical interval on the gap and on the velocity
-    const double gap = 2. * h * (speeds(i) + std::abs(u(i)));
+    const Index n = dimension_ * i;  // normal component
+    const double gap = 2. * h * (speeds(i) + std::abs(u(n)));
     const double velocity =
-        (10. * h / tau + 1e-12) * (m.G.row(i).cwiseAbs() * v_.cwiseAbs())(0);
-    return g(i) <= x + gap && std::abs(u(i)) <= std::sqrt(2. * acceleration * x) + velocity;
+        (10. * h / tau + 1e-12) * (m.G.row(n).cwiseAbs() * v_.cwiseAbs())(0);
+    return g(i) <= x + gap && std::abs(u(n)) <= std::sqrt(2. * acceleration * x) + velocity;
   };
 
   // candidates, with the largest possible acceleration, then with their own one
@@ -554,7 +644,36 @@ void siconos::simulation::HybridTimeStepping::chooseClosedContacts(
   std::vector<Index> set;
   for (Index i : all)
     if (small(i, scale)) set.push_back(i);
-  while (!set.empty()) {
+  while (friction_ && !set.empty()) {
+    const auto rows = rowsOf(set, 2);
+    const auto problem = frictionProblem(m.W(rows, rows), b(rows), set, scale);
+    // a contact slides if its velocity is larger than its change in the critical interval
+    std::vector<double> imposed;
+    for (Index i : set) {
+      const double speed = u(2 * i + 1),
+                   zero = 10. * h * scale +
+                          1e-12 * (m.G.row(2 * i + 1).cwiseAbs() * v_.cwiseAbs())(0);
+      imposed.push_back(std::abs(speed) <= zero ? 0. : std::copysign(1., speed));
+    }
+    const auto states = hybrid::chooseStates(problem, imposed);
+    const SiconosVector lambda = hybrid::solveStates(problem, states).lambda;
+    std::vector<Index> kept;
+    for (std::size_t j = 0; j < set.size(); ++j) {
+      const auto k = 2 * static_cast<Index>(j);
+      if (small(set[j], std::max({0., -problem.b(k), problem.W(k, k) * lambda(k)})))
+        kept.push_back(set[j]);
+    }
+    if (kept.size() == set.size()) {
+      for (std::size_t j = 0; j < set.size(); ++j)
+        if (states[j].mode != Mode::open) {
+          closed_.push_back(set[j]);
+          states_.push_back(states[j]);
+        }
+      break;
+    }
+    set = kept;
+  }
+  while (!friction_ && !set.empty()) {
     const SiconosDenseMatrix W = m.W(set, set);
     const SiconosVector bs = b(set), lambda = hybrid::solveComplementarity(W, bs),
                         w = W * lambda + bs;
@@ -572,6 +691,7 @@ void siconos::simulation::HybridTimeStepping::chooseClosedContacts(
     set = kept;
   }
   for (Index i : closed_) closed_next_.push_back(contacts_[static_cast<std::size_t>(i)]);
+  states_next_ = states_;
 }
 
 void siconos::simulation::HybridTimeStepping::setNextTimeStep(double h) {
@@ -600,6 +720,7 @@ void siconos::simulation::HybridTimeStepping::computeRungeKuttaStep(double h,
   loadInitialState();
   stage_lambdas_.resize(first_stage_known && !closed_.empty() ? 1 : 0);
   stage_margins_.resize(stage_lambdas_.size());
+  stage_slips_.resize(stage_lambdas_.size());
   runge_kutta::explicitStep(
       table_,
       [this](double t, const SiconosVector& q, const SiconosVector& v,
@@ -725,7 +846,11 @@ bool siconos::simulation::HybridTimeStepping::locateEvent(double& h, double crit
     }
     return value;
   };
-  // event function: gaps of the open contacts, reactions of the closed ones
+  // the sliding velocity is zero when the sliding starts: same rule as the gaps
+  const double slip_start = stage_slips_.empty() ? 0. : stage_slips_.front(),
+               slip_reference = std::min(slip_start, 0.);
+  // event function: gaps of the open contacts, reactions of the closed ones, and velocities of
+  // the sliding ones
   SiconosVector unused(v_.size());
   closing_ = nullptr;
   auto smallest = [&](double s, const SiconosVector& q, const SiconosVector& v) {
@@ -733,7 +858,7 @@ bool siconos::simulation::HybridTimeStepping::locateEvent(double& h, double crit
     double value = gap;
     if (!closed_.empty()) {
       computeAcceleration(t + s, q, v, unused);
-      value = std::min(value, stage_margins_.back());
+      value = std::min({value, stage_margins_.back(), stage_slips_.back() - slip_reference});
     }
     // the last negative value is the one of the upper end of the interval
     if (value < 0.) closing_ = value == gap ? contacts_[lowest] : nullptr;
@@ -762,7 +887,8 @@ bool siconos::simulation::HybridTimeStepping::locateEvent(double& h, double crit
   std::vector<double> suspects;
   for (std::size_t i = 1; i < stage_margins_.size(); ++i) {
     const double c = table_.c(static_cast<Index>(i));
-    if (stage_margins_[i] < 0. && c > 0. && c < 1.) suspects.push_back(c);
+    if ((stage_margins_[i] < 0. || stage_slips_[i] < slip_reference) && c > 0. && c < 1.)
+      suspects.push_back(c);
   }
   for (int i = 1; i < samples; ++i) {
     const double r = static_cast<double>(i) / samples, m = 1. - r;
@@ -773,7 +899,8 @@ bool siconos::simulation::HybridTimeStepping::locateEvent(double& h, double crit
   }
   std::sort(suspects.begin(), suspects.end());
   double f_start = smallest_gap(start);
-  if (!closed_.empty()) f_start = std::min(f_start, stage_margins_.front());
+  if (!closed_.empty())
+    f_start = std::min({f_start, stage_margins_.front(), slip_start - slip_reference});
   hybrid::Bracket x{0., H, f_start, smallest(H, q_end, v_end)};
   for (double r : suspects) {
     const double value = f(r * H);
@@ -819,6 +946,14 @@ bool siconos::simulation::HybridTimeStepping::locateEvent(double& h, double crit
   return true;
 }
 
+void siconos::simulation::HybridTimeStepping::addImpulse(siconos::modeling::Interaction& inter,
+                                                         const SiconosVector& impulses,
+                                                         Index rank) const {
+  auto& lambda = *inter.lambda(1);
+  for (Index k = 0; k < std::min<Index>(dimension_, static_cast<Index>(lambda.size())); ++k)
+    lambda(k) += impulses(dimension_ * rank + k);
+}
+
 void siconos::simulation::HybridTimeStepping::finishState() {
   setState(q_, v_);
   for (auto& x : systems_) {
@@ -835,7 +970,8 @@ void siconos::simulation::HybridTimeStepping::finishState() {
 
 void siconos::simulation::HybridTimeStepping::finishSmoothStep() {
   // impulses of the closed contacts: integral of the reactions, and projection
-  SiconosVector impulses = SiconosVector::Zero(static_cast<Index>(closed_.size()));
+  SiconosVector impulses =
+      SiconosVector::Zero(dimension_ * static_cast<Index>(closed_.size()));
   if (!closed_.empty()) {
     for (Index i = 0; i < table_.b.size(); ++i)
       impulses += timeStep() * table_.b(i) * stage_lambdas_[static_cast<std::size_t>(i)];
@@ -846,10 +982,11 @@ void siconos::simulation::HybridTimeStepping::finishSmoothStep() {
   for (auto& inter : contacts_) inter->resetAllLambda();
   for (std::size_t i = 0; i < closed_.size(); ++i) {
     auto& inter = *contacts_[static_cast<std::size_t>(closed_[i])];
-    (*inter.lambda(1))(0) = impulses(static_cast<Index>(i));
+    addImpulse(inter, impulses, static_cast<Index>(i));
     inter.computeInput(nextTime(), 1);
   }
   closed_next_ = closed_now_;
+  states_next_ = states_now_;
   is_critical_ = false;
   _solverInfo = 0;
   _linearStep = true;  // no Newton loop, see stepSucceeded()
@@ -880,8 +1017,19 @@ void siconos::simulation::HybridTimeStepping::computeCriticalInterval(double h) 
   }
   computeRungeKuttaStep(h, false);
   const SiconosVector end = gaps(startingTime() + h, q_, v_);
+  // The contact found by the location may close slightly after the interval: the projection
+  // has moved the system since then. Those which close at the same time, at the precision of
+  // the interval, are treated with it: two successive impacts would give another motion.
+  auto closing_time = [&](Index i) {
+    return speeds(i) < 0. ? now(i) / -speeds(i) : std::numeric_limits<double>::infinity();
+  };
+  double late = 0.;
   for (Index i = 0; i < now.size(); ++i)
-    if (end(i) <= 0. || contacts_[static_cast<std::size_t>(i)] == closing_)
+    if (contacts_[static_cast<std::size_t>(i)] == closing_ && end(i) > 0. && speeds(i) < 0.)
+      late = closing_time(i) + h;
+  for (Index i = 0; i < now.size(); ++i)
+    if (end(i) <= 0. || contacts_[static_cast<std::size_t>(i)] == closing_ ||
+        closing_time(i) <= late)
       largest = std::max(largest, now(i));
   for (Index i : closed_) largest = std::max(largest, now(i) + h * std::max(0., speeds(i)));
   nonSmoothDynamicalSystem()->rollbackState();
@@ -908,6 +1056,7 @@ void siconos::simulation::HybridTimeStepping::computeCriticalInterval(double h) 
 
   // closed contacts after the interval
   closed_.clear();
+  states_.clear();
   for (auto& x : systems_) {
     q_.segment(x.q, x.q_size) = x.ds->q_read();
     v_.segment(x.v, x.v_size) = x.ds->velocity_read();
@@ -923,8 +1072,8 @@ void siconos::simulation::HybridTimeStepping::computeCriticalInterval(double h) 
     if (closed_.empty()) break;
     const SiconosVector impulses = project(nextTime());
     for (std::size_t i = 0; i < closed_.size(); ++i)
-      (*contacts_[static_cast<std::size_t>(closed_[i])]->lambda(1))(0) +=
-          impulses(static_cast<Index>(i));
+      addImpulse(*contacts_[static_cast<std::size_t>(closed_[i])], impulses,
+                 static_cast<Index>(i));
   } while (closed_.size() > previous);
   finishState();
   for (auto& x : systems_) x.ds->resetAllNonSmoothParts();
@@ -951,7 +1100,10 @@ void siconos::simulation::HybridTimeStepping::advanceToEvent() {
   const bool estimate = adaptive_ && !rejected && !critical;
   _stepIsRejected = false;
   _stepIsComputed = false;
-  if (!rejected) closed_now_ = closed_next_;
+  if (!rejected) {
+    closed_now_ = closed_next_;
+    states_now_ = states_next_;
+  }
   updateSystems();
   if (!contacts_.empty()) {
     const double h = adaptive_ ? next_step_ : grid_step_;

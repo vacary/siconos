@@ -16,6 +16,7 @@
 #include <memory>
 #include <vector>
 
+#include "HybridFriction.hpp"
 #include "RungeKutta.hpp"
 #include "TimeStepping.hpp"
 
@@ -179,7 +180,13 @@ struct HybridStatistics {
  * with hasNextEvent() and read nextTime(). lambda(1) is the impulse of the step just computed:
  *  in a smooth step, the integral of the reaction of the closed contacts.
  *
- *  With contacts, setCriticalIntervalOptions() is required. Friction is not implemented.
+ *  With contacts, setCriticalIntervalOptions() is required.
+ *
+ *  Friction in 2D (NewtonImpactFrictionNSL of size 2, e_t = 0, Lagrangian systems): a closed
+ *  contact sticks or slides, in a direction which is constant during a step. The end of the
+ *  sliding, and the limit of the friction cone for a sticking contact, are events, as the
+ *  impacts. The one-step problem is then a FrictionContact, with an accurate solver: an error
+ * in a critical interval remains after it. See docs/devel/HYBRID_TIME_STEPPING_FRICTION.md.
  *
  *  Same use as TimeStepping: computeOneStep() then nextStep(). setNextTimeStep() and
  *  rejectStep() can be used.
@@ -197,7 +204,8 @@ struct HybridStatistics {
  *  step. The correction of the projection is a displacement d, applied as q + T(q) d.
  *
  *  Exceptions: other systems, boundary conditions, additional terms of the integrator
- *  (control), integrator other than MoreauJeanOSI, friction, contact detection.
+ *  (control), integrator other than MoreauJeanOSI, friction in 3D or with a NewtonEulerDS,
+ *  contact detection.
  *
  *  The method is explicit: h must be small enough for the stability with stiff forces.
  *
@@ -238,9 +246,18 @@ class HybridTimeStepping : public TimeStepping {
   /** closed_now_, by their rank in contacts_ */
   std::vector<siconos::algebra::Index> closed_{};
 
+  /** with friction: two components for each contact, normal then tangential; otherwise one */
+  bool friction_{false};
+  siconos::algebra::Index dimension_{1};
+  /** friction coefficients of contacts_ */
+  std::vector<double> mu_{};
+  /** with friction, states of the closed contacts: for closed_, closed_now_ and closed_next_
+   */
+  std::vector<hybrid::ContactState> states_{}, states_now_{}, states_next_{};
+
   /** Matrices of a set of contacts */
   struct ContactMatrices {
-    siconos::algebra::SiconosDenseMatrix G{};   /**< one row for each contact */
+    siconos::algebra::SiconosDenseMatrix G{};   /**< dimension_ rows for each contact */
     siconos::algebra::SiconosDenseMatrix MiG{}; /**< \f$ M^{-1} G^\top \f$ */
     siconos::algebra::SiconosDenseMatrix W{};   /**< \f$ G M^{-1} G^\top \f$ */
   };
@@ -249,6 +266,9 @@ class HybridTimeStepping : public TimeStepping {
    *  reactionMargin() */
   std::vector<siconos::algebra::SiconosVector> stage_lambdas_{};
   std::vector<double> stage_margins_{};
+  /** smallest sliding velocity of the contacts which slide with friction, in their direction,
+   * at the stages: < 0 if one of them must stop. Infinity without sliding. */
+  std::vector<double> stage_slips_{};
 
   /** duration used to differentiate the contact matrices */
   double difference_{0.};
@@ -352,8 +372,19 @@ class HybridTimeStepping : public TimeStepping {
                                const siconos::algebra::SiconosVector& b,
                                const siconos::algebra::SiconosVector& lambda, double scale);
 
+  /** data of the formulas with friction for a set of contacts
+   *  \param W matrix of the contacts
+   *  \param b accelerations without reaction
+   *  \param set ranks of the contacts
+   *  \param scale scale of the accelerations */
+  hybrid::FrictionProblem frictionProblem(const siconos::algebra::SiconosDenseMatrix& W,
+                                          const siconos::algebra::SiconosVector& b,
+                                          const std::vector<siconos::algebra::Index>& set,
+                                          double scale) const;
+
   /** Put the closed contacts exactly on their constraints: projection of q_ then v_, in the
-   *  metric of the mass.
+   *  metric of the mass. With friction, the positions are projected along the normals only,
+   * and the impulses on the sliding contacts are in the direction of the friction.
    *  \param t time
    *  \return the impulses which change v_ */
   siconos::algebra::SiconosVector project(double t);
@@ -406,6 +437,14 @@ class HybridTimeStepping : public TimeStepping {
   /** one step of the scheme of Moreau
    *  \param h its length */
   void computeCriticalInterval(double h);
+
+  /** lambda(1) += impulses of a closed contact
+   *  \param inter the contact
+   *  \param impulses impulses of all the closed contacts
+   *  \param rank its rank in closed_ */
+  void addImpulse(siconos::modeling::Interaction& inter,
+                  const siconos::algebra::SiconosVector& impulses,
+                  siconos::algebra::Index rank) const;
 
   /** copy q_ and v_ to the systems, with the forces saved in the memories by nextStep() */
   void finishState();
@@ -485,6 +524,10 @@ class HybridTimeStepping : public TimeStepping {
   const std::vector<std::shared_ptr<siconos::modeling::Interaction>>& closedContacts() const {
     return closed_next_;
   }
+
+  /** \return for each one of closedContacts(), 0 if it sticks (or has no friction), or the
+   * sign of its sliding velocity (+1 or -1) */
+  std::vector<int> slidingDirections() const;
 
   /** \return the parameters of the choice of the step */
   const RungeKuttaStepOptions& stepOptions() const { return options_; }

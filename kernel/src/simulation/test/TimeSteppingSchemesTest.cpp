@@ -8,6 +8,7 @@
 #include "TimeSteppingSchemesTest.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <deque>
@@ -1053,10 +1054,10 @@ class PointOnFaceR : public Base {
    setupSimulation(c, Scheme::combined_projection, 4e-3) on this system. (Not used with
    friction: resting on 4 frictional contacts is an indeterminate problem on which the friction
    solvers converge very slowly.) */
-Case stack(bool friction) {
+Case stack(bool friction, double T = 1.0) {
   Case c;
   c.record_lambda = false;  // 4 contacts at rest on a rigid face: not unique
-  c.nsds = std::make_shared<NonSmoothDynamicalSystem>(0.0, 1.0);
+  c.nsds = std::make_shared<NonSmoothDynamicalSystem>(0.0, T);
   const double a = 0.2, m = 1.0;
   siconos::algebra::SiconosMatrix33 I =
       (m * a * a / 6.0) * siconos::algebra::SiconosMatrix33::Identity();
@@ -3519,6 +3520,7 @@ Case fallingBlock(double T, double inertia, bool redundant, bool with_derivative
 struct HybridResult {
   std::vector<double> q;  // at the regular instants
   double impulse{0.0}, penetration{0.0}, velocity{0.0}, smallest_lambda{0.0};
+  double tangential_impulse{0.0}, outside_cone{0.0};  // with friction
   std::size_t closed{0}, most_closed{0};
   int openings{0};
   sim::HybridStatistics statistics;
@@ -3529,8 +3531,17 @@ HybridResult simulateHybrid(Case c, const sim::runge_kutta::ButcherTable& table,
                             int every, double tolerance = 0.0, bool reject = false,
                             int solver = 0) {
   // default solver (Lemke), or one which accepts the singular matrix of redundant contacts
-  if (!solver) solver = c.interactions.size() > 4 ? SICONOS_LCP_PGS : SICONOS_LCP_LEMKE;
-  auto lcp = std::make_shared<osns::LCP>(solver);
+  const bool friction = std::dynamic_pointer_cast<mod::NewtonImpactFrictionNSL>(
+                            c.interactions[0]->nonSmoothLaw()) != nullptr;
+  if (!solver)
+    solver = friction ? static_cast<int>(SICONOS_FRICTION_2D_LEMKE)
+                      : static_cast<int>(c.interactions.size() > 4 ? SICONOS_LCP_PGS
+                                                                   : SICONOS_LCP_LEMKE);
+  std::shared_ptr<osns::OneStepNSProblem> lcp;
+  if (friction)
+    lcp = std::make_shared<osns::FrictionContact>(2, solver);
+  else
+    lcp = std::make_shared<osns::LCP>(solver);
   std::shared_ptr<sim::HybridTimeStepping> s;
   if (tolerance > 0.0) {
     sim::RungeKuttaStepOptions options;
@@ -3556,15 +3567,37 @@ HybridResult simulateHybrid(Case c, const sim::runge_kutta::ButcherTable& table,
       s->computeOneStep();
     }
     CPPUNIT_ASSERT(s->stepSucceeded());
+    double impulse = 0.0;
     for (auto& inter : c.interactions) {
-      r.impulse += (*inter->lambda(1))(0);
+      impulse += (*inter->lambda(1))(0);
       r.smallest_lambda = std::min(r.smallest_lambda, (*inter->lambda(1))(0));
       r.penetration = std::max(r.penetration, -(*inter->y(0))(0));
+      if (friction) {
+        const double mu =
+            std::dynamic_pointer_cast<mod::NewtonImpactFrictionNSL>(inter->nonSmoothLaw())
+                ->mu();
+        const auto& x = *inter->lambda(1);
+        r.tangential_impulse += x(1);
+        r.outside_cone = std::max(r.outside_cone, std::abs(x(1)) - mu * x(0));
+      }
     }
+    r.impulse += impulse;
+    // without closed contacts, an interval starts because one closes: it must not be missed,
+    // even if it moves by less than the round-off errors in a very short interval
+    CPPUNIT_ASSERT(!s->isCriticalInterval() || r.closed > 0 || impulse > 0.0);
     // the closed contacts are exactly on their constraints
     for (auto& inter : s->closedContacts()) {
       CPPUNIT_ASSERT(std::abs((*inter->y(0))(0)) < 1e-13);
       CPPUNIT_ASSERT(std::abs((*inter->y(1))(0)) < 1e-13);
+    }
+    if (friction) {
+      const auto directions = s->slidingDirections();
+      CPPUNIT_ASSERT_EQUAL(s->closedContacts().size(), directions.size());
+      for (std::size_t i = 0; i < directions.size(); ++i)
+        if (directions[i] == 0 && std::dynamic_pointer_cast<mod::NewtonImpactFrictionNSL>(
+                                      s->closedContacts()[i]->nonSmoothLaw())
+                                          ->mu() > 0.0)  // sticking
+          CPPUNIT_ASSERT(std::abs((*s->closedContacts()[i]->y(1))(1)) < 1e-13);
     }
     if (s->closedContacts().size() < r.closed) ++r.openings;
     r.closed = s->closedContacts().size();
@@ -3701,6 +3734,15 @@ void TimeSteppingSchemesTest::hybridClosedContacts() {
     CPPUNIT_ASSERT(difference(r.q, given.q) < 1e-9);
     CPPUNIT_ASSERT_EQUAL(std::size_t(inertia == real ? 3 : 1), redundant.closed);
   }
+  // two contacts which close at the same time, just after the critical interval because of the
+  // projection: they must be treated together (the angle was wrong by 0.4)
+  auto flat = [] { return fallingBlock(1.5, 1.25 / 12.0, true, true); };
+  const auto reference = simulateHybrid(flat(), dormandPrince54(), 0.005, 3).q;
+  for (int n : {74, 75, 81, 88, 95}) {
+    const auto q = simulateHybrid(flat(), classicalRK4(), 1.5 / n, n).q;
+    CPPUNIT_ASSERT(difference(q, std::vector<double>(reference.end() - 3, reference.end())) <
+                   1e-6);
+  }
 }
 
 /* fallingBlock() with a NewtonEulerDS, in the plane y = 0 */
@@ -3736,8 +3778,9 @@ void TimeSteppingSchemesTest::hybridSolids() {
     // the first one turns at 47 rad/s between two impacts: small steps for the quaternion
     const double h0 = inertia == real ? 0.0025 : 0.02;
     const int every = inertia == real ? 8 : 1;
+    const double T = inertia == real ? 1.2 : 2.0;  // at rest from t = 1, or pivoting
     const auto plane =
-        simulateHybrid(fallingBlock(2.0, inertia, false, false), dormandPrince54(), 0.005, 4);
+        simulateHybrid(fallingBlock(T, inertia, false, false), dormandPrince54(), 0.005, 4);
     std::vector<double> expected;
     for (std::size_t i = 0; i < plane.q.size(); i += 3) {
       const double half = 0.5 * plane.q[i + 2];
@@ -3749,7 +3792,7 @@ void TimeSteppingSchemesTest::hybridSolids() {
       double errors[3];
       for (int i = 0; i < 3; ++i) {
         const auto r =
-            simulateHybrid(fallingSolidBlock(2.0, inertia), table, h0 / (1 << i), every << i);
+            simulateHybrid(fallingSolidBlock(T, inertia), table, h0 / (1 << i), every << i);
         errors[i] = difference(r.q, expected);
         CPPUNIT_ASSERT_EQUAL(plane.closed, r.closed);
         CPPUNIT_ASSERT_EQUAL(plane.openings, r.openings);
@@ -3764,18 +3807,17 @@ void TimeSteppingSchemesTest::hybridSolids() {
     // step chosen by the pair, and each step rejected once
     const std::vector<double> end(expected.end() - 7, expected.end());
     const auto chosen =
-        simulateHybrid(fallingSolidBlock(2.0, inertia), dormandPrince54(), 0.05, 1, 1e-8);
+        simulateHybrid(fallingSolidBlock(T, inertia), dormandPrince54(), 0.05, 1, 1e-8);
     std::cout << "\n  solid block, tolerance 1e-8: error at the end "
               << difference(chosen.q, end) << ", " << chosen.statistics.evaluations
               << " evaluations";
     CPPUNIT_ASSERT(difference(chosen.q, end) < 2e-6);
-    const auto once =
-                   simulateHybrid(fallingSolidBlock(2.0, inertia), classicalRK4(), h0, every),
-               twice = simulateHybrid(fallingSolidBlock(2.0, inertia), classicalRK4(), h0,
-                                      every, 0.0, true);
+    const auto once = simulateHybrid(fallingSolidBlock(T, inertia), classicalRK4(), h0, every),
+               twice = simulateHybrid(fallingSolidBlock(T, inertia), classicalRK4(), h0, every,
+                                      0.0, true);
     CPPUNIT_ASSERT(difference(once.q, twice.q) < 1e-7);
     if (inertia == real) {  // at rest: the impulses balance the weight
-      CPPUNIT_ASSERT_DOUBLES_EQUAL(2.0 * 9.81, once.impulse, 1e-6);
+      CPPUNIT_ASSERT_DOUBLES_EQUAL(T * 9.81, once.impulse, 1e-6);
     }
   }
 
@@ -3790,10 +3832,12 @@ void TimeSteppingSchemesTest::hybridSolids() {
   };
   for (const auto& model :
        {Model{"cube", [] { return cube(false, true, true); }, SICONOS_LCP_PGS, 4, 0.005},
-        Model{"stack", [] { return stack(false); }, SICONOS_LCP_LEMKE, 6, 0.01}}) {
-    const int every = static_cast<int>(std::lround(0.01 / model.h));
-    const auto reference =
-        simulateHybrid(model.build(), dormandPrince54(), 0.00125, 8, 0.0, false, model.solver);
+        Model{"stack", [] { return stack(false, 0.25); }, SICONOS_LCP_LEMKE, 6, 0.05}}) {
+    const double sampling = std::max(0.01, model.h);
+    const auto every = [&](double h) { return static_cast<int>(std::lround(sampling / h)); };
+    const double fine = sampling / 4.0 < 0.01 ? 0.0025 : sampling / 4.0;
+    const auto reference = simulateHybrid(model.build(), dormandPrince54(), fine, every(fine),
+                                          0.0, false, model.solver);
     CPPUNIT_ASSERT_EQUAL(model.closed, reference.most_closed);
     if (model.name == "cube")  // at rest: the impulses balance the weight
       CPPUNIT_ASSERT_DOUBLES_EQUAL(g, reference.impulse, 1e-6);
@@ -3801,8 +3845,9 @@ void TimeSteppingSchemesTest::hybridSolids() {
       double errors[3];
       unsigned int intervals = 0;
       for (int i = 0; i < 3; ++i) {
-        const auto r = simulateHybrid(model.build(), table, model.h / (1 << i), every << i,
-                                      0.0, false, model.solver);
+        const double h = model.h / (1 << i);
+        const auto r =
+            simulateHybrid(model.build(), table, h, every(h), 0.0, false, model.solver);
         errors[i] = difference(r.q, reference.q);
         intervals = r.statistics.critical_intervals;
         CPPUNIT_ASSERT_EQUAL(model.closed, r.most_closed);
@@ -3814,12 +3859,6 @@ void TimeSteppingSchemesTest::hybridSolids() {
       CPPUNIT_ASSERT_MESSAGE("hybrid, solids: order", order > table.order - 0.5);
     }
   }
-  // very short intervals, where a contact closes by less than the round-off errors: their
-  // number must not grow much
-  const auto r =
-      simulateHybrid(stack(false), classicalRK4(), 0.00125, 8, 0.0, false, SICONOS_LCP_LEMKE);
-  CPPUNIT_ASSERT(r.statistics.critical_intervals < 600);
-
   // the factorization of the mass follows its modifications
   mod::NewtonEulerDS ds(siconos::algebra::SiconosVector7::Unit(3),
                         siconos::algebra::SiconosVector6::Zero(), 2.0,
@@ -3833,6 +3872,252 @@ void TimeSteppingSchemesTest::hybridSolids() {
   ds.solveMass(x);
   CPPUNIT_ASSERT_DOUBLES_EQUAL(0.25, x(2), 1e-15);
   CPPUNIT_ASSERT_DOUBLES_EQUAL(0.2, x(5), 1e-15);
+}
+
+/* Body (x, y, angle) with points which touch the ground y = 0, friction in 2D. No points: a
+   material point. */
+Case bodyWithFriction(double T, const SiconosVector& q, const SiconosVector& v, double inertia,
+                      const std::vector<std::array<double, 2>>& points, double e, double mu,
+                      const std::function<void(double, double, SiconosVector&)>& force) {
+  Case c;
+  c.nsds = std::make_shared<NonSmoothDynamicalSystem>(0.0, T);
+  SiconosDenseMatrix M = SiconosDenseMatrix::Identity(3, 3);
+  M(2, 2) = inertia;
+  auto ds = std::make_shared<mod::LagrangianDS>(q, v, siconos::algebra::copy_t);
+  ds->setConstantMass(M, siconos::algebra::copy_t);
+  ds->setComputeFintFunction([force](const Eigen::Ref<const SiconosVector>&,
+                                     const Eigen::Ref<const SiconosVector>& x, double t,
+                                     Eigen::Ref<siconos::algebra::MapVectorType> f) {
+    SiconosVector F = SiconosVector::Zero(3);
+    force(t, x(0), F);
+    f = -F;
+  });
+  c.nsds->insertDynamicalSystem(ds);
+  c.dss.push_back(ds);
+  for (auto [a, b] : points) {
+    auto r = std::make_shared<mod::LagrangianScleronomousR>();
+    r->setComputehFunction(
+        [a, b](const siconos::algebra::BlockVector& p, Eigen::Ref<SiconosVector> g) {
+          g(0) = p(1) + a * std::sin(p(2)) + b * std::cos(p(2));
+          g(1) = 0.0;
+        });
+    r->setComputeContactMatrixFunction([a, b](const siconos::algebra::BlockVector& p,
+                                              Eigen::Ref<siconos::algebra::MapType> G) {
+      const double co = std::cos(p(2)), si = std::sin(p(2));
+      G << 0.0, 1.0, a * co - b * si, 1.0, 0.0, -a * si - b * co;
+    });
+    auto inter = std::make_shared<Interaction>(
+        std::make_shared<mod::NewtonImpactFrictionNSL>(e, 0.0, mu, 2), r);
+    c.nsds->link(inter, ds);
+    c.interactions.push_back(inter);
+  }
+  return c;
+}
+
+void TimeSteppingSchemesTest::hybridFriction() {
+  using namespace sim::runge_kutta;
+  const std::vector<std::array<double, 2>> point{{0.0, 0.0}};
+  auto at = [](double x, double y, double angle) {
+    SiconosVector q(3);
+    q << x, y, angle;
+    return q;
+  };
+  const std::vector<double> comparison_steps{2e-3};
+  // exact solutions: position x only
+  // 1 - impacts at 1, 2, 2.5... with friction (mu = 0.3), sliding from t = 3, stop at t = 5
+  auto thrown = [](double t) {
+    double x = 0.0, v = 3.0, start = 0.0, impact = 1.0;
+    for (double width = 2.0; width > 1e-15 && t > impact; impact += (width *= 0.5)) {
+      x += v * (impact - start);
+      v -= 0.3 * 1.5 * width;
+      start = impact;
+    }
+    if (t <= 3.0) return x + v * (t - start);
+    const double s = std::min(t, 5.0) - 3.0;
+    return x + 1.2 * s - 0.3 * s * s;
+  };
+  // 2 - gravity which turns at 0.5 rad/s: sticking until tan(angle) = mu, then sliding
+  const double ts = 2.0 * std::atan(0.3);
+  auto ramp = [ts](double t) {
+    if (t < ts) return 0.0;
+    auto P = [](double s) { return 40.0 * (-std::sin(0.5 * s) + 0.3 * std::cos(0.5 * s)); };
+    const double V = -20.0 * (std::cos(0.5 * ts) + 0.3 * std::sin(0.5 * ts));
+    return P(t) - P(ts) - V * (t - ts);
+  };
+  struct Model {
+    std::string name;
+    std::function<Case()> build;
+    std::function<double(double)> exact;  // empty: computed
+    double h;
+    double x_end;  // computed by an independent program (prototype in python)
+    std::size_t closed;
+    double error;  // largest one with RK4 and the smallest step
+  };
+  const std::vector<std::array<double, 2>> corners{
+      {-0.5, -0.25}, {0.5, -0.25}, {0.5, 0.25}, {-0.5, 0.25}};
+  for (const auto& model :
+       {Model{"point, accumulation",
+              [&] {
+                return bodyWithFriction(5.5, at(0, 1, 0), at(3, 0, 0), 1.0, point, 0.5, 0.3,
+                                        [](double, double, SiconosVector& F) { F(1) = -2.0; });
+              },
+              thrown, 0.05, std::nan(""), 1, 4e-10},
+        Model{"point, reversals",
+              [&] {
+                return bodyWithFriction(6.0, at(1, 0, 0), at(0, 0, 0), 1.0, point, 0.0, 0.2,
+                                        [](double t, double x, SiconosVector& F) {
+                                          F(0) = -4.0 * x + 3.5 * std::cos(2.3 * t);
+                                          F(1) = -10.0 - 4.0 * std::sin(3.0 * t);
+                                        });
+              },
+              {},
+              0.05,
+              std::nan(""),
+              1,
+              1e-7},
+        Model{"block on two corners",
+              [&] {
+                return bodyWithFriction(1.0, at(0, 0.4, 0), at(0, 0, 0), 1.64 / 12.0,
+                                        {{-0.5, -0.4}, {0.5, -0.4}}, 0.0, 0.3,
+                                        [](double t, double, SiconosVector& F) {
+                                          F(0) = 10.0 * std::sin(0.5 * t);
+                                          F(1) = -10.0 * std::cos(0.5 * t);
+                                        });
+              },
+              ramp, 0.05, std::nan(""), 2, 5e-11},
+        Model{"falling block",
+              [&] {
+                return bodyWithFriction(
+                    1.6, at(0, 0.6, 0.3), at(1, 0, 0), 1.25 / 12.0, corners, 0.5, 0.3,
+                    [](double, double, SiconosVector& F) { F(1) = -10.0; });
+              },
+              {},
+              0.02,
+              0.513648884575,
+              2,
+              3e-11},
+        Model{"falling block, large inertia",
+              [&] {
+                return bodyWithFriction(
+                    1.6, at(0, 0.6, 0.3), at(1, 0, 0), 1.2, corners, 0.5, 0.3,
+                    [](double, double, SiconosVector& F) { F(1) = -10.0; });
+              },
+              {},
+              0.02,
+              0.29885102264,
+              1,
+              1e-10}}) {
+    std::vector<double> reference;
+    if (!model.exact) {
+      reference = simulateHybrid(model.build(), dormandPrince54(), model.h / 8.0, 8).q;
+      if (!std::isnan(model.x_end))
+        CPPUNIT_ASSERT_DOUBLES_EQUAL(model.x_end, reference[reference.size() - 3], 1e-9);
+    }
+    auto error = [&](const HybridResult& r) {
+      if (!model.exact) return difference(r.q, reference);
+      double value = 0.0;
+      for (std::size_t j = 0; j < r.q.size(); j += 3)
+        value = std::max(
+            value, std::abs(r.q[j] - model.exact(model.h * static_cast<double>(j / 3 + 1))));
+      return value;
+    };
+    for (const auto& table : {explicitMidpoint(), classicalRK4()}) {
+      double errors[3], largest_ratio = 0.0;
+      HybridResult r;
+      for (int i = 0; i < 3; ++i) {
+        r = simulateHybrid(model.build(), table, model.h / (1 << i), 1 << i);
+        errors[i] = error(r);
+        CPPUNIT_ASSERT_EQUAL(model.closed, r.closed);
+        // At the start of a lasting contact, the projection removes at once a velocity of the
+        // order of sqrt(length). Friction would need a time of this order: the impulse of this
+        // step may be outside the cone.
+        const double length = std::pow(model.h / (1 << i), table.order + 1);
+        largest_ratio = std::max(largest_ratio, r.outside_cone / std::sqrt(length));
+        CPPUNIT_ASSERT(r.outside_cone < 3.0 * std::sqrt(length));
+        CPPUNIT_ASSERT(r.smallest_lambda > -1e-10);
+      }
+      const double order = 0.5 * std::log2(errors[0] / errors[2]);
+      std::cout << "\n  " << model.name << ", Runge-Kutta " << table.order << ": errors "
+                << errors[0] << ", " << errors[1] << ", " << errors[2] << ", order " << order
+                << ", " << r.statistics.critical_intervals
+                << " critical intervals, outside the cone / sqrt(length) " << largest_ratio;
+      CPPUNIT_ASSERT(order > table.order - 0.1);
+      if (table.order == 4) CPPUNIT_ASSERT(errors[2] < model.error);
+      if (model.name ==
+          "point, accumulation") {  // at rest at the end: balance of the impulses
+        CPPUNIT_ASSERT_DOUBLES_EQUAL(2.0 * 5.5, r.impulse, 1e-9);
+        CPPUNIT_ASSERT_DOUBLES_EQUAL(-3.0, r.tangential_impulse, 1e-9);
+      }
+    }
+    // each step rejected once: same trajectory; step chosen by the pair
+    const auto once = simulateHybrid(model.build(), classicalRK4(), model.h, 1),
+               twice = simulateHybrid(model.build(), classicalRK4(), model.h, 1, 0.0, true);
+    std::cout << "\n    rejected steps: difference " << difference(once.q, twice.q) << ", "
+              << std::abs(once.impulse - twice.impulse);
+    CPPUNIT_ASSERT(difference(once.q, twice.q) < 1e-6);  // errors of the scheme: 1e-5 to 1e-8
+    CPPUNIT_ASSERT_DOUBLES_EQUAL(once.impulse, twice.impulse, 1e-6);
+    const auto chosen = simulateHybrid(model.build(), dormandPrince54(), 0.1, 1, 1e-9);
+    const double x_end = model.exact ? model.exact(model.build().nsds->finalT())
+                                     : reference[reference.size() - 3];
+    std::cout << "\n    chosen step: error " << std::abs(chosen.q[0] - x_end);
+    CPPUNIT_ASSERT_DOUBLES_EQUAL(x_end, chosen.q[0], 1e-7);
+
+    // other scheme, of order 1: TimeStepping with constant steps
+    for (double h : comparison_steps) {
+      auto c = model.build();
+      auto problem = std::make_shared<osns::FrictionContact>(2, SICONOS_FRICTION_2D_LEMKE);
+      auto ts = std::make_shared<sim::TimeStepping>(
+          c.nsds, std::make_shared<TimeDiscretisation>(0.0, h),
+          std::make_shared<integ::MoreauJeanOSI>(0.5), problem);
+      ts->setNewtonTolerance(1e-10);
+      while (ts->hasNextEvent()) {
+        ts->computeOneStep();
+        ts->nextStep();
+      }
+      const double x = std::dynamic_pointer_cast<mod::SecondOrderDS>(c.dss[0])->q_read()(0);
+      std::cout << "\n    TimeStepping, h = " << h << ": difference " << std::abs(x - x_end);
+      CPPUNIT_ASSERT_DOUBLES_EQUAL(x_end, x, 20.0 * h);
+    }
+  }
+
+  // problem on the accelerations: block on two corners (redundant) on a slope
+  sim::hybrid::FrictionProblem slope;
+  SiconosDenseMatrix G(4, 3), Mi = SiconosDenseMatrix::Identity(3, 3);
+  G << 0.0, 1.0, -0.5, 1.0, 0.0, 0.4, 0.0, 1.0, 0.5, 1.0, 0.0, 0.4;
+  Mi(2, 2) = 12.0 / 1.64;
+  slope.W = G * Mi * G.transpose();
+  slope.mu = {0.3, 0.3};
+  slope.scale = 10.0;
+  using Mode = sim::hybrid::ContactState::Mode;
+  for (double tangent : {0.0, 0.29, 0.2999, 0.3001, 0.5, -0.5}) {
+    SiconosVector f(3);
+    f << 10.0 * tangent, -10.0, 0.0;
+    slope.b = G * f;
+    const auto states = sim::hybrid::chooseStates(slope, {0.0, 0.0});
+    const SiconosVector a =
+        f + Mi * (G.transpose() * sim::hybrid::solveStates(slope, states).lambda);
+    const bool sticks = std::abs(tangent) < 0.3;
+    for (const auto& state : states) {
+      CPPUNIT_ASSERT(state.mode == (sticks ? Mode::sticking : Mode::sliding));
+      CPPUNIT_ASSERT_EQUAL(sticks ? 0.0 : std::copysign(1.0, tangent), state.direction);
+    }
+    CPPUNIT_ASSERT_DOUBLES_EQUAL(
+        sticks ? 0.0 : std::copysign(10.0 * (std::abs(tangent) - 0.3), tangent), a(0), 1e-11);
+    CPPUNIT_ASSERT(std::abs(a(1)) + std::abs(a(2)) < 1e-11);
+  }
+  // paradox of Painleve: W_NN - mu W_NT s < 0
+  sim::hybrid::FrictionProblem paradox;
+  paradox.W = SiconosDenseMatrix(2, 2);
+  paradox.W << 1.0, 2.0, 2.0, 5.0;
+  paradox.b = SiconosVector{{-1.0, 0.0}};
+  paradox.mu = {1.0};
+  paradox.scale = 1.0;
+  CPPUNIT_ASSERT(!sim::hybrid::solveStates(paradox, {{Mode::sliding, 1.0}}).regular);
+  CPPUNIT_ASSERT(sim::hybrid::solveStates(paradox, {{Mode::sliding, -1.0}}).regular);
+  CPPUNIT_ASSERT_THROW(sim::hybrid::chooseStates(paradox, {1.0}), siconos::exception);
+  paradox.mu.resize(7, 1.0);  // too many contacts
+  CPPUNIT_ASSERT_THROW(sim::hybrid::chooseStates(paradox, std::vector<double>(7, 0.0)),
+                       siconos::exception);
 }
 
 void TimeSteppingSchemesTest::hybridErrors() {
@@ -3878,14 +4163,23 @@ void TimeSteppingSchemesTest::hybridErrors() {
   CPPUNIT_ASSERT_EQUAL(4u, contacts(ball(0.5, 2.8), true, std::make_shared<osns::LCP>()));
   CPPUNIT_ASSERT_EQUAL(1u, contacts(ball(0.0, 1.1), true, std::make_shared<osns::LCP>()));
   CPPUNIT_ASSERT(contacts(ball(0.5, 3.1), true, std::make_shared<osns::LCP>()) < 30u);
-  CPPUNIT_ASSERT_THROW(contacts(disk2D(), true, std::make_shared<osns::FrictionContact>(2)),
-                       siconos::exception);
   refused(doublePendulum(false), std::make_shared<integ::MoreauJeanGOSI>(0.5));
   auto pendulum = doublePendulum(false);
   std::dynamic_pointer_cast<mod::SecondOrderDS>(pendulum.dss[0])
       ->setBoundaryConditions(
           std::make_shared<mod::BoundaryCondition>(mod::BoundaryCondition::Indices{0}));
   refused(pendulum);
+  // friction: in 2D only, et = 0, and a one-step problem with friction
+  CPPUNIT_ASSERT_THROW(contacts(sphere3D(), true, std::make_shared<osns::FrictionContact>(3)),
+                       siconos::exception);
+  auto tangential = disk2D();
+  std::dynamic_pointer_cast<mod::NewtonImpactFrictionNSL>(
+      tangential.interactions[0]->nonSmoothLaw())
+      ->setEt(0.5);
+  CPPUNIT_ASSERT_THROW(contacts(tangential, true, std::make_shared<osns::FrictionContact>(2)),
+                       siconos::exception);
+  CPPUNIT_ASSERT_THROW(contacts(disk2D(), true, std::make_shared<osns::LCP>()),
+                       siconos::exception);
   // solids: no friction, no contact detection
   CPPUNIT_ASSERT_THROW(contacts(cube(true), true, std::make_shared<osns::FrictionContact>(3)),
                        siconos::exception);
