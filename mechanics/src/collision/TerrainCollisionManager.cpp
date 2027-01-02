@@ -257,7 +257,7 @@ void siconos::collision::TerrainCollisionManager::buildSurface() {
             "TerrainCollisionManager: a mesh needs 3 coordinates for each vertex (one column "
             "for each vertex) and 3 indexes for each triangle.");
       auto vertex = [&](unsigned int i) -> SiconosVector3 {
-        if (i >= vertices.cols())
+        if (i >= static_cast<unsigned int>(vertices.cols()))
           THROW_EXCEPTION("TerrainCollisionManager: a mesh has an index without vertex.");
         return base(offset(vertices.col(i)));
       };
