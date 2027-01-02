@@ -3,7 +3,8 @@
 **Status**: design note of 2026-12-31. Stages H0 ([result](#h0)), H1 ([result](#h1), impacts), H2
 ([result](#h2), lasting contacts), H3 ([tutorial](#h3)), H5 ([result](#h5)), H6a
 ([result](HYBRID_TIME_STEPPING_FRICTION.md#h6a), `NewtonEulerDS`) and H6b
-([result](HYBRID_TIME_STEPPING_FRICTION.md#h6b), friction in 2D) are implemented; the others are a plan. It details stage A5 of
+([result](HYBRID_TIME_STEPPING_FRICTION.md#h6b), friction in 2D) are implemented; the others are a plan. With a contact
+detection, another and simpler algorithm is used: [TERRAIN_CONTACT.md](TERRAIN_CONTACT.md). It details stage A5 of
 [ADAPTIVE_TIME_STEPPING.md](ADAPTIVE_TIME_STEPPING.md). Source: V. Acary, *Higher order event
 capturing time-stepping schemes for nonsmooth multibody systems with unilateral constraints and
 impacts*, section 5 and Algorithm 1 ("the paper"; equation numbers are those of the paper). Names of

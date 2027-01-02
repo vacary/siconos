@@ -410,7 +410,8 @@ together, other solvers than `SICONOS_FRICTION_2D_LEMKE`, mass depending on q.
 <a name="limits"></a>
 ## Not tried, limits
 
-- **3D with several contacts**, and impacts with friction in 3D.
+- **3D with several contacts**, and impacts with friction in 3D. With a contact detection, they are integrated with small
+  steps of Moreau's scheme, without the order p: [TERRAIN_CONTACT.md](TERRAIN_CONTACT.md).
 - **Several solutions or none** (Painlevé): no case of simulation.
 - **Forces depending on q and v with friction**: only a spring.
 - **Rolling friction, e_t ≠ 0, cohesive laws, joints**: refused.

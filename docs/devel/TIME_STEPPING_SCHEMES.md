@@ -1012,7 +1012,11 @@ Tests: `TimeSteppingSchemesTest::adaptiveStep*`, `kernel/python/tests/test_adapt
 Hybrid scheme (Acary, APNUM 2012, section 5): a Runge-Kutta method of order p in the smooth parts, and Moreau's scheme
 in *critical intervals* of length h̄ ~ h^(p+1) which contain the impacts. The order p is kept with impacts, accumulations
 and lasting contacts, with friction in 2D ([result](HYBRID_TIME_STEPPING_FRICTION.md#h6b)). Friction in 3D is not implemented
-(exception).
+with this algorithm (exception).
+
+**With a contact detection which gives the gaps** (`TerrainCollisionManager`), the algorithm is simpler and accepts
+friction in 3D and rolling friction: Runge-Kutta in the flights, and during the contacts small steps of Moreau's scheme,
+chosen from a tolerance. The order p holds in the flights only. See [TERRAIN_CONTACT.md](TERRAIN_CONTACT.md).
 
 Each smooth step is one step of an explicit Runge-Kutta method for
 
